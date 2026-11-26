@@ -20,6 +20,7 @@ from pathlib import Path
 import torch
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 from transformers import TrainerCallback
+from transformers.trainer_utils import get_last_checkpoint
 from trl import SFTConfig, SFTTrainer
 
 from .data import load_split
@@ -30,9 +31,10 @@ from .spec import load_spec
 class JsonlMetrics(TrainerCallback):
     """Append every log event to metrics.jsonl (the platform will tail this)."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, append: bool = False):
         self.path = path
-        self.path.write_text("")
+        if not append:
+            self.path.write_text("")
         self.losses: list[float] = []
 
     def on_log(self, args, state, control, logs=None, **kwargs):
@@ -97,7 +99,9 @@ def main() -> None:
         lr_scheduler_type="cosine",
         warmup_steps=spec.warmup_steps,
         logging_steps=spec.logging_steps,
-        save_strategy="no",  # one adapter at the end; the disk is small
+        save_strategy="steps" if spec.save_steps > 0 else "no",
+        save_steps=spec.save_steps if spec.save_steps > 0 else 500,
+        save_total_limit=1,  # keep only the newest checkpoint; the disk is small
         report_to="none",
         fp16=spec.precision == "fp16",
         bf16=False,
@@ -109,7 +113,11 @@ def main() -> None:
         dataloader_num_workers=0,
     )
 
-    metrics = JsonlMetrics(out / "metrics.jsonl")
+    state_dir = out / "trainer_state"
+    resume = get_last_checkpoint(str(state_dir)) if state_dir.is_dir() else None
+    if resume:
+        print(f"Resuming from {resume}")
+    metrics = JsonlMetrics(out / "metrics.jsonl", append=bool(resume))
     trainer = SFTTrainer(
         model=model,
         args=cfg,
@@ -125,7 +133,7 @@ def main() -> None:
             param.data = param.data.float()
 
     t0 = time.time()
-    trainer.train()
+    trainer.train(resume_from_checkpoint=resume)
     runtime = time.time() - t0
 
     trainer.model.save_pretrained(spec.adapter_dir)

@@ -47,6 +47,7 @@ class SFTSpec:
     warmup_steps: int = 10
     gradient_checkpointing: bool = True  # saves memory, costs ~30% speed
     logging_steps: int = 10
+    save_steps: int = 25  # checkpoint often so a stopped GPU can resume (0 = only at the end)
     seed: int = 42
 
     output_dir: str = "outputs/sft-qwen3-0.6b"
