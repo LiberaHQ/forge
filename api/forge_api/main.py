@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -11,8 +12,15 @@ from .models import User
 from .routers import projects, runs
 from .schemas import MeOut
 from .security import current_user
+from .settings import get_settings
 
 app = FastAPI(title="forge", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
+    allow_methods=["*"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 app.include_router(projects.router)
 app.include_router(runs.router)
 

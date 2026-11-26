@@ -1,0 +1,93 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import type { RunStatus } from "@/lib/api";
+
+export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+      {(title || actions) && (
+        <div className="mb-4 flex items-center justify-between gap-4">
+          {title && <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">{title}</h2>}
+          {actions}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function Button({
+  children, onClick, type = "button", variant = "primary", disabled,
+}: {
+  children: ReactNode; onClick?: () => void; type?: "button" | "submit";
+  variant?: "primary" | "ghost" | "danger"; disabled?: boolean;
+}) {
+  const styles = {
+    primary: "bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300",
+    ghost: "border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800",
+    danger: "border border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950",
+  }[variant];
+  return (
+    <button type={type} onClick={onClick} disabled={disabled}
+      className={`rounded-md px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 ${styles}`}>
+      {children}
+    </button>
+  );
+}
+
+export const inputCls =
+  "w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-950";
+
+export function ErrorNote({ error }: { error: string | null }) {
+  if (!error) return null;
+  return <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>;
+}
+
+const STATUS: Record<string, string> = {
+  queued: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
+  provisioning: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  running: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
+  succeeded: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
+  ready: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
+  failed: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
+  cancelled: "bg-zinc-100 text-zinc-500 line-through dark:bg-zinc-800",
+  pending: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+};
+
+export function Badge({ status }: { status: RunStatus | string }) {
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS[status] ?? STATUS.queued}`}>{status}</span>;
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="py-6 text-center text-sm text-zinc-500">{children}</p>;
+}
+
+export function Crumbs({ items }: { items: { href?: string; label: string }[] }) {
+  return (
+    <nav className="mb-4 flex gap-2 text-sm text-zinc-500">
+      {items.map((it, i) => (
+        <span key={i} className="flex gap-2">
+          {i > 0 && <span>/</span>}
+          {it.href ? <Link href={it.href} className="hover:text-zinc-900 dark:hover:text-zinc-100">{it.label}</Link>
+            : <span className="text-zinc-900 dark:text-zinc-100">{it.label}</span>}
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+export function ago(iso: string | null): string {
+  if (!iso) return "—";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return `${Math.max(0, Math.round(s))}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+export function duration(start: string | null, end: string | null): string {
+  if (!start) return "—";
+  const s = ((end ? new Date(end) : new Date()).getTime() - new Date(start).getTime()) / 1000;
+  const m = Math.floor(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m ${Math.round(s % 60)}s`;
+}

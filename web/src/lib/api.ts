@@ -1,0 +1,74 @@
+// Small typed client for the forge API. The API key lives in this browser's
+// localStorage (fine for a local console; Phase 4 moves to proper sessions).
+
+export type RunStatus = "queued" | "provisioning" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface Me { user_id: string; email: string; org_id: string; org_name: string }
+export interface Project { id: string; name: string; created_at: string }
+export interface Secret { key: string; created_at: string; updated_at: string }
+export interface Dataset {
+  id: string; project_id: string; name: string; kind: "train" | "eval";
+  status: "pending" | "ready" | "failed"; row_count: number | null; r2_key: string | null;
+  error: string | null; created_at: string;
+}
+export interface Run {
+  id: string; project_id: string; kind: "sft" | "grpo" | "eval"; spec: Record<string, unknown>;
+  status: RunStatus; cost_estimate_usd: number | null; error: string | null;
+  created_at: string; started_at: string | null; finished_at: string | null;
+}
+export interface Checkpoint {
+  id: string; run_id: string; step: number; r2_prefix: string;
+  metrics: Record<string, unknown>; promoted: boolean; created_at: string;
+}
+export interface RunEvent { id: number; time: string; level: string; message: string }
+
+const KEY = "forge.apiKey";
+const URL_KEY = "forge.apiUrl";
+export const DEFAULT_API_URL = process.env.NEXT_PUBLIC_FORGE_API_URL ?? "http://localhost:8800";
+
+export function getCreds(): { key: string | null; url: string } {
+  if (typeof window === "undefined") return { key: null, url: DEFAULT_API_URL };
+  return { key: localStorage.getItem(KEY), url: localStorage.getItem(URL_KEY) ?? DEFAULT_API_URL };
+}
+
+export function saveCreds(key: string, url: string) {
+  localStorage.setItem(KEY, key);
+  localStorage.setItem(URL_KEY, url.replace(/\/$/, ""));
+}
+
+export function clearCreds() {
+  localStorage.removeItem(KEY);
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function api<T>(path: string, init: RequestInit = {}, creds = getCreds()): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${creds.url}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(creds.key ? { Authorization: `Bearer ${creds.key}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(0, `Can't reach the API at ${creds.url}. Is it running?`);
+  }
+  if (res.status === 204) return undefined as T;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = body?.detail;
+    const msg = typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : res.statusText;
+    throw new ApiError(res.status, msg);
+  }
+  return body as T;
+}
+
+export const post = <T,>(path: string, data?: unknown) =>
+  api<T>(path, { method: "POST", body: data === undefined ? undefined : JSON.stringify(data) });
+export const put = <T,>(path: string, data: unknown) => api<T>(path, { method: "PUT", body: JSON.stringify(data) });
+export const del = (path: string) => api<void>(path, { method: "DELETE" });

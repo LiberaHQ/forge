@@ -11,7 +11,7 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner (stub until 2.4)
 cli/                          the `forge` command (health, whoami for now; full set in 2.5)
-web/                          console (Phase 3.5)
+web/                          Next.js console: projects, runs (live logs), datasets, secrets
 trainer/                      GPU-side code (installed on the GPU box, not in the laptop env)
   forge_trainer/
     spec.py                   JSON run spec (the platform will store this on each Run)
@@ -72,6 +72,8 @@ set -a; . ./.env; set +a; uv run forge health && uv run forge whoami
 ```bash
 curl -s -X POST localhost:8800/v1/projects -H "Authorization: Bearer $FORGE_API_KEY" -H 'Content-Type: application/json' -d '{"name":"writing"}'
 ```
+
+Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 and log in with your `FORGE_API_KEY`.
 
 Interactive API docs: http://localhost:8800/docs. Tests and lint:
 

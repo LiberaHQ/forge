@@ -1,0 +1,257 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
+import { del, post, put, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
+import { useApi } from "@/lib/hooks";
+
+const EXAMPLE_SPEC = {
+  model: "Qwen/Qwen3-0.6B",
+  dataset: "wp",
+  load_in_4bit: false,
+  precision: "fp16",
+  lora_r: 16,
+  lora_alpha: 32,
+  learning_rate: 0.0002,
+  epochs: 1,
+  per_device_batch_size: 4,
+  grad_accum_steps: 4,
+  max_seq_length: 512,
+};
+
+type Tab = "runs" | "datasets" | "secrets";
+
+export default function ProjectView() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { data: project, error } = useApi<Project>(`/v1/projects/${id}`);
+  const [tab, setTab] = useState<Tab>("runs");
+
+  async function remove() {
+    if (!project || !confirm(`Delete project "${project.name}" and everything in it?`)) return;
+    await del(`/v1/projects/${id}`);
+    router.push("/");
+  }
+
+  return (
+    <div className="space-y-6">
+      <Crumbs items={[{ href: "/", label: "Projects" }, { label: project?.name ?? "…" }]} />
+      <ErrorNote error={error} />
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-semibold">{project?.name ?? "…"}</h1>
+        <Button variant="danger" onClick={remove}>Delete project</Button>
+      </div>
+      <div className="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
+        {(["runs", "datasets", "secrets"] as Tab[]).map((t) => (
+          <button key={t} onClick={() => setTab(t)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm capitalize ${tab === t
+              ? "border-zinc-900 font-medium dark:border-zinc-100" : "border-transparent text-zinc-500"}`}>
+            {t}
+          </button>
+        ))}
+      </div>
+      {tab === "runs" && <Runs projectId={id} />}
+      {tab === "datasets" && <Datasets projectId={id} />}
+      {tab === "secrets" && <Secrets projectId={id} />}
+    </div>
+  );
+}
+
+function Runs({ projectId }: { projectId: string }) {
+  const { data: runs, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
+  const [kind, setKind] = useState<Run["kind"]>("sft");
+  const [spec, setSpec] = useState(JSON.stringify(EXAMPLE_SPEC, null, 2));
+  const [formError, setFormError] = useState<string | null>(null);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(spec);
+    } catch {
+      setFormError("The spec isn't valid JSON.");
+      return;
+    }
+    try {
+      await post(`/v1/projects/${projectId}/runs`, { kind, spec: parsed });
+      setFormError(null);
+      reload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <ErrorNote error={error} />
+      <Card title="Runs">
+        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>No runs yet.</Empty> : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500">
+              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th><th>Duration</th><th>Created</th></tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {runs.map((r) => (
+                <tr key={r.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                  <td className="py-2 font-mono">
+                    <Link href={`/runs/${r.id}`} className="underline-offset-2 hover:underline">{r.id.slice(0, 8)}</Link>
+                  </td>
+                  <td>{r.kind}</td>
+                  <td className="text-zinc-600 dark:text-zinc-400">{String(r.spec.model ?? "—")}</td>
+                  <td><Badge status={r.status} /></td>
+                  <td>{duration(r.started_at, r.finished_at)}</td>
+                  <td className="text-zinc-500">{ago(r.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      <Card title="New run">
+        <form onSubmit={create} className="space-y-3">
+          <p className="text-sm text-zinc-500">
+            The run is queued. Launching it on a GPU arrives with the worker in Phase 2.4.
+          </p>
+          <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as Run["kind"])}>
+            <option value="sft">SFT (supervised fine-tuning)</option>
+            <option value="grpo">GRPO (reinforcement learning)</option>
+            <option value="eval">Eval</option>
+          </select>
+          <textarea className={`${inputCls} h-64 font-mono text-xs`} value={spec}
+            onChange={(e) => setSpec(e.target.value)} spellCheck={false} />
+          <ErrorNote error={formError} />
+          <Button type="submit">Queue run</Button>
+        </form>
+      </Card>
+    </div>
+  );
+}
+
+function Datasets({ projectId }: { projectId: string }) {
+  const { data: datasets, error, reload } = useApi<Dataset[]>(`/v1/projects/${projectId}/datasets`);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<Dataset["kind"]>("train");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await post(`/v1/projects/${projectId}/datasets`, { name: name.trim(), kind });
+      setName("");
+      setFormError(null);
+      reload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <ErrorNote error={error} />
+      <Card title="Datasets">
+        {datasets === null ? <Empty>Loading…</Empty> : datasets.length === 0 ? <Empty>No datasets yet.</Empty> : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500">
+              <tr><th className="pb-2">Name</th><th>Kind</th><th>Status</th><th>Rows</th><th>Created</th><th /></tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {datasets.map((d) => (
+                <tr key={d.id}>
+                  <td className="py-2 font-medium">{d.name}</td>
+                  <td>{d.kind}</td>
+                  <td><Badge status={d.status} /></td>
+                  <td>{d.row_count?.toLocaleString() ?? "—"}</td>
+                  <td className="text-zinc-500">{ago(d.created_at)}</td>
+                  <td className="text-right">
+                    <button className="text-xs text-red-600 hover:underline"
+                      onClick={async () => { if (confirm(`Delete dataset ${d.name}?`)) { await del(`/v1/datasets/${d.id}`); reload(); } }}>
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      <Card title="New dataset">
+        <form onSubmit={create} className="space-y-3">
+          <p className="text-sm text-zinc-500">
+            This registers the name. Uploading the JSONL file arrives in Phase 2.3.
+          </p>
+          <div className="flex gap-3">
+            <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. wp" required />
+            <select className={`${inputCls} w-40`} value={kind} onChange={(e) => setKind(e.target.value as Dataset["kind"])}>
+              <option value="train">train</option>
+              <option value="eval">eval</option>
+            </select>
+            <Button type="submit">Add</Button>
+          </div>
+          <ErrorNote error={formError} />
+        </form>
+      </Card>
+    </div>
+  );
+}
+
+function Secrets({ projectId }: { projectId: string }) {
+  const { data: secrets, error, reload } = useApi<Secret[]>(`/v1/projects/${projectId}/secrets`);
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await put(`/v1/projects/${projectId}/secrets/${encodeURIComponent(key.trim())}`, { value });
+      setKey("");
+      setValue("");
+      setFormError(null);
+      reload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <ErrorNote error={error} />
+      <Card title="Secrets">
+        <p className="mb-3 text-sm text-zinc-500">
+          Stored encrypted. Values are never shown again, only names. Runs get the secrets they need as environment variables.
+        </p>
+        {secrets === null ? <Empty>Loading…</Empty> : secrets.length === 0 ? <Empty>No secrets yet.</Empty> : (
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {secrets.map((s) => (
+              <li key={s.key} className="flex items-center justify-between py-2 text-sm">
+                <span className="font-mono">{s.key}</span>
+                <span className="flex items-center gap-4 text-zinc-500">
+                  updated {ago(s.updated_at)}
+                  <button className="text-xs text-red-600 hover:underline"
+                    onClick={async () => { if (confirm(`Delete secret ${s.key}?`)) { await del(`/v1/projects/${projectId}/secrets/${encodeURIComponent(s.key)}`); reload(); } }}>
+                    Delete
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card title="Add or replace a secret">
+        <form onSubmit={save} className="space-y-3">
+          <div className="flex gap-3">
+            <input className={`${inputCls} font-mono`} value={key} onChange={(e) => setKey(e.target.value)}
+              placeholder="HF_TOKEN" required pattern="[A-Za-z_][A-Za-z0-9_]*" title="Letters, numbers and underscores" />
+            <input type="password" className={inputCls} value={value} onChange={(e) => setValue(e.target.value)}
+              placeholder="value" required autoComplete="off" />
+            <Button type="submit">Save</Button>
+          </div>
+          <ErrorNote error={formError} />
+        </form>
+      </Card>
+    </div>
+  );
+}

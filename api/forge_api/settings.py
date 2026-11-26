@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     # Fernet key that encrypts project secrets. Required only when secrets are used.
     master_key: str = ""
+    # Browser origins allowed to call the API (the web console), comma-separated.
+    cors_origins: str = "http://localhost:3000"
 
 
 @lru_cache

@@ -49,3 +49,15 @@ def test_other_orgs_projects_are_invisible(client, make_user):
         client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": {"model": "x"}}, headers=bob).status_code
         == 404
     )
+
+
+def test_cors_allows_the_web_console(client):
+    r = client.options(
+        "/v1/projects",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:3000"
