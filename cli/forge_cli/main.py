@@ -1,46 +1,371 @@
-"""The forge CLI. Phase 2.1 ships only `forge health` and `forge whoami`;
-the full command set (login, projects, datasets, train) is Phase 2.5."""
+"""forge: train, eval and serve open models on rented GPUs."""
 
 from __future__ import annotations
 
-import os
+import json
+import time
+from pathlib import Path
+from typing import Annotated, Any
 
-import httpx
 import typer
-from rich import print
+from rich import print as rprint
+from rich.console import Console
+from rich.table import Table
 
-app = typer.Typer(help="forge: train, eval and serve open models on rented GPUs.", no_args_is_help=True)
+from . import client, config
+from .client import fail
+from .jsonl import BadLine, validate
+
+app = typer.Typer(help=__doc__, no_args_is_help=True, rich_markup_mode="rich")
+project_app = typer.Typer(help="Create and pick projects.", no_args_is_help=True)
+secrets_app = typer.Typer(help="Store API tokens for your runs (encrypted on the server).", no_args_is_help=True)
+datasets_app = typer.Typer(help="Training and eval datasets.", no_args_is_help=True)
+train_app = typer.Typer(help="Start, watch and stop training runs.", no_args_is_help=True)
+app.add_typer(project_app, name="project")
+app.add_typer(secrets_app, name="secrets")
+app.add_typer(datasets_app, name="datasets")
+app.add_typer(train_app, name="train")
+
+console = Console()
+ACTIVE = {"queued", "provisioning", "running"}
+STATUS_COLOR = {
+    "queued": "white",
+    "provisioning": "yellow",
+    "running": "blue",
+    "succeeded": "green",
+    "failed": "red",
+    "cancelled": "dim",
+    "pending": "yellow",
+    "ready": "green",
+}
+ProjectOpt = Annotated[str | None, typer.Option("--project", "-p", help="Project name (default: forge project use)")]
 
 
-def api_url() -> str:
-    return os.environ.get("FORGE_API_URL", "http://localhost:8800").rstrip("/")
+def status(s: str) -> str:
+    return f"[{STATUS_COLOR.get(s, 'white')}]{s}[/]"
+
+
+def ago(iso: str | None) -> str:
+    if not iso:
+        return "—"
+    from datetime import UTC, datetime
+
+    s = (datetime.now(UTC) - datetime.fromisoformat(iso)).total_seconds()
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if s >= size:
+            return f"{int(s // size)}{unit} ago"
+    return f"{int(max(s, 0))}s ago"
+
+
+def resolve_project(name: str | None) -> dict:
+    name = name or config.current_project()
+    if not name:
+        raise fail("no project chosen. Run [bold]forge project init <name>[/bold] or pass --project.")
+    for p in client.get("/v1/projects"):
+        if p["name"] == name:
+            return p
+    raise fail(f"project '{name}' not found. See [bold]forge project list[/bold].")
+
+
+def resolve_run(run_id: str, project: str | None = None) -> dict:
+    """Accepts a full run id or its first characters (as shown in tables)."""
+    if len(run_id) == 36:
+        return client.get(f"/v1/runs/{run_id}")
+    p = resolve_project(project)
+    matches = [r for r in client.get(f"/v1/projects/{p['id']}/runs") if r["id"].startswith(run_id)]
+    if len(matches) != 1:
+        raise fail(f"{'no' if not matches else 'more than one'} run in '{p['name']}' starts with '{run_id}'")
+    return matches[0]
+
+
+# --- account -----------------------------------------------------------------
+
+
+@app.command()
+def login(
+    api_url: Annotated[str, typer.Option(help="forge API address")] = config.DEFAULT_URL,
+    key: Annotated[str | None, typer.Option(help="API key (prompted, hidden, if left out)")] = None,
+) -> None:
+    """Save your API key in ~/.forge (only readable by you)."""
+    key = key or typer.prompt("API key", hide_input=True)
+    cfg = config.load()
+    old = {k: cfg.get(k) for k in ("api_url", "api_key")}
+    cfg.update(api_url=api_url.rstrip("/"), api_key=key.strip())
+    config.save(cfg)
+    try:
+        me = client.get("/v1/me")
+    except typer.Exit:
+        cfg.update(old)
+        config.save(cfg)
+        raise
+    rprint(f"[green]Logged in[/green] as {me['email']} (org {me['org_name']}). Key saved in {config.config_dir()}")
+
+
+@app.command()
+def logout() -> None:
+    """Forget the saved API key."""
+    cfg = config.load()
+    cfg.pop("api_key", None)
+    config.save(cfg)
+    rprint("Logged out.")
+
+
+@app.command()
+def whoami() -> None:
+    """Show who your API key belongs to."""
+    me = client.get("/v1/me")
+    proj = config.current_project()
+    rprint(f"{me['email']} in org [bold]{me['org_name']}[/bold]" + (f", project [bold]{proj}[/bold]" if proj else ""))
 
 
 @app.command()
 def health() -> None:
     """Check that the forge API is up."""
+    client.call("GET", "/health", need_key=False)
+    rprint(f"[green]ok[/green] {config.api_url()}")
+
+
+# --- projects ----------------------------------------------------------------
+
+
+@project_app.command("init")
+def project_init(name: str) -> None:
+    """Create a project (if needed) and make it the current one."""
+    existing = [p for p in client.get("/v1/projects") if p["name"] == name]
+    if not existing:
+        client.post("/v1/projects", {"name": name})
+        rprint(f"Created project [bold]{name}[/bold].")
+    cfg = config.load()
+    cfg["project"] = name
+    config.save(cfg)
+    rprint(f"Current project: [bold]{name}[/bold]")
+
+
+@project_app.command("use")
+def project_use(name: str) -> None:
+    """Switch the current project."""
+    resolve_project(name)
+    cfg = config.load()
+    cfg["project"] = name
+    config.save(cfg)
+    rprint(f"Current project: [bold]{name}[/bold]")
+
+
+@project_app.command("list")
+def project_list() -> None:
+    """List your projects."""
+    current = config.current_project()
+    t = Table("", "name", "created")
+    for p in client.get("/v1/projects"):
+        t.add_row("*" if p["name"] == current else "", p["name"], ago(p["created_at"]))
+    console.print(t)
+
+
+@project_app.command("delete")
+def project_delete(name: str, yes: Annotated[bool, typer.Option("--yes", "-y")] = False) -> None:
+    """Delete a project and everything in it."""
+    p = resolve_project(name)
+    if not yes:
+        typer.confirm(f"Delete project '{name}' with all its runs, datasets and secrets?", abort=True)
+    client.delete(f"/v1/projects/{p['id']}")
+    cfg = config.load()
+    if cfg.get("project") == name:
+        cfg.pop("project")
+        config.save(cfg)
+    rprint(f"Deleted project {name}.")
+
+
+# --- secrets -----------------------------------------------------------------
+
+
+@secrets_app.command("put")
+def secrets_put(
+    key: Annotated[str, typer.Option("--key", "-k", help="e.g. HF_TOKEN")],
+    value: Annotated[str | None, typer.Option("--value", help="Prompted (hidden) if left out")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Store or replace a secret. Leave out --value to type it hidden."""
+    value = value or typer.prompt(f"Value for {key}", hide_input=True)
+    p = resolve_project(project)
+    client.put(f"/v1/projects/{p['id']}/secrets/{key}", {"value": value})
+    rprint(f"Saved secret [bold]{key}[/bold] in {p['name']}.")
+
+
+@secrets_app.command("list")
+def secrets_list(project: ProjectOpt = None) -> None:
+    """List secret names (values are never shown)."""
+    p = resolve_project(project)
+    t = Table("key", "updated")
+    for s in client.get(f"/v1/projects/{p['id']}/secrets"):
+        t.add_row(s["key"], ago(s["updated_at"]))
+    console.print(t)
+
+
+@secrets_app.command("delete")
+def secrets_delete(key: str, project: ProjectOpt = None) -> None:
+    """Delete a secret."""
+    p = resolve_project(project)
+    client.delete(f"/v1/projects/{p['id']}/secrets/{key}")
+    rprint(f"Deleted secret {key}.")
+
+
+# --- datasets ----------------------------------------------------------------
+
+
+@datasets_app.command("upload")
+def datasets_upload(
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+    name: Annotated[str, typer.Option("--name", "-n")],
+    kind: Annotated[str, typer.Option("--kind", help="train or eval")] = "train",
+    project: ProjectOpt = None,
+) -> None:
+    """Check a JSONL file and register it. (Sending the file to storage arrives next.)"""
+    if kind not in ("train", "eval"):
+        raise fail("--kind must be train or eval")
     try:
-        r = httpx.get(f"{api_url()}/health", timeout=5)
-        r.raise_for_status()
-    except httpx.HTTPError as e:
-        print(f"[red]API not reachable at {api_url()}[/red]: {e}")
-        raise typer.Exit(1) from e
-    print(f"[green]ok[/green] {api_url()}")
+        rows = validate(file)
+    except BadLine as e:
+        raise fail(f"{file}: {e}") from e
+    rprint(f"{file.name}: [green]{rows:,} valid rows[/green]")
+    p = resolve_project(project)
+    d = client.post(f"/v1/projects/{p['id']}/datasets", {"name": name, "kind": kind})
+    rprint(
+        f"Registered dataset [bold]{name}[/bold] ({kind}), status {status(d['status'])}. "
+        "The file upload itself arrives with storage support."
+    )
 
 
-@app.command()
-def whoami() -> None:
-    """Show the user and org behind FORGE_API_KEY."""
-    key = os.environ.get("FORGE_API_KEY")
-    if not key:
-        print("[red]Set FORGE_API_KEY[/red] (forge login arrives in Phase 2.5)")
-        raise typer.Exit(1)
-    r = httpx.get(f"{api_url()}/v1/me", headers={"Authorization": f"Bearer {key}"}, timeout=5)
-    if r.status_code != 200:
-        print(f"[red]{r.status_code}[/red] {r.json().get('detail', r.text)}")
-        raise typer.Exit(1)
-    me = r.json()
-    print(f"{me['email']} in org [bold]{me['org_name']}[/bold]")
+@datasets_app.command("list")
+def datasets_list(project: ProjectOpt = None) -> None:
+    """List datasets in the project."""
+    p = resolve_project(project)
+    t = Table("name", "kind", "status", "rows", "created")
+    for d in client.get(f"/v1/projects/{p['id']}/datasets"):
+        rows = f"{d['row_count']:,}" if d["row_count"] is not None else "—"
+        t.add_row(d["name"], d["kind"], status(d["status"]), rows, ago(d["created_at"]))
+    console.print(t)
+
+
+@datasets_app.command("delete")
+def datasets_delete(name: str, project: ProjectOpt = None) -> None:
+    """Delete a dataset."""
+    p = resolve_project(project)
+    match = [d for d in client.get(f"/v1/projects/{p['id']}/datasets") if d["name"] == name]
+    if not match:
+        raise fail(f"dataset '{name}' not found")
+    client.delete(f"/v1/datasets/{match[0]['id']}")
+    rprint(f"Deleted dataset {name}.")
+
+
+# --- training ----------------------------------------------------------------
+
+
+def _parse_set(items: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for item in items:
+        k, sep, v = item.partition("=")
+        if not sep:
+            raise fail(f"--set expects key=value, got '{item}'")
+        try:
+            out[k] = json.loads(v)
+        except json.JSONDecodeError:
+            out[k] = v
+    return out
+
+
+@train_app.command("run")
+def train_run(
+    model: Annotated[str, typer.Option(help="e.g. Qwen/Qwen3-0.6B")],
+    train_dataset: Annotated[str, typer.Option("--train-dataset", help="Dataset name in this project")],
+    method: Annotated[str, typer.Option(help="sft or grpo")] = "sft",
+    eval_dataset: Annotated[str | None, typer.Option("--eval-dataset")] = None,
+    config_file: Annotated[
+        Path | None,
+        typer.Option("--config", exists=True, dir_okay=False, help="JSON spec, like trainer/configs/*.json"),
+    ] = None,
+    set_: Annotated[list[str] | None, typer.Option("--set", help="Override a spec field, key=value")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Queue a training run."""
+    if method not in ("sft", "grpo"):
+        raise fail("--method must be sft or grpo")
+    p = resolve_project(project)
+    names = {d["name"] for d in client.get(f"/v1/projects/{p['id']}/datasets")}
+    for ds in filter(None, (train_dataset, eval_dataset)):
+        if ds not in names:
+            raise fail(f"dataset '{ds}' is not in project '{p['name']}'. Upload it with forge datasets upload.")
+    spec: dict[str, Any] = json.loads(config_file.read_text()) if config_file else {}
+    spec.pop("output_dir", None)  # the platform decides where outputs go
+    spec.update(model=model, dataset=train_dataset)
+    if eval_dataset:
+        spec["eval_dataset"] = eval_dataset
+    spec.update(_parse_set(set_ or []))
+    run = client.post(f"/v1/projects/{p['id']}/runs", {"kind": method, "spec": spec})
+    rprint(f"Queued {method} run [bold]{run['id'][:8]}[/bold] on {model} with dataset {train_dataset}.")
+    rprint(f"Follow it with: [bold]forge train logs {run['id'][:8]} -f[/bold]")
+
+
+@train_app.command("list")
+def train_list(project: ProjectOpt = None) -> None:
+    """List runs in the project, newest first."""
+    p = resolve_project(project)
+    t = Table("run", "kind", "model", "status", "created")
+    for r in client.get(f"/v1/projects/{p['id']}/runs"):
+        t.add_row(r["id"][:8], r["kind"], str(r["spec"].get("model", "—")), status(r["status"]), ago(r["created_at"]))
+    console.print(t)
+
+
+@train_app.command("get")
+def train_get(run_id: str, project: ProjectOpt = None) -> None:
+    """Show one run, including its full spec."""
+    r = resolve_run(run_id, project)
+    rprint(f"[bold]{r['id']}[/bold]  {r['kind']}  {status(r['status'])}  created {ago(r['created_at'])}")
+    if r["error"]:
+        rprint(f"[red]{r['error']}[/red]")
+    console.print_json(json.dumps(r["spec"]))
+
+
+@train_app.command("logs")
+def train_logs(
+    run_id: str,
+    follow: Annotated[bool, typer.Option("--follow", "-f", help="Keep printing until the run ends")] = False,
+    project: ProjectOpt = None,
+) -> None:
+    """Print a run's log events."""
+    r = resolve_run(run_id, project)
+    last = 0
+    while True:
+        for e in client.get(f"/v1/runs/{r['id']}/events", params={"after_id": last}):
+            last = e["id"]
+            color = {"error": "red", "warning": "yellow"}.get(e["level"], "")
+            t = e["time"][11:19]
+            rprint(f"[dim]{t}[/dim] " + (f"[{color}]{e['message']}[/]" if color else e["message"]))
+        if not follow:
+            return
+        r = client.get(f"/v1/runs/{r['id']}")
+        if r["status"] not in ACTIVE:
+            rprint(f"Run ended: {status(r['status'])}")
+            return
+        time.sleep(2)
+
+
+@train_app.command("checkpoints")
+def train_checkpoints(run_id: str, project: ProjectOpt = None) -> None:
+    """List a run's checkpoints."""
+    r = resolve_run(run_id, project)
+    t = Table("step", "metrics", "location", "saved")
+    for c in client.get(f"/v1/runs/{r['id']}/checkpoints"):
+        metrics = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}" for k, v in c["metrics"].items())
+        t.add_row(str(c["step"]) + (" ★" if c["promoted"] else ""), metrics, c["r2_prefix"], ago(c["created_at"]))
+    console.print(t)
+
+
+@train_app.command("stop")
+def train_stop(run_id: str, project: ProjectOpt = None) -> None:
+    """Cancel a run."""
+    r = resolve_run(run_id, project)
+    r = client.post(f"/v1/runs/{r['id']}/cancel")
+    rprint(f"Run {r['id'][:8]} is now {status(r['status'])}.")
 
 
 if __name__ == "__main__":

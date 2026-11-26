@@ -10,7 +10,7 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   migrations/                 Alembic migrations
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner (stub until 2.4)
-cli/                          the `forge` command (health, whoami for now; full set in 2.5)
+cli/                          the `forge` command: login, project, secrets, datasets, train
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
 trainer/                      GPU-side code (installed on the GPU box, not in the laptop env)
   forge_trainer/
@@ -72,6 +72,35 @@ set -a; . ./.env; set +a; uv run forge health && uv run forge whoami
 ```bash
 curl -s -X POST localhost:8800/v1/projects -H "Authorization: Bearer $FORGE_API_KEY" -H 'Content-Type: application/json' -d '{"name":"writing"}'
 ```
+
+Use the CLI (activate the env once per terminal with `source .venv/bin/activate`, or prefix with `uv run`):
+
+```bash
+forge login
+```
+
+```bash
+forge project init writing
+```
+
+```bash
+forge datasets upload trainer/data/wp_train.jsonl --name wp
+```
+
+```bash
+forge train run --model Qwen/Qwen3-0.6B --train-dataset wp --config trainer/configs/sft_qwen3_0.6b_wp.json
+```
+
+```bash
+forge train list
+```
+
+```bash
+forge train logs <run> -f
+```
+
+Runs stay queued until the worker (Phase 2.4) exists. `forge secrets put --key HF_TOKEN` asks for the value hidden.
+Run ids can be shortened to the 8 characters the tables show.
 
 Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 and log in with your `FORGE_API_KEY`.
 

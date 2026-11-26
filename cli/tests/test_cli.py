@@ -3,11 +3,14 @@ from typer.testing import CliRunner
 from forge_cli.main import app
 
 
-def test_help_lists_commands():
+def test_help_lists_command_groups():
     out = CliRunner().invoke(app, ["--help"]).output
-    assert "health" in out and "whoami" in out
+    for cmd in ("login", "project", "secrets", "datasets", "train"):
+        assert cmd in out
 
 
-def test_whoami_needs_key(monkeypatch):
+def test_commands_need_login(monkeypatch, tmp_path):
     monkeypatch.delenv("FORGE_API_KEY", raising=False)
-    assert CliRunner().invoke(app, ["whoami"]).exit_code == 1
+    monkeypatch.setenv("FORGE_CONFIG_DIR", str(tmp_path))
+    r = CliRunner().invoke(app, ["project", "list"])
+    assert r.exit_code == 1 and "forge login" in r.output
