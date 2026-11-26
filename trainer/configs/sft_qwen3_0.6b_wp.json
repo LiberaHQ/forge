@@ -1,0 +1,16 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "load_in_4bit": true,
+  "precision": "fp16",
+  "dataset": "data/wp_train.jsonl",
+  "max_train_examples": 2000,
+  "max_eval_examples": 30,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "learning_rate": 0.0002,
+  "epochs": 1,
+  "per_device_batch_size": 2,
+  "grad_accum_steps": 8,
+  "max_seq_length": 512,
+  "output_dir": "outputs/sft-qwen3-0.6b-wp"
+}

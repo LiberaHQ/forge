@@ -7,3 +7,5 @@ artifacts/
 .env
 *.pdf
 .DS_Store
+wp/
+trainer/data/
