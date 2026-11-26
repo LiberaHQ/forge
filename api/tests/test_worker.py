@@ -1,0 +1,188 @@
+"""The worker end to end with a fake GPU machine (a temp folder standing in for SSH)."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from forge_api import db
+from forge_api.models import Run, RunStatus
+from forge_api.storage import get_storage
+from forge_worker.runner import Runner, build_spec, claim_next
+from forge_worker.settings import WorkerSettings
+
+CHAT = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
+
+
+class FakeGPU:
+    """Pretends to train: each poll appends metrics; after `steps` polls it writes the adapter."""
+
+    def __init__(self, root: Path, fail: bool = False, on_poll=None, polls: int = 3):
+        self.root, self.fail, self.on_poll, self.polls = root, fail, on_poll, polls
+        self.workdir = str(root)
+        self.n, self.killed, self.removed = 0, False, []
+
+    def _p(self, rel):
+        return self.root / rel
+
+    def prepare(self, trainer_dir):
+        self.prepared = True
+
+    def put_file(self, local, remote_rel):
+        self._p(remote_rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(local, self._p(remote_rel))
+
+    def start(self, spec_rel, log_rel):
+        self.spec = json.loads(self._p(spec_rel).read_text())
+        self.out = self._p(self.spec["output_dir"])
+        (self.out / "trainer_state").mkdir(parents=True)
+        self._p(log_rel).write_text("  0%| 0/6 [00:00<?, ?it/s]\n")
+        self.log = self._p(log_rel)
+        return 4242
+
+    def is_alive(self, pid):
+        if self.on_poll:
+            self.on_poll(self.n)
+        if self.killed:
+            return False
+        self.n += 1
+        with (self.out / "metrics.jsonl").open("a") as f:
+            f.write(json.dumps({"step": self.n * 2, "loss": 4.0 - self.n, "learning_rate": 1e-4}) + "\n")
+        (self.out / "trainer_state" / f"checkpoint-{self.n * 2}").mkdir()
+        if self.n < self.polls:
+            return True
+        if self.fail:
+            self.log.write_text("Traceback...\ntorch.OutOfMemoryError: CUDA out of memory\n")
+        else:
+            (self.out / "adapter").mkdir()
+            (self.out / "adapter" / "adapter_model.safetensors").write_bytes(b"weights")
+            (self.out / "summary.json").write_text(
+                json.dumps({"steps": self.n * 2, "first_loss": 3.0, "last_loss": 4.0 - self.n, "runtime_min": 1.0})
+            )
+        return False
+
+    def kill(self, pid):
+        self.killed = True
+
+    def read_lines(self, rel, start):
+        p = self._p(rel)
+        return p.read_text().splitlines()[start:] if p.exists() else []
+
+    def read_text(self, rel):
+        p = self._p(rel)
+        return p.read_text() if p.exists() else None
+
+    def list_dir(self, rel):
+        p = self._p(rel)
+        return sorted(x.name for x in p.iterdir()) if p.exists() else []
+
+    def fetch_dir(self, rel, local):
+        shutil.copytree(self._p(rel), local)
+
+    def remove(self, rel):
+        self.removed.append(rel)
+        shutil.rmtree(self._p(rel), ignore_errors=True) if self._p(rel).is_dir() else self._p(rel).unlink(
+            missing_ok=True
+        )
+
+
+@pytest.fixture
+def queued_run(client, make_user):
+    h = make_user()
+    pid = client.post("/v1/projects", json={"name": "p"}, headers=h).json()["id"]
+    d = client.post(f"/v1/projects/{pid}/datasets", json={"name": "wp", "kind": "train"}, headers=h).json()
+    url = client.post(f"/v1/datasets/{d['id']}/upload", headers=h).json()["url"]
+    client.put(url, content="\n".join(json.dumps(CHAT) for _ in range(4)).encode())
+    client.post(f"/v1/datasets/{d['id']}/finalize", headers=h)
+    spec = {"model": "Qwen/Qwen3-0.6B", "dataset": "wp", "lora_r": 8, "made_up": 1}
+    run = client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": spec}, headers=h).json()
+    return run, h
+
+
+SETTINGS = WorkerSettings(ssh_host="fake", poll_seconds=0, hourly_usd=0.06)
+
+
+def events(client, h, rid):
+    return [e["message"] for e in client.get(f"/v1/runs/{rid}/events", headers=h).json()]
+
+
+def test_build_spec_maps_dataset_and_drops_unknown_keys():
+    spec, warnings = build_spec(
+        {"model": "m", "dataset": "wp", "lora_r": 8, "zzz": 1}, "abc", {"model", "lora_r", "dataset", "output_dir"}
+    )
+    assert spec == {"model": "m", "lora_r": 8, "dataset": "runs/abc/train.jsonl", "output_dir": "outputs/run-abc"}
+    assert "zzz" in warnings[0]
+
+
+def test_successful_run(client, queued_run, tmp_path):
+    run, h = queued_run
+    rid = claim_next()
+    assert str(rid) == run["id"] and claim_next() is None  # claimed once
+    gpu = FakeGPU(tmp_path)
+    assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded
+
+    r = client.get(f"/v1/runs/{rid}", headers=h).json()
+    assert r["status"] == "succeeded" and r["started_at"] and r["finished_at"]
+    assert gpu.spec["lora_r"] == 8 and "made_up" not in gpu.spec
+    assert (tmp_path / gpu.spec["dataset"]).exists() is False  # cleaned up after
+    msgs = events(client, h, rid)
+    assert any("made_up" in m for m in msgs) and any("step 2  loss 3.000" in m for m in msgs)
+    assert any("6 optimizer steps" in m for m in msgs) and any("adapter saved" in m for m in msgs)
+    cks = client.get(f"/v1/runs/{rid}/checkpoints", headers=h).json()
+    assert [c["step"] for c in cks] == [2, 4, 6]
+    assert [c["metrics"].get("loss") for c in cks[:2]] == [3.0, 2.0]  # each checkpoint has its own step's loss
+    assert cks[-1]["r2_prefix"] == f"runs/{rid}/adapter" and cks[-1]["metrics"]["last_loss"] == 1.0
+    assert get_storage().exists(f"runs/{rid}/adapter/adapter_model.safetensors")
+    assert get_storage().exists(f"runs/{rid}/metrics.jsonl")
+
+
+def test_failed_training_reports_the_error(client, queued_run, tmp_path):
+    run, h = queued_run
+    rid = claim_next()
+    assert Runner(FakeGPU(tmp_path, fail=True), SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.failed
+    r = client.get(f"/v1/runs/{rid}", headers=h).json()
+    assert r["status"] == "failed" and "OutOfMemoryError" in r["error"]
+
+
+def test_cancel_kills_the_process(client, queued_run, tmp_path):
+    run, h = queued_run
+    rid = claim_next()
+
+    def cancel_on_second_poll(n):
+        if n == 1:
+            client.post(f"/v1/runs/{rid}/cancel", headers=h)
+
+    gpu = FakeGPU(tmp_path, on_poll=cancel_on_second_poll, polls=10)
+    assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.cancelled
+    assert gpu.killed and client.get(f"/v1/runs/{rid}", headers=h).json()["status"] == "cancelled"
+
+
+def test_cost_limit_stops_the_run(client, queued_run, tmp_path, monkeypatch):
+    run, h = queued_run
+    rid = claim_next()
+    clock = iter(range(0, 10**7, 3600))  # every look at the clock is one more hour
+    monkeypatch.setattr("forge_worker.runner.time.monotonic", lambda: next(clock))
+    s = WorkerSettings(ssh_host="fake", poll_seconds=0, hourly_usd=1.0, max_cost_usd=1.5, max_runtime_min=10**6)
+    gpu = FakeGPU(tmp_path, polls=50)
+    assert Runner(gpu, s, sleep=lambda s: None).execute(rid) == RunStatus.failed
+    r = client.get(f"/v1/runs/{rid}", headers=h).json()
+    assert gpu.killed and "$1.5 limit" in r["error"]
+
+
+def test_missing_dataset_fails_fast(client, make_user, tmp_path):
+    h = make_user()
+    pid = client.post("/v1/projects", json={"name": "p"}, headers=h).json()["id"]
+    client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": {"model": "m", "dataset": "nope"}}, headers=h)
+    rid = claim_next()
+    assert Runner(FakeGPU(tmp_path), SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.failed
+    with db.SessionLocal() as s:
+        assert "missing or not ready" in s.get(Run, rid).error
+
+
+def test_unsupported_kind_is_failed_not_claimed(client, make_user):
+    h = make_user()
+    pid = client.post("/v1/projects", json={"name": "p"}, headers=h).json()["id"]
+    rid = client.post(f"/v1/projects/{pid}/runs", json={"kind": "grpo", "spec": {"model": "m"}}, headers=h).json()["id"]
+    assert claim_next() is None
+    assert "can't run grpo" in client.get(f"/v1/runs/{rid}", headers=h).json()["error"]

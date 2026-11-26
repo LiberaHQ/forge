@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -9,9 +8,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import TERMINAL, TRANSITIONS, Checkpoint, Run, RunEvent, RunKind, RunStatus, User
+from ..models import Checkpoint, Run, RunEvent, RunKind, RunStatus, User
 from ..schemas import CheckpointIn, CheckpointOut, EventIn, EventOut, RunIn, RunOut, RunStatusIn
 from ..security import current_user
+from ..services import transition
 from .deps import project_for, run_for
 
 router = APIRouter(prefix="/v1", tags=["runs"])
@@ -50,37 +50,15 @@ def get_run(run_id: uuid.UUID, user: User = Depends(current_user), db: Session =
     return run_for(db, user, run_id)
 
 
-def _move(db: Session, run: Run, new: RunStatus, error: str | None = None) -> Run:
-    if new not in TRANSITIONS.get(run.status, set()):
-        raise HTTPException(409, f"cannot move run from {run.status.value} to {new.value}")
-    now = datetime.now(UTC)
-    if new == RunStatus.running and run.started_at is None:
-        run.started_at = now
-    if new in TERMINAL:
-        run.finished_at = now
-    run.status = new
-    run.error = error or run.error
-    db.add(
-        RunEvent(
-            run_id=run.id,
-            level="error" if new == RunStatus.failed else "info",
-            message=f"status -> {new.value}" + (f": {error}" if error else ""),
-        )
-    )
-    db.commit()
-    db.refresh(run)
-    return run
-
-
 @router.post("/runs/{run_id}/status", response_model=RunOut)
 def set_status(run_id: uuid.UUID, body: RunStatusIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Used by the worker and trainer to report progress."""
-    return _move(db, run_for(db, user, run_id), body.status, body.error)
+    return transition(db, run_for(db, user, run_id), body.status, body.error)
 
 
 @router.post("/runs/{run_id}/cancel", response_model=RunOut)
 def cancel_run(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return _move(db, run_for(db, user, run_id), RunStatus.cancelled)
+    return transition(db, run_for(db, user, run_id), RunStatus.cancelled)
 
 
 @router.post("/runs/{run_id}/checkpoints", response_model=CheckpointOut, status_code=201)

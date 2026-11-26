@@ -1,20 +1,41 @@
-"""The job runner arrives in Phase 2.4: it will claim queued runs from Postgres
-(SELECT ... FOR UPDATE SKIP LOCKED), launch them on a rented GPU, stream logs
-and always tear the machine down. For now it only reports what is waiting.
+"""The forge worker: takes queued runs one at a time and trains them on the GPU machine.
 
-    uv run python -m forge_worker
+uv run python -m forge_worker          # keep running, check for work every few seconds
+uv run python -m forge_worker --once   # run at most one job, then exit
 """
 
-from sqlalchemy import func, select
+from __future__ import annotations
 
-from forge_api.db import SessionLocal
-from forge_api.models import Run, RunStatus
+import argparse
+import time
+
+from .provider import SSHProvider
+from .runner import Runner, claim_next
+from .settings import get_worker_settings
 
 
 def main() -> None:
-    with SessionLocal() as db:
-        n = db.scalar(select(func.count()).select_from(Run).where(Run.status == RunStatus.queued))
-    print(f"{n} queued run(s). The GPU launcher is Phase 2.4; nothing launched.")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--once", action="store_true", help="handle at most one run, then exit")
+    ap.add_argument("--idle-seconds", type=float, default=5.0)
+    args = ap.parse_args()
+
+    s = get_worker_settings()
+    runner = Runner(SSHProvider(s), s)
+    print(f"forge worker: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, waiting for queued runs")
+    while True:
+        rid = claim_next()
+        if rid is None:
+            if args.once:
+                print("no queued runs")
+                return
+            time.sleep(args.idle_seconds)
+            continue
+        print(f"run {rid}: starting")
+        status = runner.execute(rid)
+        print(f"run {rid}: {status.value}")
+        if args.once:
+            return
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   forge_api/routers/          REST endpoints, all behind API-key auth and scoped to your org
   migrations/                 Alembic migrations
   tests/                      pytest against a real Postgres (forge_test)
-worker/                       job runner (stub until 2.4)
+worker/                       job runner: trains queued runs on your GPU machine over SSH
 cli/                          the `forge` command: login, project, secrets, datasets, train
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
 trainer/                      GPU-side code (installed on the GPU box, not in the laptop env)
@@ -99,8 +99,21 @@ forge train list
 forge train logs <run> -f
 ```
 
-Uploads are checked line by line on your laptop and again on the server, which marks the dataset ready with its row count (or failed with the first bad line). `forge datasets preview wp` shows the first rows. Runs stay queued until the worker (Phase 2.4) exists. `forge secrets put --key HF_TOKEN` asks for the value hidden.
-Run ids can be shortened to the 8 characters the tables show.
+Uploads are checked line by line on your laptop and again on the server, which marks the dataset ready with its row count (or failed with the first bad line). `forge datasets preview wp` shows the first rows.  `forge secrets put --key HF_TOKEN` asks for the value hidden.
+Run ids can be shortened to the 8 characters the tables show. Repeat `--set` for each field (`--set max_steps=20 --set save_steps=10`).
+
+**Training on the GPU (worker).** Put the machine's SSH details in `.env` (`FORGE_GPU_SSH_HOST`, `FORGE_GPU_SSH_PORT`,
+price and limits; see `.env.example`), then leave the worker running in its own terminal:
+
+```bash
+uv run python -m forge_worker
+```
+
+It takes queued runs one at a time: copies the trainer code and the dataset to the machine (installing libraries on a
+fresh box), starts training, streams loss and checkpoints into the run's logs, stops the process if you
+`forge train stop` it or it passes the time or cost limit, and finally copies the adapter into storage
+(`runs/<run-id>/adapter/`) and marks the run succeeded or failed. It never rents or destroys machines: start and
+stop the Vast instance yourself. `--once` handles a single run and exits.
 
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`

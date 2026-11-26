@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import shutil
 import time
 from collections.abc import Iterator
 from functools import lru_cache
@@ -25,6 +26,7 @@ class Storage(Protocol):
     def iter_lines(self, key: str) -> Iterator[bytes]: ...
     def exists(self, key: str) -> bool: ...
     def delete(self, key: str) -> None: ...
+    def put_file(self, key: str, path: Path) -> None: ...
 
 
 # --- local disk ---------------------------------------------------------------
@@ -83,6 +85,11 @@ class LocalStorage:
     def delete(self, key: str) -> None:
         self.path(key).unlink(missing_ok=True)
 
+    def put_file(self, key: str, path: Path) -> None:
+        dest = self.path(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+
 
 # --- S3 / R2 -----------------------------------------------------------------
 
@@ -129,6 +136,9 @@ class S3Storage:
 
     def delete(self, key: str) -> None:
         self.s3.delete_object(Bucket=self.bucket, Key=key)
+
+    def put_file(self, key: str, path: Path) -> None:
+        self.s3.upload_file(str(path), self.bucket, key)
 
 
 @lru_cache
