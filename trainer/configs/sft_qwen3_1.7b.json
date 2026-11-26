@@ -1,0 +1,16 @@
+{
+  "model": "Qwen/Qwen3-1.7B",
+  "load_in_4bit": true,
+  "precision": "fp16",
+  "dataset": "HuggingFaceH4/no_robots",
+  "max_train_examples": 1000,
+  "max_eval_examples": 30,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "learning_rate": 0.0002,
+  "epochs": 1,
+  "per_device_batch_size": 1,
+  "grad_accum_steps": 16,
+  "max_seq_length": 768,
+  "output_dir": "outputs/sft-qwen3-1.7b"
+}

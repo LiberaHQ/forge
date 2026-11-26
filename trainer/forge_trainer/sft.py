@@ -1,0 +1,151 @@
+"""LoRA / QLoRA supervised fine-tuning driven by a JSON spec.
+
+    python -m forge_trainer.sft --config configs/sft_qwen3_0.6b.json
+    python -m forge_trainer.sft --config configs/sft_qwen3_0.6b.json --set max_steps=20
+
+Writes to <output_dir>:
+    adapter/            the LoRA adapter (adapter_model.safetensors + config)
+    metrics.jsonl       one line per logging step (loss, lr, grad_norm, ...)
+    spec.json           the exact spec this run used
+    summary.json        first/last loss, runtime, peak GPU memory
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import torch
+from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+from transformers import TrainerCallback
+from trl import SFTConfig, SFTTrainer
+
+from .data import load_split
+from .models import gpu_mem_gb, load_base, load_tokenizer
+from .spec import load_spec
+
+
+class JsonlMetrics(TrainerCallback):
+    """Append every log event to metrics.jsonl (the platform will tail this)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.path.write_text("")
+        self.losses: list[float] = []
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        if not logs:
+            return
+        row = {"step": state.global_step, "epoch": round(state.epoch or 0, 4), **logs}
+        if "loss" in logs:
+            self.losses.append(float(logs["loss"]))
+        with self.path.open("a") as f:
+            f.write(json.dumps(row) + "\n")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", required=True, help="path to a JSON run spec")
+    ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="override spec fields")
+    args = ap.parse_args()
+
+    spec = load_spec(args.config, args.set)
+    out = Path(spec.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "spec.json").write_text(spec.to_json())
+    print(spec.to_json())
+
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
+    print(f"GPU: {gpu} | bf16 supported: {torch.cuda.is_available() and torch.cuda.is_bf16_supported()}")
+
+    tokenizer = load_tokenizer(spec.model)
+    model = load_base(spec.model, spec.precision, spec.load_in_4bit)
+    model.config.use_cache = False
+
+    if spec.load_in_4bit:
+        model = prepare_model_for_kbit_training(
+            model,
+            use_gradient_checkpointing=True,
+            gradient_checkpointing_kwargs={"use_reentrant": False},
+        )
+
+    model = get_peft_model(
+        model,
+        LoraConfig(
+            r=spec.lora_r,
+            lora_alpha=spec.lora_alpha,
+            lora_dropout=spec.lora_dropout,
+            target_modules=spec.target_modules,
+            bias="none",
+            task_type="CAUSAL_LM",
+        ),
+    )
+    # fp16 mixed precision needs fp32 trainable weights, or the grad scaler fails.
+    for p in model.parameters():
+        if p.requires_grad and p.dtype != torch.float32:
+            p.data = p.data.float()
+    model.print_trainable_parameters()
+
+    train_ds = load_split(spec, "train")
+    print(f"Training examples: {len(train_ds)}")
+
+    cfg = SFTConfig(
+        output_dir=str(out / "trainer_state"),
+        num_train_epochs=spec.epochs,
+        max_steps=spec.max_steps,
+        per_device_train_batch_size=spec.per_device_batch_size,
+        gradient_accumulation_steps=spec.grad_accum_steps,
+        learning_rate=spec.learning_rate,
+        lr_scheduler_type="cosine",
+        warmup_steps=spec.warmup_steps,
+        logging_steps=spec.logging_steps,
+        save_strategy="no",  # one adapter at the end; the disk is small
+        report_to="none",
+        fp16=spec.precision == "fp16",
+        bf16=False,
+        max_length=spec.max_seq_length,
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        optim="paged_adamw_8bit" if spec.load_in_4bit else "adamw_torch",
+        seed=spec.seed,
+        dataloader_num_workers=0,
+    )
+
+    metrics = JsonlMetrics(out / "metrics.jsonl")
+    trainer = SFTTrainer(
+        model=model,
+        args=cfg,
+        train_dataset=train_ds,
+        processing_class=tokenizer,
+        callbacks=[metrics],
+    )
+
+    t0 = time.time()
+    trainer.train()
+    runtime = time.time() - t0
+
+    trainer.model.save_pretrained(spec.adapter_dir)
+    tokenizer.save_pretrained(spec.adapter_dir)
+
+    losses = metrics.losses
+    summary = {
+        "model": spec.model,
+        "examples": len(train_ds),
+        "steps": trainer.state.global_step,
+        "first_loss": losses[0] if losses else None,
+        "last_loss": losses[-1] if losses else None,
+        "runtime_min": round(runtime / 60, 1),
+        "peak_gpu_mem_gb": round(gpu_mem_gb(), 2),
+        "adapter_dir": spec.adapter_dir,
+    }
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    print("\n=== done ===")
+    print(json.dumps(summary, indent=2))
+    if losses and any(l != l for l in losses):  # NaN check
+        print("WARNING: loss went NaN. Re-run with --set precision=fp32")
+
+
+if __name__ == "__main__":
+    main()

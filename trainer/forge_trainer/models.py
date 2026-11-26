@@ -1,0 +1,57 @@
+"""Model and tokenizer loading, tuned for small, older GPUs (no bf16)."""
+
+from __future__ import annotations
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+
+def torch_dtype(precision: str) -> torch.dtype:
+    return torch.float16 if precision == "fp16" else torch.float32
+
+
+def load_tokenizer(name_or_path: str, padding_side: str = "right"):
+    tok = AutoTokenizer.from_pretrained(name_or_path)
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    tok.padding_side = padding_side
+    return tok
+
+
+def load_base(model: str, precision: str = "fp16", load_in_4bit: bool = False):
+    if not torch.cuda.is_available():
+        raise SystemExit("No CUDA GPU found. Run this on the GPU machine.")
+    dtype = torch_dtype(precision)
+    quant = None
+    if load_in_4bit:
+        quant = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=dtype,
+        )
+    return AutoModelForCausalLM.from_pretrained(
+        model,
+        quantization_config=quant,
+        dtype=dtype,
+        device_map={"": 0},
+        attn_implementation="sdpa",
+    )
+
+
+def chat_prompt(tokenizer, messages: list[dict], enable_thinking: bool = False) -> str:
+    """Render a prompt for generation. Qwen3 thinks by default; we turn it off
+    so answers are short and comparable to the training data."""
+    try:
+        return tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=enable_thinking,
+        )
+    except TypeError:  # templates without the flag
+        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+
+
+def gpu_mem_gb() -> float:
+    return torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0

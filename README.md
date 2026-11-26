@@ -1,0 +1,151 @@
+# forge
+
+My own model customization platform (train, eval, serve open models on rented GPUs).
+Right now this is **Phase 1: prove the loop by hand** on a small practice GPU.
+
+```
+trainer/                      GPU-side code (becomes the trainer image in Phase 2)
+  forge_trainer/
+    spec.py                   JSON run spec (the platform will store this on each Run)
+    data.py                   dataset loading; same held-out split for train and eval
+    models.py                 model loading for old GPUs (fp16, optional 4-bit)
+    sft.py                    LoRA / QLoRA fine-tuning  -> adapter + metrics.jsonl
+    compare.py                base vs tuned on 30 held-out questions -> compare.jsonl
+    serve.py                  OpenAI-compatible server (transformers, no vLLM)
+    upload_hf.py              push the adapter to a private Hugging Face repo
+    check_env.py              GPU / library sanity check
+  configs/                    run specs (0.6B default, 1.7B option)
+  scripts/                    setup, sync, tunnel, pull, client test
+```
+
+## Why it looks like this on a GTX 1660 Super
+
+| Limit | What the code does |
+|---|---|
+| 6 GB VRAM | Qwen3-0.6B (1.7B optional), QLoRA 4-bit NF4, batch 2 x 8 accumulation, gradient checkpointing, 768-token sequences |
+| No bf16, no tensor cores | fp16 everywhere; `precision=fp32` fallback if the loss goes NaN |
+| vLLM needs newer GPUs | `serve.py` is a small FastAPI server on plain transformers that serves the base model and the adapter under two names, like vLLM's `--enable-lora` |
+| 16 GB disk | torch is never reinstalled, pip runs with no cache, only the final adapter is saved |
+
+GRPO (prompt 1.4) is left for the 24 GB machine: on 6 GB it would mostly prove patience.
+
+## Run Phase 1 on the Vast machine
+
+### 0. Connect (one time)
+
+1. Make an SSH key if you have none: `ssh-keygen -t ed25519`, then paste the contents of
+   `~/.ssh/id_ed25519.pub` into Vast **Account > Keys** (it's a public key, safe to paste there).
+2. On the instance card click **Connect** (the `>_` button). Copy the "Direct ssh connect" line.
+   It looks like `ssh -p 41234 root@<ip> -L 8080:localhost:8080`.
+3. In your laptop terminal set the two values from that line:
+
+```bash
+export FORGE_GPU_HOST=<ip> FORGE_GPU_PORT=<port>
+```
+
+```bash
+ssh -p $FORGE_GPU_PORT root@$FORGE_GPU_HOST nvidia-smi
+```
+
+No SSH? Use Jupyter instead: on the laptop run `tar czf trainer.tgz trainer`, upload it in the
+Jupyter file browser, open **New > Terminal**, and run `tar xzf trainer.tgz`. Every command
+below then runs in that Jupyter terminal, and you download `outputs/` through the file browser.
+
+### 1. Copy the code and set up (about 5 minutes)
+
+```bash
+bash trainer/scripts/sync_to_gpu.sh
+```
+
+Then on the GPU box (`ssh -p $FORGE_GPU_PORT root@$FORGE_GPU_HOST`):
+
+```bash
+cd /workspace/forge/trainer && bash scripts/setup_gpu.sh
+```
+
+Expect `GPU: NVIDIA GeForce GTX 1660 SUPER | 6.2 GB | compute 7.5`, `bf16 supported: False`,
+`fp16 matmul OK | bitsandbytes 4-bit OK` and finally `ALL GOOD`.
+If `/workspace` doesn't exist on your image, set `export FORGE_REMOTE_DIR=/root/forge` before syncing.
+
+### 2. Fine-tune (smoke test first, then the real run)
+
+```bash
+python -m forge_trainer.sft --config configs/sft_qwen3_0.6b.json --set max_steps=10 logging_steps=2
+```
+
+```bash
+nohup python -m forge_trainer.sft --config configs/sft_qwen3_0.6b.json > sft.log 2>&1 &
+tail -f sft.log
+```
+
+The real run is ~125 optimizer steps on 2,000 `no_robots` chats. My guess is 20 to 40 minutes on
+this card. Healthy loss starts around 2 to 2.5 and settles near 1.5 to 1.9; it should drift down,
+not jump around or hit 0. `nohup` keeps it running if your SSH drops.
+Check: `outputs/sft-qwen3-0.6b/adapter/adapter_model.safetensors` exists and `summary.json`
+shows `last_loss` below `first_loss`.
+
+If you see out-of-memory, add `--set max_seq_length=512`. If loss shows `nan`, add `--set precision=fp32`.
+
+### 3. Before-and-after test (about 5 to 10 minutes)
+
+```bash
+python -m forge_trainer.compare --config configs/sft_qwen3_0.6b.json
+```
+
+Check: `outputs/sft-qwen3-0.6b/compare.jsonl` has 30 rows with `base` and `tuned` answers.
+The summary prints a token-overlap score against the human reference answers and the average
+answer length. Expect the tuned model's length and style to move toward the references;
+don't expect a 0.6B model to get smart.
+
+### 4. Serve it with an OpenAI-style API
+
+On the GPU box:
+
+```bash
+python -m forge_trainer.serve --base Qwen/Qwen3-0.6B --adapter outputs/sft-qwen3-0.6b/adapter --name my-first-model
+```
+
+On your laptop, in a second terminal:
+
+```bash
+bash trainer/scripts/tunnel.sh
+```
+
+Then in a third:
+
+```bash
+curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"my-first-model","messages":[{"role":"user","content":"Give me three tips for a first 5k run."}],"max_tokens":200}'
+```
+
+```bash
+pip install openai && python trainer/scripts/client_test.py
+```
+
+Phase 1 gate: the curl returns an answer from `my-first-model`. Ask for `"model":"Qwen/Qwen3-0.6B"`
+to get the untouched base from the same server.
+
+### 5. Save it, then stop the instance
+
+```bash
+bash trainer/scripts/pull_from_gpu.sh
+```
+
+That copies the adapter, metrics and compare results into `artifacts/sft-qwen3-0.6b/` on your laptop.
+Optionally also push to a private Hugging Face repo from the GPU box (type the token into the
+`hf auth login` prompt there, never into a chat or a file in this repo):
+
+```bash
+hf auth login
+```
+
+```bash
+python -m forge_trainer.upload_hf outputs/sft-qwen3-0.6b/adapter <your-hf-username>/my-first-model
+```
+
+**Then stop the instance in the Vast console.** Stopped instances still bill a little for disk;
+destroy it once the adapter is safely on your laptop.
+
+## Moving to a 24 GB+ GPU later
+
+Same code, bigger spec: `--set model=Qwen/Qwen3-4B per_device_batch_size=4 grad_accum_steps=4 max_seq_length=2048`.
+On Ampere or newer, vLLM replaces `serve.py` and bf16 replaces fp16 (that switch comes with Phase 2).

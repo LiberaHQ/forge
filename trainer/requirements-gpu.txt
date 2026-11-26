@@ -1,0 +1,13 @@
+# Installed on top of the GPU image's own PyTorch (never reinstall torch: the
+# 16 GB disk can't spare the ~4 GB a second CUDA build takes).
+transformers>=4.56
+trl>=0.21
+peft>=0.17
+datasets>=3.0
+accelerate>=1.4
+bitsandbytes>=0.45
+safetensors
+huggingface_hub>=0.34
+fastapi>=0.110
+uvicorn>=0.29
+openai>=1.40

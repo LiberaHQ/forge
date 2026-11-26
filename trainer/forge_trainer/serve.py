@@ -1,0 +1,176 @@
+"""Minimal OpenAI-compatible server on plain transformers (no vLLM needed).
+
+    python -m forge_trainer.serve --base Qwen/Qwen3-0.6B \
+        --adapter outputs/sft-qwen3-0.6b/adapter --name my-first-model
+
+Serves two model ids from one GPU, like vLLM with --enable-lora:
+    my-first-model     base + your LoRA adapter
+    Qwen/Qwen3-0.6B    the untouched base model (adapter switched off)
+
+Endpoints: GET /health, GET /v1/models, POST /v1/chat/completions (stream or not).
+Binds to 127.0.0.1 by default: reach it through an SSH tunnel. If the env var
+FORGE_SERVE_API_KEY is set, requests must send "Authorization: Bearer <key>".
+One request runs at a time; this is a test server, not production serving.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import threading
+import time
+import uuid
+from contextlib import nullcontext
+from typing import Any
+
+import torch
+import uvicorn
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
+from peft import PeftModel
+from pydantic import BaseModel
+from transformers import TextIteratorStreamer
+
+from .models import chat_prompt, load_base, load_tokenizer
+
+
+class ChatRequest(BaseModel):
+    model: str
+    messages: list[dict[str, Any]]
+    max_tokens: int | None = None
+    max_completion_tokens: int | None = None
+    temperature: float = 0.7
+    top_p: float = 0.8
+    stream: bool = False
+    # vLLM-style extra: {"enable_thinking": true} turns Qwen3 reasoning back on
+    chat_template_kwargs: dict[str, Any] | None = None
+
+
+def _text(content: Any) -> str:
+    """OpenAI allows content as a string or a list of parts."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return str(content or "")
+
+
+def build_app(base_name: str, adapter: str | None, name: str, precision: str) -> FastAPI:
+    tokenizer = load_tokenizer(adapter or base_name, padding_side="left")
+    model = load_base(base_name, precision, load_in_4bit=False)
+    if adapter:
+        model = PeftModel.from_pretrained(model, adapter)
+    model.eval()
+    lock = threading.Lock()
+    api_key = os.environ.get("FORGE_SERVE_API_KEY")
+    served = {name: True, base_name: False} if adapter else {base_name: False}
+
+    app = FastAPI(title="forge serve")
+
+    def check_auth(authorization: str | None) -> None:
+        if api_key and authorization != f"Bearer {api_key}":
+            raise HTTPException(401, "invalid API key")
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "models": list(served)}
+
+    @app.get("/v1/models")
+    def models(authorization: str | None = Header(None)):
+        check_auth(authorization)
+        now = int(time.time())
+        return {"object": "list", "data": [
+            {"id": m, "object": "model", "created": now, "owned_by": "forge"} for m in served
+        ]}
+
+    @app.post("/v1/chat/completions")
+    def chat(req: ChatRequest, authorization: str | None = Header(None)):
+        check_auth(authorization)
+        if req.model not in served:
+            raise HTTPException(404, f"model '{req.model}' not found; have {list(served)}")
+        use_adapter = served[req.model]
+        msgs = [{"role": m.get("role", "user"), "content": _text(m.get("content"))} for m in req.messages]
+        kwargs = req.chat_template_kwargs or {}
+        prompt = chat_prompt(tokenizer, msgs, enable_thinking=bool(kwargs.get("enable_thinking", False)))
+        enc = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(model.device)
+        max_new = req.max_completion_tokens or req.max_tokens or 512
+        sample = req.temperature > 0
+        gen_kwargs = dict(
+            **enc,
+            max_new_tokens=max_new,
+            do_sample=sample,
+            temperature=req.temperature if sample else None,
+            top_p=req.top_p if sample else None,
+            top_k=None if not sample else 20,
+            pad_token_id=tokenizer.pad_token_id,
+        )
+        rid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+        created = int(time.time())
+        prompt_tokens = enc["input_ids"].shape[1]
+
+        def adapter_ctx():
+            if adapter and not use_adapter:
+                return model.disable_adapter()
+            return nullcontext()
+
+        if not req.stream:
+            with lock, adapter_ctx(), torch.inference_mode():
+                out = model.generate(**gen_kwargs)
+            new = out[0, prompt_tokens:]
+            text = tokenizer.decode(new, skip_special_tokens=True).strip()
+            finish = "length" if len(new) >= max_new else "stop"
+            return {
+                "id": rid, "object": "chat.completion", "created": created, "model": req.model,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
+                             "finish_reason": finish}],
+                "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": len(new),
+                          "total_tokens": prompt_tokens + len(new)},
+            }
+
+        def chunk(delta: dict, finish: str | None = None) -> str:
+            body = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": req.model,
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            return f"data: {json.dumps(body)}\n\n"
+
+        def events():
+            streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True, timeout=300)
+
+            def run():
+                # The generating thread owns the lock, so a client that hangs
+                # up mid-stream can't leave the server locked.
+                try:
+                    with adapter_ctx(), torch.inference_mode():
+                        model.generate(**gen_kwargs, streamer=streamer)
+                finally:
+                    lock.release()
+
+            lock.acquire()
+            threading.Thread(target=run, daemon=True).start()
+            yield chunk({"role": "assistant", "content": ""})
+            for piece in streamer:
+                if piece:
+                    yield chunk({"content": piece})
+            yield chunk({}, "stop")
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    return app
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", default="Qwen/Qwen3-0.6B")
+    ap.add_argument("--adapter", help="LoRA adapter folder; omit to serve the base model only")
+    ap.add_argument("--name", default="my-first-model", help="model id clients use for the adapter")
+    ap.add_argument("--precision", default="fp16", choices=["fp16", "fp32"])
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    args = ap.parse_args()
+    app = build_app(args.base, args.adapter, args.name, args.precision)
+    uvicorn.run(app, host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()
