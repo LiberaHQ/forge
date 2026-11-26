@@ -149,3 +149,24 @@ destroy it once the adapter is safely on your laptop.
 
 Same code, bigger spec: `--set model=Qwen/Qwen3-4B per_device_batch_size=4 grad_accum_steps=4 max_seq_length=2048`.
 On Ampere or newer, vLLM replaces `serve.py` and bf16 replaces fp16 (that switch comes with Phase 2).
+
+## Phase 1 result (2026-11-26, GTX 1660 Super on Vast.ai)
+
+Gate passed: `my-first-model` answered curl and the OpenAI SDK (plain and streaming) through an SSH tunnel.
+
+| | |
+|---|---|
+| Run | Qwen3-0.6B, LoRA r16 (plain fp16, no 4-bit), 2,000 `wp` stories, 1 epoch, 125 steps |
+| Time / cost | 56 min training + 7 min compare, about $0.07 of GPU |
+| Loss | 4.02 → 3.05, peak GPU memory 4.6 GB |
+| Compare (30 held-out prompts) | tuned answers average 112 words (references 129, base 216); no more markdown titles; word-overlap score 0.22 vs base 0.24 (a weak metric for stories) |
+| Weakness | the tuned 0.6B model repeats itself; expect better from a bigger model and complete (not truncated) stories |
+
+Results live in `artifacts/sft-qwen3-0.6b-wp/` (adapter, metrics, compare.jsonl, logs; git-ignored).
+
+Manual steps, which Phase 2 automates: rent GPU, copy code over SSH, install libraries, convert the dataset, train, compare, start the server, open a tunnel, copy the adapter back, stop the GPU.
+
+Lessons from this card:
+- TRL casts QLoRA adapters to bf16; on Turing with fp16 that crashes the grad scaler, so `sft.py` casts them back to fp32.
+- QLoRA used only 1.2 GB; plain LoRA without gradient checkpointing was ~25% faster here.
+- Training checkpoints every 25 steps and resumes automatically, so a stopped instance loses little.
