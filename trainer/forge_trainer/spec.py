@@ -45,6 +45,7 @@ class SFTSpec:
     grad_accum_steps: int = 8
     max_seq_length: int = 768
     warmup_steps: int = 10
+    gradient_checkpointing: bool = True  # saves memory, costs ~30% speed
     logging_steps: int = 10
     seed: int = 42
 

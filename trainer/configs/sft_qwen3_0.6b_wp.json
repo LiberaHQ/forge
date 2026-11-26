@@ -1,6 +1,6 @@
 {
   "model": "Qwen/Qwen3-0.6B",
-  "load_in_4bit": true,
+  "load_in_4bit": false,
   "precision": "fp16",
   "dataset": "data/wp_train.jsonl",
   "max_train_examples": 2000,
@@ -9,8 +9,10 @@
   "lora_alpha": 32,
   "learning_rate": 0.0002,
   "epochs": 1,
-  "per_device_batch_size": 2,
-  "grad_accum_steps": 8,
+  "per_device_batch_size": 4,
+  "grad_accum_steps": 4,
   "max_seq_length": 512,
-  "output_dir": "outputs/sft-qwen3-0.6b-wp"
+  "output_dir": "outputs/sft-qwen3-0.6b-wp",
+  "gradient_checkpointing": false,
+  "logging_steps": 5
 }

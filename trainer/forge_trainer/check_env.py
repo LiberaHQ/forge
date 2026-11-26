@@ -14,7 +14,7 @@ def main() -> None:
         raise SystemExit("FAIL: torch can't see a CUDA GPU")
     p = torch.cuda.get_device_properties(0)
     print(f"GPU: {p.name} | {p.total_memory / 1e9:.1f} GB | compute {p.major}.{p.minor}")
-    print(f"bf16 supported: {torch.cuda.is_bf16_supported()} (expected False on GTX 16xx; we use fp16)")
+    print(f"bf16 supported: {torch.cuda.is_bf16_supported()} (GTX 16xx may say True via slow emulation; we use fp16)")
 
     for mod in ["transformers", "trl", "peft", "datasets", "accelerate", "bitsandbytes", "fastapi", "uvicorn"]:
         m = importlib.import_module(mod)

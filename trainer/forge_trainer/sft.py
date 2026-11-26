@@ -58,7 +58,7 @@ def main() -> None:
     print(spec.to_json())
 
     gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
-    print(f"GPU: {gpu} | bf16 supported: {torch.cuda.is_available() and torch.cuda.is_bf16_supported()}")
+    print(f"GPU: {gpu} | precision: {spec.precision} | 4-bit: {spec.load_in_4bit}")
 
     tokenizer = load_tokenizer(spec.model)
     model = load_base(spec.model, spec.precision, spec.load_in_4bit)
@@ -67,7 +67,7 @@ def main() -> None:
     if spec.load_in_4bit:
         model = prepare_model_for_kbit_training(
             model,
-            use_gradient_checkpointing=True,
+            use_gradient_checkpointing=spec.gradient_checkpointing,
             gradient_checkpointing_kwargs={"use_reentrant": False},
         )
 
@@ -82,10 +82,6 @@ def main() -> None:
             task_type="CAUSAL_LM",
         ),
     )
-    # fp16 mixed precision needs fp32 trainable weights, or the grad scaler fails.
-    for p in model.parameters():
-        if p.requires_grad and p.dtype != torch.float32:
-            p.data = p.data.float()
     model.print_trainable_parameters()
 
     train_ds = load_split(spec, "train")
@@ -106,7 +102,7 @@ def main() -> None:
         fp16=spec.precision == "fp16",
         bf16=False,
         max_length=spec.max_seq_length,
-        gradient_checkpointing=True,
+        gradient_checkpointing=spec.gradient_checkpointing,
         gradient_checkpointing_kwargs={"use_reentrant": False},
         optim="paged_adamw_8bit" if spec.load_in_4bit else "adamw_torch",
         seed=spec.seed,
@@ -121,6 +117,12 @@ def main() -> None:
         processing_class=tokenizer,
         callbacks=[metrics],
     )
+    # TRL casts QLoRA adapters to bf16, which Turing cards can't train with
+    # under fp16 AMP (the grad scaler rejects bf16). Put them back in fp32;
+    # the optimizer isn't built until train(), so this is safe here.
+    for param in trainer.model.parameters():
+        if param.requires_grad and param.dtype != torch.float32:
+            param.data = param.data.float()
 
     t0 = time.time()
     trainer.train()
