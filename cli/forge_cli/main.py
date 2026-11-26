@@ -12,9 +12,10 @@ from rich import print as rprint
 from rich.console import Console
 from rich.table import Table
 
+from forge_common.jsonl import BadLine, validate
+
 from . import client, config
 from .client import fail
-from .jsonl import BadLine, validate
 
 app = typer.Typer(help=__doc__, no_args_is_help=True, rich_markup_mode="rich")
 project_app = typer.Typer(help="Create and pick projects.", no_args_is_help=True)
@@ -217,22 +218,51 @@ def datasets_upload(
     file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
     name: Annotated[str, typer.Option("--name", "-n")],
     kind: Annotated[str, typer.Option("--kind", help="train or eval")] = "train",
+    replace: Annotated[bool, typer.Option("--replace", help="Overwrite a ready dataset with this name")] = False,
     project: ProjectOpt = None,
 ) -> None:
-    """Check a JSONL file and register it. (Sending the file to storage arrives next.)"""
+    """Check a JSONL file, upload it, and wait until the server marks it ready."""
     if kind not in ("train", "eval"):
         raise fail("--kind must be train or eval")
     try:
         rows = validate(file)
     except BadLine as e:
         raise fail(f"{file}: {e}") from e
-    rprint(f"{file.name}: [green]{rows:,} valid rows[/green]")
+    size = file.stat().st_size
+    rprint(f"{file.name}: [green]{rows:,} valid rows[/green], {size / 1e6:.1f} MB")
+
     p = resolve_project(project)
-    d = client.post(f"/v1/projects/{p['id']}/datasets", {"name": name, "kind": kind})
-    rprint(
-        f"Registered dataset [bold]{name}[/bold] ({kind}), status {status(d['status'])}. "
-        "The file upload itself arrives with storage support."
-    )
+    existing = [d for d in client.get(f"/v1/projects/{p['id']}/datasets") if d["name"] == name]
+    if existing:
+        d = existing[0]
+        if d["kind"] != kind:
+            raise fail(f"dataset '{name}' already exists as a {d['kind']} dataset")
+        if d["status"] == "ready" and not replace:
+            raise fail(f"dataset '{name}' is already uploaded. Pass --replace to overwrite it.")
+    else:
+        d = client.post(f"/v1/projects/{p['id']}/datasets", {"name": name, "kind": kind})
+
+    link = client.post(f"/v1/datasets/{d['id']}/upload")
+    with console.status("Uploading…"):
+        client.upload_file(link["url"], file, size)
+    with console.status("Checking on the server…"):
+        d = client.post(f"/v1/datasets/{d['id']}/finalize")
+    if d["status"] != "ready":
+        raise fail(f"server rejected the file: {d['error']}")
+    rprint(f"Dataset [bold]{name}[/bold] is {status(d['status'])} with {d['row_count']:,} rows.")
+
+
+@datasets_app.command("preview")
+def datasets_preview(
+    name: str, rows: Annotated[int, typer.Option("--rows", "-n")] = 3, project: ProjectOpt = None
+) -> None:
+    """Show the first rows of a dataset."""
+    p = resolve_project(project)
+    match = [d for d in client.get(f"/v1/projects/{p['id']}/datasets") if d["name"] == name]
+    if not match:
+        raise fail(f"dataset '{name}' not found")
+    for row in client.get(f"/v1/datasets/{match[0]['id']}/preview", params={"limit": rows}):
+        console.print_json(json.dumps(row))
 
 
 @datasets_app.command("list")

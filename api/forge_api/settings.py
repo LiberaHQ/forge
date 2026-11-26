@@ -19,6 +19,20 @@ class Settings(BaseSettings):
     master_key: str = ""
     # Browser origins allowed to call the API (the web console), comma-separated.
     cors_origins: str = "http://localhost:3000"
+    # Address clients use to reach this API (local storage upload/download links point here).
+    public_url: str = "http://localhost:8800"
+
+    # Object storage for datasets, checkpoints and traces.
+    # "local": files under storage_dir, served through signed API links (good for one laptop).
+    # "s3": any S3-compatible service, e.g. Cloudflare R2 (set the s3_* values below).
+    storage_backend: str = "local"
+    storage_dir: str = str(REPO_ROOT / ".forge-data")
+    s3_endpoint_url: str = ""  # R2: https://<account-id>.r2.cloudflarestorage.com
+    s3_bucket: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_region: str = "auto"
+    max_upload_bytes: int = 2 * 1024**3
 
 
 @lru_cache

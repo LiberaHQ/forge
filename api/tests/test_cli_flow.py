@@ -44,7 +44,10 @@ def test_full_flow(forge, make_user, tmp_path):
     row = {"messages": [{"role": "user", "content": "story"}, {"role": "assistant", "content": "once"}]}
     data.write_text("\n".join(json.dumps(row) for _ in range(3)))
     r = forge("datasets", "upload", str(data), "--name", "wp")
-    assert r.exit_code == 0 and "3 valid rows" in r.output, r.output
+    assert r.exit_code == 0 and "3 valid rows" in r.output and "ready with 3 rows" in r.output, r.output
+    assert forge("datasets", "upload", str(data), "--name", "wp").exit_code == 1  # needs --replace
+    assert forge("datasets", "upload", str(data), "--name", "wp", "--replace").exit_code == 0
+    assert '"once"' in forge("datasets", "preview", "wp", "-n", "1").output
 
     spec = tmp_path / "spec.json"
     spec.write_text(json.dumps({"lora_r": 16, "output_dir": "outputs/x"}))

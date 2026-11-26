@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
-import { del, post, put, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
+import { api, del, post, put, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 const EXAMPLE_SPEC = {
@@ -133,15 +133,42 @@ function Datasets({ projectId }: { projectId: string }) {
   const { data: datasets, error, reload } = useApi<Dataset[]>(`/v1/projects/${projectId}/datasets`);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Dataset["kind"]>("train");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ name: string; rows: unknown[] } | null>(null);
 
-  async function create(e: React.FormEvent) {
+  async function upload(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const form = e.currentTarget;
+    if (!file) return;
+    setFormError(null);
     try {
-      await post(`/v1/projects/${projectId}/datasets`, { name: name.trim(), kind });
+      setBusy("Registering…");
+      const existing = datasets?.find((d) => d.name === name.trim());
+      const d = existing ?? (await post<Dataset>(`/v1/projects/${projectId}/datasets`, { name: name.trim(), kind }));
+      setBusy("Uploading…");
+      const link = await post<{ url: string }>(`/v1/datasets/${d.id}/upload`);
+      const res = await fetch(link.url, { method: "PUT", body: file }); // the signed link is the permission
+      if (!res.ok) throw new Error(`upload failed (HTTP ${res.status})`);
+      setBusy("Checking every line…");
+      const done = await post<Dataset>(`/v1/datasets/${d.id}/finalize`);
+      if (done.status !== "ready") setFormError(done.error ?? "the server rejected the file");
       setName("");
-      setFormError(null);
+      setFile(null);
+      form.reset();
       reload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function showPreview(d: Dataset) {
+    if (preview?.name === d.name) return setPreview(null);
+    try {
+      setPreview({ name: d.name, rows: await api<unknown[]>(`/v1/datasets/${d.id}/preview?limit=20`) });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
     }
@@ -158,13 +185,21 @@ function Datasets({ projectId }: { projectId: string }) {
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {datasets.map((d) => (
-                <tr key={d.id}>
+                <tr key={d.id} className="align-top">
                   <td className="py-2 font-medium">{d.name}</td>
                   <td>{d.kind}</td>
-                  <td><Badge status={d.status} /></td>
+                  <td>
+                    <Badge status={d.status} />
+                    {d.error && <div className="mt-1 max-w-xs text-xs text-red-600">{d.error}</div>}
+                  </td>
                   <td>{d.row_count?.toLocaleString() ?? "—"}</td>
                   <td className="text-zinc-500">{ago(d.created_at)}</td>
-                  <td className="text-right">
+                  <td className="space-x-3 text-right">
+                    {d.status === "ready" && (
+                      <button className="text-xs hover:underline" onClick={() => showPreview(d)}>
+                        {preview?.name === d.name ? "Hide" : "Preview"}
+                      </button>
+                    )}
                     <button className="text-xs text-red-600 hover:underline"
                       onClick={async () => { if (confirm(`Delete dataset ${d.name}?`)) { await del(`/v1/datasets/${d.id}`); reload(); } }}>
                       Delete
@@ -175,22 +210,34 @@ function Datasets({ projectId }: { projectId: string }) {
             </tbody>
           </table>
         )}
+        {preview && (
+          <div className="mt-4">
+            <div className="mb-2 text-xs uppercase text-zinc-500">First {preview.rows.length} rows of {preview.name}</div>
+            <pre className="max-h-96 overflow-auto rounded-md bg-zinc-100 p-3 font-mono text-xs dark:bg-zinc-950">
+              {preview.rows.map((r) => JSON.stringify(r)).join("\n")}
+            </pre>
+          </div>
+        )}
       </Card>
-      <Card title="New dataset">
-        <form onSubmit={create} className="space-y-3">
+      <Card title="Upload a dataset">
+        <form onSubmit={upload} className="space-y-3">
           <p className="text-sm text-zinc-500">
-            This registers the name. Uploading the JSONL file arrives in Phase 2.3.
+            A JSONL file: one <code>{"{\"messages\": [...]}"}</code> chat or <code>{"{\"prompt\", \"completion\"}"}</code> per line.
+            Using an existing name replaces that dataset.
           </p>
           <div className="flex gap-3">
             <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. wp" required />
-            <select className={`${inputCls} w-40`} value={kind} onChange={(e) => setKind(e.target.value as Dataset["kind"])}>
+              placeholder="name, e.g. wp" required />
+            <select className={`${inputCls} w-32`} value={kind} onChange={(e) => setKind(e.target.value as Dataset["kind"])}>
               <option value="train">train</option>
               <option value="eval">eval</option>
             </select>
-            <Button type="submit">Add</Button>
           </div>
+          <input type="file" accept=".jsonl,.json,application/x-ndjson" required
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block text-sm file:mr-3 file:rounded-md file:border-0 file:bg-zinc-200 file:px-3 file:py-1.5 file:text-sm dark:file:bg-zinc-800" />
           <ErrorNote error={formError} />
+          <Button type="submit" disabled={!!busy || !file}>{busy ?? "Upload"}</Button>
         </form>
       </Card>
     </div>

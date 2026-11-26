@@ -11,6 +11,7 @@ from ..db import get_db
 from ..models import Dataset, Project, Secret, User
 from ..schemas import DatasetIn, DatasetOut, ProjectIn, ProjectOut, SecretIn, SecretOut
 from ..security import current_user, encrypt
+from ..storage import get_storage
 from .deps import dataset_for, project_for
 
 router = APIRouter(prefix="/v1", tags=["projects"])
@@ -40,7 +41,11 @@ def get_project(project_id: uuid.UUID, user: User = Depends(current_user), db: S
 
 @router.delete("/projects/{project_id}", status_code=204)
 def delete_project(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    db.delete(project_for(db, user, project_id))
+    p = project_for(db, user, project_id)
+    storage = get_storage()
+    for key in db.scalars(select(Dataset.r2_key).where(Dataset.project_id == p.id, Dataset.r2_key.is_not(None))):
+        storage.delete(key)  # stored files don't cascade with the rows
+    db.delete(p)
     db.commit()
     return Response(status_code=204)
 
@@ -117,6 +122,9 @@ def get_dataset(dataset_id: uuid.UUID, user: User = Depends(current_user), db: S
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
 def delete_dataset(dataset_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    db.delete(dataset_for(db, user, dataset_id))
+    d = dataset_for(db, user, dataset_id)
+    if d.r2_key:
+        get_storage().delete(d.r2_key)
+    db.delete(d)
     db.commit()
     return Response(status_code=204)

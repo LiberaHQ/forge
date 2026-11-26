@@ -9,3 +9,4 @@ artifacts/
 .DS_Store
 wp/
 trainer/data/
+.forge-data/

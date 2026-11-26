@@ -99,8 +99,12 @@ forge train list
 forge train logs <run> -f
 ```
 
-Runs stay queued until the worker (Phase 2.4) exists. `forge secrets put --key HF_TOKEN` asks for the value hidden.
+Uploads are checked line by line on your laptop and again on the server, which marks the dataset ready with its row count (or failed with the first bad line). `forge datasets preview wp` shows the first rows. Runs stay queued until the worker (Phase 2.4) exists. `forge secrets put --key HF_TOKEN` asks for the value hidden.
 Run ids can be shortened to the 8 characters the tables show.
+
+**Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
+one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
+(see `.env.example`); for browser uploads also add a CORS rule on the bucket allowing PUT from your console's origin.
 
 Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 and log in with your `FORGE_API_KEY`.
 

@@ -3,20 +3,21 @@ name = "forge"
 version = "0.1.0"
 description = "forge: my own model customization platform (train, eval, serve open models on rented GPUs)"
 requires-python = ">=3.11"
-dependencies = ["forge-api", "forge-worker", "forge-cli"]
+dependencies = ["forge-api", "forge-worker", "forge-cli", "forge-common"]
 
 [tool.uv.sources]
 forge-api = { workspace = true }
 forge-worker = { workspace = true }
 forge-cli = { workspace = true }
+forge-common = { workspace = true }
 
 [tool.uv.workspace]
 # trainer/ is not a member: it runs on the GPU image (torch, CUDA) and is
 # installed there with trainer/requirements-gpu.txt, never on the laptop.
-members = ["api", "worker", "cli"]
+members = ["api", "worker", "cli", "common"]
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.8", "httpx>=0.27"]
+dev = ["pytest>=8.3", "ruff>=0.8", "httpx>=0.27", "moto[s3]>=5.0"]
 
 [tool.ruff]
 line-length = 120
@@ -31,4 +32,4 @@ ignore = ["B008"]  # FastAPI's Depends() in defaults is idiomatic
 testpaths = ["api/tests", "cli/tests"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["forge_api", "forge_worker", "forge_cli", "forge_trainer"]
+known-first-party = ["forge_api", "forge_worker", "forge_cli", "forge_common", "forge_trainer"]

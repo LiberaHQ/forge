@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from forge_cli.jsonl import BadLine, validate
+from forge_common.jsonl import BadLine, validate
 
 
 def write(tmp_path, lines):

@@ -14,8 +14,8 @@ from . import config
 _factory = None
 
 
-def _client() -> httpx.Client:
-    key = config.api_key()
+def _client(auth: bool = True) -> httpx.Client:
+    key = config.api_key() if auth else None
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     if _factory is not None:
         return _factory(headers)
@@ -62,3 +62,15 @@ def put(path: str, json: Any) -> Any:
 
 def delete(path: str) -> Any:
     return call("DELETE", path)
+
+
+def upload_file(url: str, path, size: int) -> None:
+    """PUT a file to a signed link. No API key is sent: the link itself is the permission
+    (and S3/R2 rejects requests that carry a second kind of auth)."""
+    try:
+        with _client(auth=False) as c, open(path, "rb") as f:
+            r = c.put(url, content=f, headers={"Content-Length": str(size)}, timeout=None)
+    except httpx.HTTPError as e:
+        raise fail(f"upload failed ({e.__class__.__name__}: {e})") from e
+    if r.status_code >= 300:
+        raise fail(f"upload failed (HTTP {r.status_code}): {r.text[:300]}")

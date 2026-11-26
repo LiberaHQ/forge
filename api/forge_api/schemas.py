@@ -113,3 +113,9 @@ class EventOut(Out):
     time: datetime
     level: str
     message: str
+
+
+class LinkOut(BaseModel):
+    url: str
+    method: str
+    expires_in: int

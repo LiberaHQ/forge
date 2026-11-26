@@ -4,6 +4,7 @@ migrated with Alembic so the migrations get tested too."""
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,11 +17,15 @@ from sqlalchemy import create_engine, text
 TEST_URL = os.environ.get("FORGE_TEST_DATABASE_URL", "postgresql+psycopg://localhost:5432/forge_test")
 os.environ["FORGE_DATABASE_URL"] = TEST_URL
 os.environ["FORGE_MASTER_KEY"] = Fernet.generate_key().decode()
+os.environ["FORGE_PUBLIC_URL"] = "http://testserver"
+os.environ["FORGE_STORAGE_BACKEND"] = "local"
+os.environ["FORGE_STORAGE_DIR"] = tempfile.mkdtemp(prefix="forge-test-storage-")
 
 from forge_api import db  # noqa: E402
 from forge_api.models import ApiKey, Org, User  # noqa: E402
 from forge_api.security import new_api_key  # noqa: E402
 from forge_api.settings import get_settings  # noqa: E402
+from forge_api.storage import get_storage  # noqa: E402
 
 TABLES = "run_events, checkpoints, runs, datasets, secrets, projects, api_keys, users, orgs"
 
@@ -28,6 +33,7 @@ TABLES = "run_events, checkpoints, runs, datasets, secrets, projects, api_keys, 
 @pytest.fixture(scope="session", autouse=True)
 def migrated():
     get_settings.cache_clear()
+    get_storage.cache_clear()
     eng = create_engine(TEST_URL)
     with eng.begin() as c:
         c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
