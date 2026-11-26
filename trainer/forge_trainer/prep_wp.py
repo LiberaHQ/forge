@@ -40,7 +40,7 @@ def load_pairs(folder: Path, split: str) -> list[tuple[str, str]]:
     src = (folder / f"{split}.src").read_text(encoding="utf-8").split("\n")
     tgt = (folder / f"{split}.tgt").read_text(encoding="utf-8").split("\n")
     rows, seen = [], set()
-    for i, (s, t) in enumerate(zip(src, tgt)):
+    for i, (s, t) in enumerate(zip(src, tgt, strict=False)):
         if not s.strip() or not t.strip():
             continue
         if i > 0 and s == src[i - 1]:
@@ -71,10 +71,18 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as f:
         for prompt, story in rows:
-            f.write(json.dumps({"messages": [
-                {"role": "user", "content": PROMPT.format(prompt)},
-                {"role": "assistant", "content": story},
-            ]}, ensure_ascii=False) + "\n")
+            f.write(
+                json.dumps(
+                    {
+                        "messages": [
+                            {"role": "user", "content": PROMPT.format(prompt)},
+                            {"role": "assistant", "content": story},
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
     print(f"wrote {len(rows)} rows to {out}")
 
 

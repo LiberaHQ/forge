@@ -1,7 +1,7 @@
 """Upload an adapter folder to a private Hugging Face repo.
 
-    hf auth login            # paste your token into the prompt on the GPU box
-    python -m forge_trainer.upload_hf outputs/sft-qwen3-0.6b/adapter <hf-user>/my-first-model
+hf auth login            # paste your token into the prompt on the GPU box
+python -m forge_trainer.upload_hf outputs/sft-qwen3-0.6b/adapter <hf-user>/my-first-model
 """
 
 from __future__ import annotations

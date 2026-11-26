@@ -1,10 +1,18 @@
 # forge
 
 My own model customization platform (train, eval, serve open models on rented GPUs).
-Right now this is **Phase 1: prove the loop by hand** on a small practice GPU.
+Phase 1 (prove the loop by hand) is done. Phase 2 (train from the CLI) is in progress: 2.1 and 2.2 are built.
 
 ```
-trainer/                      GPU-side code (becomes the trainer image in Phase 2)
+api/                          control plane: FastAPI + Postgres (forge_api)
+  forge_api/models.py         Org, User, ApiKey, Project, Secret, Dataset, Run, Checkpoint, RunEvent
+  forge_api/routers/          REST endpoints, all behind API-key auth and scoped to your org
+  migrations/                 Alembic migrations
+  tests/                      pytest against a real Postgres (forge_test)
+worker/                       job runner (stub until 2.4)
+cli/                          the `forge` command (health, whoami for now; full set in 2.5)
+web/                          console (Phase 3.5)
+trainer/                      GPU-side code (installed on the GPU box, not in the laptop env)
   forge_trainer/
     spec.py                   JSON run spec (the platform will store this on each Run)
     data.py                   dataset loading; same held-out split for train and eval
@@ -16,6 +24,59 @@ trainer/                      GPU-side code (becomes the trainer image in Phase 
     check_env.py              GPU / library sanity check
   configs/                    run specs (0.6B default, 1.7B option)
   scripts/                    setup, sync, tunnel, pull, client test
+```
+
+## Run the control plane on your laptop (Phase 2)
+
+Needs uv, Postgres 16 and Redis. On this Mac they run as Homebrew services
+(`brew services start postgresql@16 redis`); `docker compose up -d` works too if you install Docker.
+
+```bash
+uv sync
+```
+
+```bash
+createdb forge && createdb forge_test
+```
+
+```bash
+cp .env.example .env
+```
+
+Put a master key in `.env` (`FORGE_MASTER_KEY=`) from:
+
+```bash
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+```bash
+uv run alembic -c api/alembic.ini upgrade head
+```
+
+```bash
+uv run python -m forge_api.seed --email you@example.com --org personal
+```
+
+Copy the printed key into `.env` as `FORGE_API_KEY=`, then start the API (port 8800, because Vast's ssh line uses 8080):
+
+```bash
+uv run uvicorn forge_api.main:app --port 8800 --reload
+```
+
+In another terminal:
+
+```bash
+set -a; . ./.env; set +a; uv run forge health && uv run forge whoami
+```
+
+```bash
+curl -s -X POST localhost:8800/v1/projects -H "Authorization: Bearer $FORGE_API_KEY" -H 'Content-Type: application/json' -d '{"name":"writing"}'
+```
+
+Interactive API docs: http://localhost:8800/docs. Tests and lint:
+
+```bash
+uv run pytest -q && uv run ruff check .
 ```
 
 ## Why it looks like this on a GTX 1660 Super

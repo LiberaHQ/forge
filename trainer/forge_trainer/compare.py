@@ -53,7 +53,7 @@ def generate(model, tokenizer, prompts: list[str], max_new_tokens: int) -> list[
         repetition_penalty=1.1,
         pad_token_id=tokenizer.pad_token_id,
     )
-    new = out[:, enc["input_ids"].shape[1]:]
+    new = out[:, enc["input_ids"].shape[1] :]
     return [t.strip() for t in tokenizer.batch_decode(new, skip_special_tokens=True)]
 
 
@@ -94,16 +94,18 @@ def main() -> None:
         with model.disable_adapter():
             base_ans = generate(model, tokenizer, prompts, args.max_new_tokens)
         tuned_ans = generate(model, tokenizer, prompts, args.max_new_tokens)
-        for q, ref, b, t in zip(questions, refs, base_ans, tuned_ans):
-            results.append({
-                "id": len(results),
-                "question": q,
-                "reference": ref,
-                "base": b,
-                "tuned": t,
-                "base_f1": round(token_f1(b, ref), 4),
-                "tuned_f1": round(token_f1(t, ref), 4),
-            })
+        for q, ref, b, t in zip(questions, refs, base_ans, tuned_ans, strict=True):
+            results.append(
+                {
+                    "id": len(results),
+                    "question": q,
+                    "reference": ref,
+                    "base": b,
+                    "tuned": t,
+                    "base_f1": round(token_f1(b, ref), 4),
+                    "tuned_f1": round(token_f1(t, ref), 4),
+                }
+            )
         print(f"  {len(results)}/{len(rows)} done")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

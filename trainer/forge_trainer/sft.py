@@ -153,7 +153,7 @@ def main() -> None:
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print("\n=== done ===")
     print(json.dumps(summary, indent=2))
-    if losses and any(l != l for l in losses):  # NaN check
+    if losses and any(x != x for x in losses):  # NaN check
         print("WARNING: loss went NaN. Re-run with --set precision=fp32")
 
 

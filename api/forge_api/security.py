@@ -1,0 +1,58 @@
+"""API keys and secret encryption."""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import UTC, datetime
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .db import get_db
+from .models import ApiKey, User
+from .settings import get_settings
+
+KEY_PREFIX = "forge_"
+
+
+def hash_key(key: str) -> str:
+    # Keys are 32 random bytes, so a plain SHA-256 is enough (no need for a slow password hash).
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def new_api_key() -> tuple[str, str, str]:
+    """Returns (key, prefix, hash). Show the key once; store only prefix and hash."""
+    key = KEY_PREFIX + secrets.token_urlsafe(32)
+    return key, key[: len(KEY_PREFIX) + 4], hash_key(key)
+
+
+def current_user(authorization: str | None = Header(None), db: Session = Depends(get_db)) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing API key (Authorization: Bearer <key>)")
+    row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(authorization.removeprefix("Bearer "))))
+    if row is None or row.revoked_at is not None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or revoked API key")
+    row.last_used_at = datetime.now(UTC)
+    db.commit()
+    return row.user
+
+
+def _fernet() -> Fernet:
+    key = get_settings().master_key
+    if not key:
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "FORGE_MASTER_KEY is not set on the server")
+    return Fernet(key.encode())
+
+
+def encrypt(value: str) -> bytes:
+    return _fernet().encrypt(value.encode())
+
+
+def decrypt(token: bytes) -> str:
+    try:
+        return _fernet().decrypt(token).decode()
+    except InvalidToken as e:  # master key changed
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "cannot decrypt secret") from e

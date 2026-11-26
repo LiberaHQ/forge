@@ -1,7 +1,7 @@
 """Call the forge server with the OpenAI SDK (works through the SSH tunnel).
 
-    pip install openai
-    python scripts/client_test.py            # base_url defaults to http://localhost:8000/v1
+pip install openai
+python scripts/client_test.py            # base_url defaults to http://localhost:8000/v1
 """
 
 import os

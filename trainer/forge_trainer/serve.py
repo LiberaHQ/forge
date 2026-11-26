@@ -80,9 +80,10 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
     def models(authorization: str | None = Header(None)):
         check_auth(authorization)
         now = int(time.time())
-        return {"object": "list", "data": [
-            {"id": m, "object": "model", "created": now, "owned_by": "forge"} for m in served
-        ]}
+        return {
+            "object": "list",
+            "data": [{"id": m, "object": "model", "created": now, "owned_by": "forge"} for m in served],
+        }
 
     @app.post("/v1/chat/completions")
     def chat(req: ChatRequest, authorization: str | None = Header(None)):
@@ -121,16 +122,26 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
             text = tokenizer.decode(new, skip_special_tokens=True).strip()
             finish = "length" if len(new) >= max_new else "stop"
             return {
-                "id": rid, "object": "chat.completion", "created": created, "model": req.model,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": text},
-                             "finish_reason": finish}],
-                "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": len(new),
-                          "total_tokens": prompt_tokens + len(new)},
+                "id": rid,
+                "object": "chat.completion",
+                "created": created,
+                "model": req.model,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}],
+                "usage": {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": len(new),
+                    "total_tokens": prompt_tokens + len(new),
+                },
             }
 
         def chunk(delta: dict, finish: str | None = None) -> str:
-            body = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": req.model,
-                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            body = {
+                "id": rid,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": req.model,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }
             return f"data: {json.dumps(body)}\n\n"
 
         def events():

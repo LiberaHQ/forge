@@ -1,0 +1,28 @@
+"""forge API.  uv run uvicorn forge_api.main:app --port 8800 --reload"""
+
+from __future__ import annotations
+
+from fastapi import Depends, FastAPI
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from .db import get_db
+from .models import User
+from .routers import projects, runs
+from .schemas import MeOut
+from .security import current_user
+
+app = FastAPI(title="forge", version="0.1.0")
+app.include_router(projects.router)
+app.include_router(runs.router)
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("select 1"))
+    return {"status": "ok"}
+
+
+@app.get("/v1/me", response_model=MeOut)
+def me(user: User = Depends(current_user)):
+    return MeOut(user_id=user.id, email=user.email, org_id=user.org_id, org_name=user.org.name)

@@ -1,0 +1,73 @@
+"""Tests run against a real Postgres database (default: local `forge_test`),
+migrated with Alembic so the migrations get tested too."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+
+TEST_URL = os.environ.get("FORGE_TEST_DATABASE_URL", "postgresql+psycopg://localhost:5432/forge_test")
+os.environ["FORGE_DATABASE_URL"] = TEST_URL
+os.environ["FORGE_MASTER_KEY"] = Fernet.generate_key().decode()
+
+from forge_api import db  # noqa: E402
+from forge_api.models import ApiKey, Org, User  # noqa: E402
+from forge_api.security import new_api_key  # noqa: E402
+from forge_api.settings import get_settings  # noqa: E402
+
+TABLES = "run_events, checkpoints, runs, datasets, secrets, projects, api_keys, users, orgs"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated():
+    get_settings.cache_clear()
+    eng = create_engine(TEST_URL)
+    with eng.begin() as c:
+        c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+    eng.dispose()
+    cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    cfg.attributes["database_url"] = TEST_URL
+    command.upgrade(cfg, "head")
+    db.configure(TEST_URL)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    yield
+    with db.engine().begin() as c:
+        c.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+def client():
+    from forge_api.main import app
+
+    return TestClient(app)
+
+
+@pytest.fixture
+def make_user():
+    """make_user(email) -> headers with a fresh API key for a user in a new org."""
+
+    def _make(email: str = "me@example.com", org: str = "personal") -> dict:
+        key, prefix, key_hash = new_api_key()
+        with db.SessionLocal() as s:
+            o = Org(name=org)
+            s.add(o)
+            s.flush()
+            u = User(org_id=o.id, email=email)
+            s.add(u)
+            s.flush()
+            s.add(ApiKey(user_id=u.id, prefix=prefix, key_hash=key_hash))
+            s.commit()
+        return {"Authorization": f"Bearer {key}"}
+
+    return _make
