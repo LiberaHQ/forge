@@ -86,11 +86,11 @@ function Runs({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-6">
       <ErrorNote error={error} />
-      <Card title="Runs">
+      <Card title="Runs" actions={<Link href={`/compare?project=${projectId}`} className="text-sm hover:underline">Compare evals</Link>}>
         {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>No runs yet.</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
-              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th><th>Duration</th><th>Created</th></tr>
+              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th><th>Score</th><th>Duration</th><th>Created</th></tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {runs.map((r) => (
@@ -99,8 +99,11 @@ function Runs({ projectId }: { projectId: string }) {
                     <Link href={`/runs/${r.id}`} className="underline-offset-2 hover:underline">{r.id.slice(0, 8)}</Link>
                   </td>
                   <td>{r.kind}</td>
-                  <td className="text-zinc-600 dark:text-zinc-400">{String(r.spec.model ?? "—")}</td>
+                  <td className="text-zinc-600 dark:text-zinc-400">
+                    {r.spec.checkpoint_id ? `ckpt ${String(r.spec.checkpoint_id).slice(0, 8)}` : String(r.spec.model ?? "—")}
+                  </td>
                   <td><Badge status={r.status} /></td>
+                  <td className="font-mono">{r.result ? r.result.mean_score.toFixed(3) : "—"}</td>
                   <td>{duration(r.started_at, r.finished_at)}</td>
                   <td className="text-zinc-500">{ago(r.created_at)}</td>
                 </tr>

@@ -86,3 +86,43 @@ def load_spec(path: str | None, overrides: list[str] | None = None) -> SFTSpec:
     if spec.precision not in ("fp16", "fp32"):
         raise ValueError("precision must be 'fp16' or 'fp32'")
     return spec
+
+
+@dataclass
+class GRPOSpec(SFTSpec):
+    """GRPO: the model writes several answers per prompt and learns from your Grader's scores.
+    Rollouts are single turn: Environment.reset(task) gives the user message, the model answers once."""
+
+    output_dir: str = "outputs/grpo-qwen3-0.6b"
+    project_dir: str = ""  # folder holding forge.yaml and your classes (the worker fills this in)
+    project_file: str = "forge.yaml"
+    env: str = ""
+    grader: str = ""
+    system_prompt: str = ""
+    num_generations: int = 4  # answers per prompt; rewards are compared within each group
+    max_completion_length: int = 256
+    temperature: float = 1.0
+    beta: float = 0.0  # KL penalty; 0 = no reference model (saves memory)
+    max_prompt_length: int = 512
+    learning_rate: float = 5e-6
+    per_device_batch_size: int = 4
+    grad_accum_steps: int = 1
+    logging_steps: int = 1
+    save_steps: int = 25
+
+
+def load_grpo_spec(path: str | None, overrides: list[str] | None = None) -> GRPOSpec:
+    data: dict = json.loads(Path(path).read_text()) if path else {}
+    known = {f.name: f for f in fields(GRPOSpec)}
+    unknown = set(data) - set(known)
+    if unknown:
+        raise ValueError(f"Unknown spec keys: {sorted(unknown)}")
+    for item in overrides or []:
+        key, _, raw = item.partition("=")
+        if key not in known:
+            raise ValueError(f"Unknown override key: {key}")
+        try:
+            data[key] = json.loads(raw)
+        except json.JSONDecodeError:
+            data[key] = raw
+    return GRPOSpec(**data)

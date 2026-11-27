@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration } from "@/components/ui";
 import { api, post, type Checkpoint, type Project, type Run, type RunEvent } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { EvalSection, LossSection } from "@/components/RunSections";
 
 const ACTIVE = new Set(["queued", "provisioning", "running"]);
 
@@ -50,6 +51,8 @@ export default function RunView() {
             <Stat label="Duration" value={duration(run.started_at, run.finished_at)} />
             <Stat label="Est. cost" value={run.cost_estimate_usd != null ? `$${run.cost_estimate_usd.toFixed(2)}` : "—"} />
           </div>
+          <EvalSection run={run} />
+          <LossSection run={run} events={events} />
           <Card title="Logs">
             {events.length === 0 ? <Empty>No events yet.</Empty> : (
               <pre className="max-h-96 overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-200">

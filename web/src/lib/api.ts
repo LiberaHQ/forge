@@ -15,6 +15,14 @@ export interface Run {
   id: string; project_id: string; kind: "sft" | "grpo" | "eval"; spec: Record<string, unknown>;
   status: RunStatus; cost_estimate_usd: number | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
+  result: { mean_score: number; pass_rate: number; tasks: number; errors: number } | null;
+}
+export interface Score { task_id: string; score: number; error: string | null; explanation: string; seconds: number }
+export interface TraceMessage { role: string; content: string }
+export interface Trace {
+  task_id: string; task: Record<string, unknown>; messages: TraceMessage[]; score: number | null;
+  explanation: string; error: string | null; seconds: number;
+  model_calls: { model: string; seconds: number; prompt_tokens: number; completion_tokens: number; error: string | null }[];
 }
 export interface Checkpoint {
   id: string; run_id: string; step: number; r2_prefix: string;

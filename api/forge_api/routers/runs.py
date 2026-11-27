@@ -24,6 +24,10 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         raise HTTPException(422, "spec.model is required for training runs")
     if body.kind == RunKind.eval:
         check_eval_spec(db, user, project_id, body.spec)
+    if body.kind == RunKind.grpo:
+        missing = [k for k in ("env", "grader", "bundle", "dataset") if not body.spec.get(k)]
+        if missing:
+            raise HTTPException(422, f"GRPO spec needs: {', '.join(missing)} (your grader is the reward)")
     run = Run(project_id=project_id, kind=body.kind, spec=body.spec, cost_estimate_usd=body.cost_estimate_usd)
     db.add(run)
     db.flush()

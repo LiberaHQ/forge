@@ -26,7 +26,8 @@ from .provider import Provider, ProviderError
 from .settings import WorkerSettings
 
 TRAINER_DIR = REPO_ROOT / "trainer"
-SUPPORTED = {RunKind.sft, RunKind.eval}
+SUPPORTED = {RunKind.sft, RunKind.grpo, RunKind.eval}
+SDK_DIR = REPO_ROOT / "sdk" / "forge_sdk"
 
 
 class RunFailed(Exception):
@@ -34,14 +35,17 @@ class RunFailed(Exception):
 
 
 @lru_cache
-def trainer_spec_fields() -> frozenset[str]:
+def trainer_spec_fields() -> dict[str, frozenset[str]]:
     """The trainer's own spec fields (spec.py is standard-library only, so it imports anywhere)."""
     name = "_forge_trainer_spec"
     spec = importlib.util.spec_from_file_location(name, TRAINER_DIR / "forge_trainer" / "spec.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod  # dataclasses look their module up here
     spec.loader.exec_module(mod)
-    return frozenset(f.name for f in fields(mod.SFTSpec))
+    return {
+        "sft": frozenset(f.name for f in fields(mod.SFTSpec)),
+        "grpo": frozenset(f.name for f in fields(mod.GRPOSpec)),
+    }
 
 
 def claim_next() -> uuid.UUID | None:
@@ -67,22 +71,39 @@ def build_spec(platform_spec: dict, run_id: uuid.UUID, allowed: set[str]) -> tup
     """Platform spec -> the trainer's spec. Returns (spec, warnings about dropped keys)."""
     out, dropped = {}, []
     for k, v in platform_spec.items():
-        if k in ("dataset", "eval_dataset", "output_dir", "eval"):
+        if k in ("dataset", "eval_dataset", "output_dir", "eval", "bundle", "project_dir"):
             continue
         (out.__setitem__(k, v) if k in allowed else dropped.append(k))
     out["dataset"] = f"runs/{run_id}/train.jsonl"
     out["output_dir"] = f"outputs/run-{run_id}"
+    if "bundle" in platform_spec:
+        out["project_dir"] = f"runs/{run_id}/code"
     warnings = [f"ignored spec keys the trainer doesn't know: {', '.join(sorted(dropped))}"] if dropped else []
     if "eval_dataset" in platform_spec and "eval" not in platform_spec:
         warnings.append("eval_dataset was given without --agent/--env/--grader, so no eval will run afterwards")
     return out, warnings
 
 
+def _progress(info: dict) -> str:
+    for k in ("loss", "reward"):
+        a, b = info.get(f"first_{k}"), info.get(f"last_{k}")
+        if a is not None and b is not None:
+            return f"{k} {a:.2f} → {b:.2f}"
+    return "done"
+
+
 def _fmt_metrics(row: dict) -> str:
     parts = [f"step {row.get('step')}"]
-    for k, f in (("loss", "{:.3f}"), ("grad_norm", "{:.2f}"), ("learning_rate", "{:.1e}")):
+    for k, f in (
+        ("reward", "{:.3f}"),
+        ("loss", "{:.3f}"),
+        ("grad_norm", "{:.2f}"),
+        ("learning_rate", "{:.1e}"),
+        ("completions/mean_length", "{:.0f}"),
+    ):
         if isinstance(row.get(k), int | float):
-            parts.append(f"{k.replace('learning_rate', 'lr')} " + f.format(row[k]))
+            name = {"learning_rate": "lr", "completions/mean_length": "answer_len"}.get(k, k)
+            parts.append(f"{name} " + f.format(row[k]))
     return "  ".join(parts)
 
 
@@ -108,7 +129,11 @@ class Runner:
         try:
             with SessionLocal() as db:
                 run = db.get(Run, rid)
-                spec, warnings = build_spec(run.spec, rid, trainer_spec_fields())
+                kind = run.kind
+                spec, warnings = build_spec(run.spec, rid, trainer_spec_fields()[kind.value])
+                bundle = run.spec.get("bundle")
+                if kind == RunKind.grpo and not (bundle and get_storage().exists(bundle)):
+                    raise RunFailed("GRPO needs your code bundle (env and grader); run forge train run again")
                 ds = db.scalar(
                     select(Dataset).where(Dataset.project_id == run.project_id, Dataset.name == run.spec.get("dataset"))
                 )
@@ -119,7 +144,16 @@ class Runner:
                 log(db, run, f"preparing the GPU machine ({self.p.workdir})")
 
             self.p.prepare(TRAINER_DIR)
+            self.p.put_dir(SDK_DIR, "forge_sdk")  # graders import forge_sdk on the machine
             with tempfile.TemporaryDirectory() as tmp:
+                if bundle:
+                    from .evaljob import safe_extract
+
+                    tgz, code = Path(tmp) / "bundle.tgz", Path(tmp) / "code"
+                    get_storage().get_file(bundle, tgz)
+                    code.mkdir()
+                    safe_extract(tgz, code)
+                    self.p.put_dir(code, f"runs/{rid}/code")
                 data = Path(tmp) / "train.jsonl"
                 with data.open("wb") as f:
                     for line in get_storage().iter_lines(ds.r2_key):
@@ -133,20 +167,21 @@ class Runner:
                 run = db.get(Run, rid)
                 if run.status == RunStatus.cancelled:
                     return RunStatus.cancelled
-                pid = self.p.start("forge_trainer.sft", ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
+                module = "forge_trainer.grpo" if kind == RunKind.grpo else "forge_trainer.sft"
+                pid = self.p.start(module, ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
                 log(db, run, f"training started (pid {pid}, {ds.row_count:,} examples of {ds.name})")
                 transition(db, run, RunStatus.running)
 
-            return self._watch(rid, pid, out_rel)
+            return self._watch(rid, pid, out_rel, "reward" if kind == RunKind.grpo else "loss")
         except (RunFailed, ProviderError, OSError) as e:
             return self._fail(rid, pid, str(e))
         finally:
             self._cleanup(rid, out_rel)
 
-    def _watch(self, rid: uuid.UUID, pid: int, out_rel: str) -> RunStatus:
+    def _watch(self, rid: uuid.UUID, pid: int, out_rel: str, key: str = "loss") -> RunStatus:
         started = time.monotonic()
         seen_lines, seen_ckpts, total = 0, set(), None
-        loss_at: dict[int, float] = {}  # step -> loss, so each checkpoint gets its own step's loss
+        loss_at: dict[int, float] = {}  # step -> loss (or reward), so each checkpoint gets its own step's value
         while True:
             alive = self.p.is_alive(pid)
             rows = [json.loads(x) for x in self.p.read_lines(f"{out_rel}/metrics.jsonl", seen_lines)]
@@ -160,8 +195,8 @@ class Runner:
             with SessionLocal() as db:
                 run = db.get(Run, rid)
                 for row in rows:
-                    if "loss" in row:
-                        loss_at[int(row.get("step", 0))] = row["loss"]
+                    if key in row:
+                        loss_at[int(row.get("step", 0))] = row[key]
                         log(db, run, _fmt_metrics(row))
                     elif "train_runtime" in row:
                         log(db, run, f"training loop finished in {row['train_runtime'] / 60:.1f} min")
@@ -182,12 +217,16 @@ class Runner:
                             run_id=rid,
                             step=step,
                             r2_prefix=f"gpu:{self.p.workdir}/{out_rel}/trainer_state/checkpoint-{step}",
-                            metrics={"loss": loss} if loss is not None else {},
+                            metrics={key: loss} if loss is not None else {},
                         )
                     )
                     db.commit()
                     seen_ckpts.add(step)
-                    log(db, run, f"checkpoint saved at step {step}" + (f" (loss {loss:.3f})" if loss else ""))
+                    log(
+                        db,
+                        run,
+                        f"checkpoint saved at step {step}" + (f" ({key} {loss:.3f})" if loss is not None else ""),
+                    )
                 if self.s.hourly_usd:
                     run.cost_estimate_usd = round(hours * self.s.hourly_usd, 4)
                     db.commit()
@@ -235,7 +274,11 @@ class Runner:
                     storage.put_file(f"runs/{rid}/{name}", f)
         with SessionLocal() as db:
             run = db.get(Run, rid)
-            metrics = {k: info[k] for k in ("first_loss", "last_loss", "runtime_min", "peak_gpu_mem_gb") if k in info}
+            metrics = {
+                k: info[k]
+                for k in ("first_loss", "last_loss", "first_reward", "last_reward", "runtime_min", "peak_gpu_mem_gb")
+                if info.get(k) is not None
+            }
             ck = db.scalar(select(Checkpoint).where(Checkpoint.run_id == rid, Checkpoint.step == info["steps"]))
             if ck is None:
                 ck = Checkpoint(run_id=rid, step=info["steps"], r2_prefix=prefix, metrics=metrics)
@@ -249,8 +292,7 @@ class Runner:
             log(
                 db,
                 run,
-                f"adapter saved to storage at {prefix} (loss {info.get('first_loss', 0):.2f} → "
-                f"{info.get('last_loss', 0):.2f}, {info.get('runtime_min')} min)",
+                f"adapter saved to storage at {prefix} ({_progress(info)}, {info.get('runtime_min')} min)",
             )
             transition(db, run, RunStatus.succeeded)
             self._queue_followup_eval(db, run, ck)

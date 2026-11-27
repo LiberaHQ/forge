@@ -29,6 +29,9 @@ class FakeGPU:
     def prepare(self, trainer_dir):
         self.prepared = True
 
+    def put_dir(self, local, remote_rel):
+        shutil.copytree(local, self._p(remote_rel), dirs_exist_ok=True)
+
     def put_file(self, local, remote_rel):
         self._p(remote_rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(local, self._p(remote_rel))
@@ -181,9 +184,55 @@ def test_missing_dataset_fails_fast(client, make_user, tmp_path):
         assert "missing or not ready" in s.get(Run, rid).error
 
 
-def test_unsupported_kind_is_failed_not_claimed(client, make_user):
+def test_grpo_run_ships_code_and_reports_reward(client, make_user, tmp_path):
+    from forge_cli.bundle import make_bundle
+
+    math = Path(__file__).resolve().parents[2] / "examples" / "math"
     h = make_user()
     pid = client.post("/v1/projects", json={"name": "p"}, headers=h).json()["id"]
-    rid = client.post(f"/v1/projects/{pid}/runs", json={"kind": "grpo", "spec": {"model": "m"}}, headers=h).json()["id"]
-    assert claim_next() is None
-    assert "can't run grpo" in client.get(f"/v1/runs/{rid}", headers=h).json()["error"]
+    d = client.post(f"/v1/projects/{pid}/datasets", json={"name": "math", "kind": "train"}, headers=h).json()
+    client.put(
+        client.post(f"/v1/datasets/{d['id']}/upload", headers=h).json()["url"],
+        content=(math / "tasks.jsonl").read_bytes(),
+    )
+    client.post(f"/v1/datasets/{d['id']}/finalize", headers=h)
+    blob, sha, _ = make_bundle(math)
+    b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()
+    client.put(b["upload_url"], content=blob)
+    bad = client.post(
+        f"/v1/projects/{pid}/runs", json={"kind": "grpo", "spec": {"model": "m", "dataset": "math"}}, headers=h
+    )
+    assert bad.status_code == 422 and "grader" in bad.json()["detail"]
+    spec = {
+        "model": "m",
+        "dataset": "math",
+        "env": "math",
+        "grader": "math",
+        "bundle": b["key"],
+        "project_file": "forge.yaml",
+        "num_generations": 4,
+    }
+    client.post(f"/v1/projects/{pid}/runs", json={"kind": "grpo", "spec": spec}, headers=h)
+
+    class GRPOGPU(FakeGPU):
+        def put_dir(self, local, remote_rel):
+            shutil.copytree(local, self._p(remote_rel), dirs_exist_ok=True)
+
+        def start(self, module, args, log_rel):
+            self.module = module
+            return super().start(module, args, log_rel)
+
+        def is_alive(self, pid):
+            alive = super().is_alive(pid)
+            with (self.out / "metrics.jsonl").open("a") as f:  # GRPO rows carry reward
+                f.write(json.dumps({"step": self.n * 2, "loss": 0.0, "reward": 0.1 * self.n}) + "\n")
+            return alive
+
+    rid = claim_next()
+    gpu = GRPOGPU(tmp_path)
+    assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded
+    assert gpu.module == "forge_trainer.grpo"
+    assert gpu.spec["project_dir"] == f"runs/{rid}/code" and gpu.spec["grader"] == "math"
+    assert (tmp_path / f"runs/{rid}/code/forge.yaml").exists() and (tmp_path / "forge_sdk/runner.py").exists()
+    msgs = events(client, h, rid)
+    assert any("reward 0.100" in m for m in msgs), msgs

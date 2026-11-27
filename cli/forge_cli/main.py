@@ -336,6 +336,11 @@ def train_run(
     spec: dict[str, Any] = json.loads(config_file.read_text()) if config_file else {}
     spec.pop("output_dir", None)  # the platform decides where outputs go
     spec.update(model=model, dataset=train_dataset)
+    if method == "grpo":
+        if not (env and grader):
+            raise fail("GRPO needs --env and --grader: your grader's score is the reward")
+        reward = eval_spec(p, project_file, agent or "", env, grader, None, train_dataset, need_agent=False)
+        spec.update({k: reward[k] for k in ("env", "grader", "bundle", "project_file")})
     if eval_dataset:
         spec["eval_dataset"] = eval_dataset
         if agent and env and grader:
@@ -433,12 +438,23 @@ def upload_bundle(p: dict, project_file: Path) -> str:
     return b["key"]
 
 
-def eval_spec(p: dict, project_file: Path, agent: str, env: str, grader: str, user: str | None, dataset: str) -> dict:
+def eval_spec(
+    p: dict,
+    project_file: Path,
+    agent: str,
+    env: str,
+    grader: str,
+    user: str | None,
+    dataset: str,
+    need_agent: bool = True,
+) -> dict:
     if not project_file.exists():
         raise fail(f"{project_file} not found. Pass --project-file path/to/forge.yaml")
     try:  # catch typos before anything is uploaded
         proj = ForgeProject(project_file)
-        proj.get("agents", agent), proj.get("environments", env), proj.get("graders", grader)
+        if need_agent:
+            proj.get("agents", agent)
+        proj.get("environments", env), proj.get("graders", grader)
         if user:
             proj.get("users", user)
     except ProjectError as e:
