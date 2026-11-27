@@ -1,0 +1,282 @@
+"""Collections, project versions, org-wide secrets, and the cost/usage (billing) view."""
+
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import (
+    Collection,
+    Dataset,
+    Deployment,
+    DeploymentUsage,
+    OrgSecret,
+    Project,
+    ProjectVersion,
+    Run,
+    User,
+    Workflow,
+)
+from ..schemas import NAME, SecretIn
+from ..security import current_user, encrypt
+from ..settings import get_settings
+from ..storage import get_storage
+from .deps import project_for
+
+router = APIRouter(prefix="/v1", tags=["org"])
+KINDS = {"run": Run, "deployment": Deployment, "dataset": Dataset, "workflow": Workflow}
+
+
+# --- collections ---------------------------------------------------------------------------
+
+
+class CollectionIn(BaseModel):
+    name: str = Field(pattern=NAME)
+    description: str = ""
+
+
+class ItemIn(BaseModel):
+    kind: str = Field(pattern=r"^(run|deployment|dataset|workflow)$")
+    id: uuid.UUID
+    note: str = ""
+
+
+def _coll(db: Session, user: User, cid: uuid.UUID) -> Collection:
+    c = db.get(Collection, cid)
+    if c is None:
+        raise HTTPException(404, "collection not found")
+    project_for(db, user, c.project_id)
+    return c
+
+
+def _coll_out(db: Session, c: Collection) -> dict:
+    items = []
+    for it in c.items or []:
+        obj = db.get(KINDS[it["kind"]], uuid.UUID(it["id"]))
+        if obj is None:
+            continue
+        label = getattr(obj, "name", None) or f"{getattr(obj, 'kind', '')} {str(obj.id)[:8]}".strip()
+        extra = {"status": getattr(getattr(obj, "status", None), "value", None)}
+        if isinstance(obj, Run):
+            extra["result"] = obj.result
+        items.append({**it, "label": label, **extra})
+    return {"id": str(c.id), "name": c.name, "description": c.description, "items": items, "created_at": c.created_at}
+
+
+@router.post("/projects/{project_id}/collections", status_code=201)
+def create_collection(project_id: uuid.UUID, body: CollectionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project_for(db, user, project_id)
+    c = Collection(project_id=project_id, name=body.name, description=body.description, items=[])
+    db.add(c)
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(409, f"collection '{body.name}' already exists") from e
+    return _coll_out(db, c)
+
+
+@router.get("/projects/{project_id}/collections")
+def list_collections(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project_for(db, user, project_id)
+    return [_coll_out(db, c) for c in db.scalars(select(Collection).where(Collection.project_id == project_id))]
+
+
+@router.get("/collections/{collection_id}")
+def get_collection(collection_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _coll_out(db, _coll(db, user, collection_id))
+
+
+@router.post("/collections/{collection_id}/items")
+def add_item(collection_id: uuid.UUID, body: ItemIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _coll(db, user, collection_id)
+    obj = db.get(KINDS[body.kind], body.id)
+    if obj is None or obj.project_id != c.project_id:
+        raise HTTPException(404, f"{body.kind} not found in this project")
+    items = [i for i in c.items or [] if not (i["kind"] == body.kind and i["id"] == str(body.id))]
+    c.items = [*items, {"kind": body.kind, "id": str(body.id), "note": body.note}]
+    db.commit()
+    return _coll_out(db, c)
+
+
+@router.delete("/collections/{collection_id}/items/{kind}/{item_id}")
+def remove_item(collection_id: uuid.UUID, kind: str, item_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _coll(db, user, collection_id)
+    c.items = [i for i in c.items or [] if not (i["kind"] == kind and i["id"] == str(item_id))]
+    db.commit()
+    return _coll_out(db, c)
+
+
+@router.delete("/collections/{collection_id}", status_code=204)
+def delete_collection(collection_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    db.delete(_coll(db, user, collection_id))
+    db.commit()
+    return Response(status_code=204)
+
+
+# --- project versions ------------------------------------------------------------------------
+
+
+class VersionIn(BaseModel):
+    bundle: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    message: str = ""
+    components: dict[str, list[str]] = {}
+
+
+def _ver_out(v: ProjectVersion, url: bool = False) -> dict:
+    out = {
+        "version": v.version,
+        "sha256": v.sha256,
+        "message": v.message,
+        "components": v.components,
+        "created_by": v.created_by,
+        "created_at": v.created_at,
+        "bundle": v.bundle,
+    }
+    if url:
+        out["download_url"] = get_storage().download_url(v.bundle)
+    return out
+
+
+@router.post("/projects/{project_id}/versions", status_code=201)
+def push_version(project_id: uuid.UUID, body: VersionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Record an uploaded code bundle as the project's next version (the same code twice is one version)."""
+    project_for(db, user, project_id)
+    if not body.bundle.startswith(f"bundles/{project_id}/") or not get_storage().exists(body.bundle):
+        raise HTTPException(422, "upload the bundle first (POST /v1/projects/{id}/bundles)")
+    same = db.scalar(select(ProjectVersion).where(ProjectVersion.project_id == project_id, ProjectVersion.sha256 == body.sha256))
+    if same is not None:
+        return _ver_out(same)
+    n = (db.scalar(select(func.max(ProjectVersion.version)).where(ProjectVersion.project_id == project_id)) or 0) + 1
+    v = ProjectVersion(
+        project_id=project_id, version=n, bundle=body.bundle, sha256=body.sha256, message=body.message,
+        components=body.components, created_by=user.email,
+    )
+    db.add(v)
+    db.commit()
+    return _ver_out(v)
+
+
+@router.get("/projects/{project_id}/versions")
+def list_versions(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project_for(db, user, project_id)
+    rows = db.scalars(select(ProjectVersion).where(ProjectVersion.project_id == project_id).order_by(ProjectVersion.version.desc()))
+    return [_ver_out(v) for v in rows]
+
+
+@router.get("/projects/{project_id}/versions/{version}")
+def get_version(project_id: uuid.UUID, version: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project_for(db, user, project_id)
+    v = db.scalar(select(ProjectVersion).where(ProjectVersion.project_id == project_id, ProjectVersion.version == version))
+    if v is None:
+        raise HTTPException(404, "version not found")
+    runs = [
+        {"id": str(r.id), "kind": r.kind.value, "status": r.status.value}
+        for r in db.scalars(select(Run).where(Run.project_id == project_id)).all()
+        if (r.spec or {}).get("bundle") == v.bundle
+    ]
+    return {**_ver_out(v, url=True), "runs": runs[:100]}
+
+
+# --- org secrets -------------------------------------------------------------------------------
+
+
+@router.get("/org/secrets")
+def list_org_secrets(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(OrgSecret).where(OrgSecret.org_id == user.org_id).order_by(OrgSecret.key))
+    return [{"key": r.key, "created_at": r.created_at, "updated_at": r.updated_at} for r in rows]
+
+
+@router.put("/org/secrets/{key}")
+def put_org_secret(key: str, body: SecretIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    import re
+
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", key):
+        raise HTTPException(422, "secret names are letters, digits and _")
+    row = db.scalar(select(OrgSecret).where(OrgSecret.org_id == user.org_id, OrgSecret.key == key))
+    if row is None:
+        row = OrgSecret(org_id=user.org_id, key=key, value_encrypted=encrypt(body.value))
+        db.add(row)
+    else:
+        row.value_encrypted = encrypt(body.value)
+    db.commit()
+    return {"key": key}
+
+
+@router.delete("/org/secrets/{key}", status_code=204)
+def delete_org_secret(key: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(OrgSecret).where(OrgSecret.org_id == user.org_id, OrgSecret.key == key))
+    if row is None:
+        raise HTTPException(404, "secret not found")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+# --- billing / usage ----------------------------------------------------------------------------
+
+
+def month_spend(db: Session, org_id: uuid.UUID) -> float:
+    start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    total = db.scalar(
+        select(func.coalesce(func.sum(Run.cost_estimate_usd), 0.0))
+        .join(Project, Project.id == Run.project_id)
+        .where(Project.org_id == org_id, Run.created_at >= start)
+    )
+    return float(total or 0.0)
+
+
+@router.get("/billing")
+def billing(days: int = 30, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """GPU cost estimates of runs (by project, kind and day) and hosted-inference usage, for the last N days."""
+    since = datetime.now(UTC) - timedelta(days=max(1, min(days, 366)))
+    rows = db.execute(
+        select(Run, Project.name).join(Project, Project.id == Run.project_id).where(Project.org_id == user.org_id, Run.created_at >= since)
+    ).all()
+    by_project: dict[str, float] = defaultdict(float)
+    by_kind: dict[str, float] = defaultdict(float)
+    by_day: dict[str, float] = defaultdict(float)
+    gpu_minutes = 0.0
+    for r, pname in rows:
+        c = float(r.cost_estimate_usd or 0.0)
+        by_project[pname] += c
+        by_kind[r.kind.value] += c
+        by_day[r.created_at.date().isoformat()] += c
+        if r.started_at and r.finished_at:
+            gpu_minutes += (r.finished_at - r.started_at).total_seconds() / 60
+    usage = db.execute(
+        select(Deployment.name, Project.name, func.sum(DeploymentUsage.requests), func.sum(DeploymentUsage.prompt_tokens),
+               func.sum(DeploymentUsage.completion_tokens), func.sum(DeploymentUsage.errors))
+        .join(Deployment, Deployment.id == DeploymentUsage.deployment_id)
+        .join(Project, Project.id == Deployment.project_id)
+        .where(Project.org_id == user.org_id, DeploymentUsage.day >= since.date())
+        .group_by(Deployment.name, Project.name)
+    ).all()
+    budget = get_settings().monthly_budget_usd
+    spent = month_spend(db, user.org_id)
+    return {
+        "days": days,
+        "runs": {
+            "total_usd": round(sum(by_project.values()), 4),
+            "by_project": {k: round(v, 4) for k, v in sorted(by_project.items())},
+            "by_kind": {k: round(v, 4) for k, v in sorted(by_kind.items())},
+            "by_day": {k: round(v, 4) for k, v in sorted(by_day.items())},
+            "gpu_minutes": round(gpu_minutes, 1),
+            "count": len(rows),
+        },
+        "inference": [
+            {"model": f"{p}/{d}", "requests": int(req or 0), "prompt_tokens": int(pt or 0), "completion_tokens": int(ct or 0), "errors": int(e or 0)}
+            for d, p, req, pt, ct, e in usage
+        ],
+        "month": {"spent_usd": round(spent, 4), "budget_usd": budget, "left_usd": round(budget - spent, 4) if budget else None},
+    }

@@ -180,6 +180,7 @@ class Run(Base):
     # The training process on the GPU machine while it may be alive, so a stop always reaches the GPU,
     # even if the worker that started it crashed. Cleared once the process is known to be gone.
     gpu_pid: Mapped[int | None] = mapped_column(Integer)
+    tags: Mapped[list | None] = mapped_column(JSON)
 
 
 class EvalScore(Base):
@@ -365,3 +366,47 @@ class DeploymentVersion(Base):
     checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id", ondelete="RESTRICT"))
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = _created()
+
+
+class Collection(Base):
+    """A named group of runs, deployments, datasets and workflows (an experiment, a release)."""
+
+    __tablename__ = "collections"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    items: Mapped[list] = mapped_column(JSON, default=list)  # [{"kind": "run", "id": "...", "note": ""}]
+    created_at: Mapped[datetime] = _created()
+
+
+class ProjectVersion(Base):
+    """A pushed snapshot of the project's code (the folder holding forge.yaml), numbered per project."""
+
+    __tablename__ = "project_versions"
+    __table_args__ = (UniqueConstraint("project_id", "version"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    bundle: Mapped[str] = mapped_column(String(500))  # storage key of the code tarball
+    sha256: Mapped[str] = mapped_column(String(64))
+    message: Mapped[str] = mapped_column(Text, default="")
+    components: Mapped[dict] = mapped_column(JSON, default=dict)  # names from forge.yaml, by kind
+    created_by: Mapped[str] = mapped_column(String(320), default="")
+    created_at: Mapped[datetime] = _created()
+
+
+class OrgSecret(Base):
+    """A secret shared by every project in the org (a project secret with the same name wins)."""
+
+    __tablename__ = "org_secrets"
+    __table_args__ = (UniqueConstraint("org_id", "key"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(100))
+    value_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

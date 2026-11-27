@@ -67,6 +67,7 @@ class RunIn(BaseModel):
     kind: RunKind
     spec: dict[str, Any]
     cost_estimate_usd: float | None = None
+    tags: list[str] | None = None
 
 
 class RunOut(Out):
@@ -81,6 +82,7 @@ class RunOut(Out):
     started_at: datetime | None
     finished_at: datetime | None
     result: dict[str, Any] | None = None
+    tags: list[str] | None = None
 
 
 class RunStatusIn(BaseModel):

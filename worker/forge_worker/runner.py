@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from forge_api.db import SessionLocal
 from forge_api.models import Checkpoint, Dataset, DatasetStatus, Run, RunEvent, RunKind, RunStatus
 from forge_api.services import log, transition
-from forge_api.settings import REPO_ROOT
+from forge_api.settings import REPO_ROOT, get_settings
 from forge_api.storage import get_storage
 
 from .provider import Provider, ProviderError
@@ -68,6 +68,15 @@ def claim_next() -> uuid.UUID | None:
         if run.kind not in SUPPORTED:
             transition(db, run, RunStatus.failed, f"the worker can't run {run.kind.value} runs yet")
             return None
+        budget = get_settings().monthly_budget_usd
+        if budget and run.kind not in (RunKind.grade, RunKind.judge, RunKind.pipeline):
+            from forge_api.models import Project
+            from forge_api.routers.org import month_spend
+
+            spent = month_spend(db, db.get(Project, run.project_id).org_id)
+            if spent >= budget:
+                transition(db, run, RunStatus.failed, f"monthly budget reached (${spent:.2f} of ${budget:.2f})")
+                return None
         transition(db, run, RunStatus.provisioning)
         return run.id
 
@@ -185,6 +194,10 @@ class Runner:
             from .gradejob import execute_judge
 
             return execute_judge(run_id)
+        if kind == RunKind.pipeline:
+            from .pipelinejob import execute_pipeline
+
+            return execute_pipeline(run_id)
         if kind == RunKind.promote:
             from .promote import PromoteJob
 

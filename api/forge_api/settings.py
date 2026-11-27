@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     default_org: str = "personal"
     console_url: str = "http://localhost:3000"
     session_days: int = 7
+    # Spend limit per calendar month (run cost estimates). 0 = no limit. Queued runs fail once it's reached.
+    monthly_budget_usd: float = 0.0
 
 
 @lru_cache

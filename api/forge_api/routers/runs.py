@@ -47,6 +47,12 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
             raise HTTPException(422, "OPSD mode must be online or offline")
         if (body.spec.get("hinter") or body.spec.get("grader")) and not body.spec.get("bundle"):
             raise HTTPException(422, "a hinter or grader from forge.yaml needs your code bundle")
+    if body.kind == RunKind.pipeline:
+        missing = [k for k in ("pipeline", "bundle", "output") if not body.spec.get(k)]
+        if missing:
+            raise HTTPException(422, f"pipeline spec needs: {', '.join(missing)}")
+        if body.spec.get("output_kind", "train") not in ("train", "eval"):
+            raise HTTPException(422, "output_kind must be train or eval")
     if body.kind == RunKind.promote:
         raise HTTPException(422, "promote checkpoints with POST /v1/checkpoints/{id}/promote")
     if body.kind == RunKind.grpo:
@@ -54,7 +60,14 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         missing = [k for k in need if not body.spec.get(k)]
         if missing:
             raise HTTPException(422, f"GRPO spec needs: {', '.join(missing)} (your grader is the reward)")
-    run = Run(project_id=project_id, kind=body.kind, spec=body.spec, cost_estimate_usd=body.cost_estimate_usd)
+    tags = body.tags or body.spec.get("tags")
+    run = Run(
+        project_id=project_id,
+        kind=body.kind,
+        spec=body.spec,
+        cost_estimate_usd=body.cost_estimate_usd,
+        tags=sorted(set(tags)) if tags else None,
+    )
     db.add(run)
     db.flush()
     db.add(RunEvent(run_id=run.id, message=f"{body.kind.value} run queued"))
@@ -132,6 +145,7 @@ def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) 
 def list_runs(
     project_id: uuid.UUID,
     status: RunStatus | None = None,
+    tag: str | None = None,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -139,7 +153,22 @@ def list_runs(
     q = select(Run).where(Run.project_id == project_id)
     if status:
         q = q.where(Run.status == status)
-    return db.scalars(q.order_by(Run.created_at.desc())).all()
+    runs = db.scalars(q.order_by(Run.created_at.desc())).all()
+    return [r for r in runs if tag in (r.tags or [])] if tag else runs
+
+
+class TagsIn(BaseModel):
+    add: list[str] = []
+    remove: list[str] = []
+
+
+@router.post("/runs/{run_id}/tags", response_model=RunOut)
+def tag_run(run_id: uuid.UUID, body: TagsIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = run_for(db, user, run_id)
+    r.tags = sorted((set(r.tags or []) | set(body.add)) - set(body.remove)) or None
+    db.commit()
+    db.refresh(r)
+    return r
 
 
 @router.get("/runs/{run_id}", response_model=RunOut)

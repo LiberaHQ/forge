@@ -163,7 +163,10 @@ def update_deployment(
         rate = float(oe.get("sample_rate", 1.0))
         if not 0 < rate <= 1:
             raise HTTPException(422, "sample_rate must be between 0 and 1")
+        from ..models import OrgSecret, Project
+
         names = set(db.scalars(select(Secret.key).where(Secret.project_id == d.project_id)))
+        names |= set(db.scalars(select(OrgSecret.key).where(OrgSecret.org_id == db.get(Project, d.project_id).org_id)))
         missing = [s for s in oe.get("secrets", []) if s not in names]
         if missing:
             raise HTTPException(422, f"secrets not found in this project: {', '.join(missing)}")

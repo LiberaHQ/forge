@@ -55,9 +55,14 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
     from forge_api.models import Secret
     from forge_api.security import decrypt
 
+    from forge_api.models import OrgSecret, Project
+
     with SessionLocal() as db:
+        org_id = db.get(Project, project_id).org_id
+        shared = db.scalars(select(OrgSecret).where(OrgSecret.org_id == org_id, OrgSecret.key.in_(names))).all()
+        found = {r.key: decrypt(r.value_encrypted) for r in shared}  # org-wide secrets...
         rows = db.scalars(select(Secret).where(Secret.project_id == project_id, Secret.key.in_(names))).all()
-        found = {r.key: decrypt(r.value_encrypted) for r in rows}
+        found.update({r.key: decrypt(r.value_encrypted) for r in rows})  # ...a project secret of the same name wins
     missing = [n for n in names if n not in found]
     if missing:
         raise EvalFailed(f"secrets not found in the project: {', '.join(missing)}")

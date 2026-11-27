@@ -422,3 +422,207 @@ def inference_decide(
     body = {"model": model, "input": text, **({"labels": [x.strip() for x in labels.split(",")]} if labels else {})}
     r = client.post("/v1/decide", body)
     rprint(f"[bold]{r['label']}[/bold]  " + "  ".join(f"{k} {v:.3f}" for k, v in r["probs"].items()))
+
+
+# --- pipelines, collections, project versions, org secrets, billing, tags ---------------------
+
+from .main import project_app, secrets_app  # noqa: E402
+
+pipelines_app = typer.Typer(help="Python data pipelines that write a dataset.", no_args_is_help=True)
+collections_app = typer.Typer(help="Group runs, deployments, datasets and workflows.", no_args_is_help=True)
+
+
+@pipelines_app.command("run")
+def pipelines_run(
+    pipeline: str,
+    output: Annotated[str, typer.Option(help="Dataset to write")],
+    input_: Annotated[list[str] | None, typer.Option("--input", help="Input dataset (repeatable)")] = None,
+    param: Annotated[list[str] | None, typer.Option("--param", help="key=value (repeatable)")] = None,
+    output_kind: Annotated[str, typer.Option(help="train or eval")] = "train",
+    overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
+    secret: Annotated[list[str] | None, typer.Option("--secret")] = None,
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    project: ProjectOpt = None,
+) -> None:
+    """Run a pipeline from forge.yaml (pipelines:) on the platform; its rows become a dataset."""
+    import json as _json
+
+    import yaml as _yaml
+
+    names = (_yaml.safe_load(project_file.read_text()) or {}).get("pipelines") or {} if project_file.exists() else {}
+    if pipeline not in names:
+        raise fail(f"no pipeline '{pipeline}' in {project_file} (have: {', '.join(names) or 'none'})")
+    params = {}
+    for kv in param or []:
+        k, _, v = kv.partition("=")
+        try:
+            params[k] = _json.loads(v)
+        except ValueError:
+            params[k] = v
+    p = resolve_project(project)
+    spec = {
+        "pipeline": pipeline,
+        "output": output,
+        "output_kind": output_kind,
+        "overwrite": overwrite,
+        "inputs": input_ or [],
+        "params": params,
+        "secrets": secret or [],
+        "bundle": upload_bundle(p, project_file),
+        "project_file": project_file.name,
+    }
+    r = client.post(f"/v1/projects/{p['id']}/runs", {"kind": "pipeline", "spec": spec})
+    rprint(f"Queued pipeline run [bold]{r['id'][:8]}[/bold] → dataset {output}. Follow it with: forge eval logs {r['id'][:8]} -f")
+
+
+@collections_app.command("create")
+def collections_create(name: str, description: str = "", project: ProjectOpt = None) -> None:
+    p = resolve_project(project)
+    client.post(f"/v1/projects/{p['id']}/collections", {"name": name, "description": description})
+    rprint(f"Created collection [bold]{name}[/bold].")
+
+
+def _collection(name: str, project: str | None) -> dict:
+    p = resolve_project(project)
+    c = next((x for x in client.get(f"/v1/projects/{p['id']}/collections") if x["name"] == name), None)
+    if c is None:
+        raise fail(f"no collection '{name}'")
+    return c
+
+
+@collections_app.command("add")
+def collections_add(
+    name: str,
+    kind: Annotated[str, typer.Option(help="run, deployment, dataset or workflow")],
+    item_id: Annotated[str, typer.Option("--id", help="The item's id (runs: the full id or its first characters)")],
+    note: str = "",
+    project: ProjectOpt = None,
+) -> None:
+    c = _collection(name, project)
+    if kind == "run" and len(item_id) < 36:
+        item_id = resolve_run(item_id, project)["id"]
+    client.post(f"/v1/collections/{c['id']}/items", {"kind": kind, "id": item_id, "note": note})
+    rprint(f"Added {kind} {item_id[:8]} to {name}.")
+
+
+@collections_app.command("show")
+def collections_show(name: str, project: ProjectOpt = None) -> None:
+    c = _collection(name, project)
+    rprint(f"[bold]{c['name']}[/bold] {c['description']}")
+    t = Table("KIND", "ITEM", "STATUS", "RESULT", "NOTE")
+    for it in c["items"]:
+        res = it.get("result") or {}
+        t.add_row(it["kind"], it["label"], it.get("status") or "", f"{res['mean_score']:.3f}" if "mean_score" in res else "", it["note"])
+    console.print(t)
+
+
+@collections_app.command("list")
+def collections_list(project: ProjectOpt = None) -> None:
+    p = resolve_project(project)
+    for c in client.get(f"/v1/projects/{p['id']}/collections"):
+        rprint(f"{c['name']}  ({len(c['items'])} items)  {c['description']}")
+
+
+@project_app.command("push")
+def project_push(
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    message: Annotated[str, typer.Option("--message", "-m")] = "",
+    project: ProjectOpt = None,
+) -> None:
+    """Save the code next to forge.yaml as the project's next version."""
+    import yaml as _yaml
+
+    from forge_common.bundle import make_bundle
+
+    if not project_file.exists():
+        raise fail(f"{project_file} not found")
+    p = resolve_project(project)
+    key = upload_bundle(p, project_file)
+    _, sha, _ = make_bundle(project_file.resolve().parent)
+    data = _yaml.safe_load(project_file.read_text()) or {}
+    comps = {k: sorted(v) for k, v in data.items() if isinstance(v, dict) and k != "config"}
+    v = client.post(f"/v1/projects/{p['id']}/versions", {"bundle": key, "sha256": sha, "message": message, "components": comps})
+    rprint(f"{p['name']} version [bold]{v['version']}[/bold] ({sha[:12]})")
+
+
+@project_app.command("versions")
+def project_versions(project: ProjectOpt = None) -> None:
+    p = resolve_project(project)
+    t = Table("VERSION", "SHA", "MESSAGE", "BY", "WHEN")
+    for v in client.get(f"/v1/projects/{p['id']}/versions"):
+        t.add_row(str(v["version"]), v["sha256"][:12], v["message"], v["created_by"], ago(v["created_at"]))
+    console.print(t)
+
+
+@project_app.command("pull")
+def project_pull(
+    version: int,
+    dest: Annotated[Path, typer.Option(help="Folder to unpack into (must be empty or new)")] = Path("."),
+    project: ProjectOpt = None,
+) -> None:
+    """Download a version's code into a folder."""
+    import io
+    import tarfile
+
+    import httpx
+
+    p = resolve_project(project)
+    v = client.get(f"/v1/projects/{p['id']}/versions/{version}")
+    if dest.exists() and any(dest.iterdir()):
+        raise fail(f"{dest} is not empty")
+    dest.mkdir(parents=True, exist_ok=True)
+    data = httpx.get(v["download_url"], timeout=300).content
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        tar.extractall(dest, filter="data")
+    rprint(f"Version {version} of {p['name']} is in {dest} (used by {len(v['runs'])} runs).")
+
+
+@secrets_app.command("put-org")
+def secrets_put_org(
+    key: Annotated[str, typer.Option("--key", "-k")],
+    value: Annotated[str | None, typer.Option("--value", help="Prompted (hidden) if left out")] = None,
+) -> None:
+    """Store a secret every project in your org can use (a project secret with the same name wins)."""
+    value = value or typer.prompt(f"Value for {key}", hide_input=True)
+    client.put(f"/v1/org/secrets/{key}", {"value": value})
+    rprint(f"Saved org secret [bold]{key}[/bold].")
+
+
+@secrets_app.command("list-org")
+def secrets_list_org() -> None:
+    t = Table("key", "updated")
+    for s in client.get("/v1/org/secrets"):
+        t.add_row(s["key"], ago(s["updated_at"]))
+    console.print(t)
+
+
+@train_app.command("tag")
+def train_tag(
+    run_id: str,
+    add: Annotated[list[str] | None, typer.Option("--add")] = None,
+    remove: Annotated[list[str] | None, typer.Option("--remove")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Add or remove tags on a run (list runs by tag in the console or with the API)."""
+    r = resolve_run(run_id, project)
+    r = client.post(f"/v1/runs/{r['id']}/tags", {"add": add or [], "remove": remove or []})
+    rprint(f"{r['id'][:8]} tags: {', '.join(r.get('tags') or []) or 'none'}")
+
+
+billing_app = typer.Typer(help="What runs cost and how much inference you used.", invoke_without_command=True)
+
+
+@billing_app.callback()
+def billing_show(days: int = 30) -> None:
+    b = client.get("/v1/billing", params={"days": days})
+    r = b["runs"]
+    rprint(f"[bold]Last {days} days:[/bold] ${r['total_usd']:.2f} over {r['count']} runs, {r['gpu_minutes']:.0f} GPU minutes")
+    for k, v in r["by_project"].items():
+        rprint(f"  {k}: ${v:.2f}")
+    m = b["month"]
+    if m["budget_usd"]:
+        rprint(f"This month: ${m['spent_usd']:.2f} of ${m['budget_usd']:.2f} budget")
+    t = Table("MODEL", "REQUESTS", "TOKENS IN", "TOKENS OUT", "ERRORS")
+    for u in b["inference"]:
+        t.add_row(u["model"], str(u["requests"]), str(u["prompt_tokens"]), str(u["completion_tokens"]), str(u["errors"]))
+    console.print(t)

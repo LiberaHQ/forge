@@ -1347,10 +1347,22 @@ if __name__ == "__main__":  # python -m forge_cli.main: use the imported module 
 
     _app()
 else:
-    from .more import blobs_app, hints_app, judge_app, traces_app, workflow_app  # noqa: E402  (adds more commands)
+    from .more import (  # noqa: E402  (also adds commands to existing groups)
+        billing_app,
+        blobs_app,
+        collections_app,
+        hints_app,
+        judge_app,
+        pipelines_app,
+        traces_app,
+        workflow_app,
+    )
 
     app.add_typer(workflow_app, name="workflow")
     app.add_typer(blobs_app, name="blobs")
     app.add_typer(judge_app, name="judge")
     app.add_typer(traces_app, name="traces")
     app.add_typer(hints_app, name="hints")
+    app.add_typer(pipelines_app, name="pipelines")
+    app.add_typer(collections_app, name="collections")
+    app.add_typer(billing_app, name="billing")
