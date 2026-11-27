@@ -1301,7 +1301,9 @@ if __name__ == "__main__":  # python -m forge_cli.main: use the imported module 
 
     _app()
 else:
-    from .more import blobs_app, workflow_app  # noqa: E402  (also adds inference/train/checkpoint commands)
+    from .more import blobs_app, judge_app, traces_app, workflow_app  # noqa: E402  (adds more commands too)
 
     app.add_typer(workflow_app, name="workflow")
     app.add_typer(blobs_app, name="blobs")
+    app.add_typer(judge_app, name="judge")
+    app.add_typer(traces_app, name="traces")

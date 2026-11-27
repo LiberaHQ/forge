@@ -25,7 +25,13 @@ def sampled(conv_id, rate: float) -> bool:
 
 
 def run_grader(
-    bundle: str, project_file: str, grader: str, items: list[dict], env_extra: dict[str, str], timeout: float = 600
+    bundle: str,
+    project_file: str,
+    grader: str,
+    items: list[dict],
+    env_extra: dict[str, str],
+    timeout: float = 600,
+    judge: bool = False,
 ) -> list[dict]:
     """Run forge_sdk.grade on items in a separate process holding only the chosen secrets."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -43,7 +49,7 @@ def run_grader(
                 "forge_sdk.grade",
                 "--project",
                 str(code / project_file),
-                "--grader",
+                "--judge" if judge else "--grader",
                 grader,
                 "--in",
                 str(inp),

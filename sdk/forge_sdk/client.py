@@ -170,6 +170,13 @@ class _Runs(_Part):
     def stop(self, run_id: str) -> dict:
         return self.c.request("POST", f"/v1/runs/{run_id}/cancel")
 
+    def continue_(self, run_id: str, steps: int, checkpoint_id: str | None = None) -> dict:
+        """Train a finished run for more steps (warm-started, same settings)."""
+        return self.c.request("POST", f"/v1/runs/{run_id}/continue", json={"steps": steps, "checkpoint_id": checkpoint_id})
+
+    def files(self, run_id: str, prefix: str = "") -> list[dict]:
+        return self.c.request("GET", f"/v1/runs/{run_id}/files", params={"prefix": prefix})
+
     def wait(self, run_id: str, poll: float = 5.0, timeout: float | None = None) -> dict:
         """Block until the run succeeds, fails or is cancelled."""
         t0 = time.time()
@@ -252,6 +259,25 @@ class _Eval(_Part):
 
     def resume(self, run_id: str) -> dict:
         return self.c.request("POST", f"/v1/runs/{run_id}/resume")
+
+    def judge(
+        self, project: str, run_id: str, judge: str, project_file: str | Path = "forge.yaml", secrets: list[str] | None = None
+    ) -> dict:
+        """Structured annotations for an eval's traces with a judge from forge.yaml."""
+        spec = {"source_run": run_id, "judge": judge, "secrets": secrets or [], **self.c.upload_bundle(project, project_file)}
+        return self.c.request("POST", f"/v1/projects/{self.c.project_id(project)}/runs", json={"kind": "judge", "spec": spec})
+
+    def traces(self, run_id: str, failed_only: bool = False) -> list[dict]:
+        """Every saved trace of an eval run."""
+        out, offset = [], 0
+        while True:
+            page = self.c.request(
+                "GET", f"/v1/runs/{run_id}/traces", params={"limit": 200, "offset": offset, "failed_only": failed_only}
+            )
+            out += page["traces"]
+            offset += 200
+            if offset >= page["total"]:
+                return out
 
 
 class _Checkpoints(_Part):

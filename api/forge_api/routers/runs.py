@@ -31,10 +31,11 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         check_training_spec(db, user, project_id, body.spec)
     if body.kind == RunKind.eval:
         check_eval_spec(db, user, project_id, body.spec)
-    if body.kind == RunKind.grade:
+    if body.kind in (RunKind.grade, RunKind.judge):
         src = body.spec.get("source_run")
-        if not (src and body.spec.get("grader") and body.spec.get("bundle")):
-            raise HTTPException(422, "grade spec needs source_run, grader and bundle")
+        what = "grader" if body.kind == RunKind.grade else "judge"
+        if not (src and body.spec.get(what) and body.spec.get("bundle")):
+            raise HTTPException(422, f"{body.kind.value} spec needs source_run, {what} and bundle")
         try:
             source = run_for(db, user, uuid.UUID(str(src)))
         except ValueError as e:

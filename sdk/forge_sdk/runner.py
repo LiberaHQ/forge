@@ -33,7 +33,10 @@ def run_episode(
     orchestrator: Orchestrator | None = None,
 ) -> Trace:
     """Never raises: agent, environment and grader errors end up in trace.error with score 0."""
+    from . import tracing
+
     trace = Trace(task_id=task_id, task=task)
+    token = tracing.set_current(trace)
     t0 = time.time()
     if "env" in getattr(type(agent), "__annotations__", {}) or hasattr(type(agent), "env"):
         agent.env = env  # tool-using agents call the environment's tools
@@ -69,6 +72,8 @@ def run_episode(
     if trace.error and trace.score is None:
         trace.score = 0.0
     trace.seconds = round(time.time() - t0, 3)
+    trace.metadata.pop("_t0", None)
+    tracing.set_current(None) if token is None else tracing._current.reset(token)
     return trace
 
 

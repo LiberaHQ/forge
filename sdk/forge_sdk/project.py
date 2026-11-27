@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-KINDS = ("agents", "environments", "graders", "users", "orchestrators")
+KINDS = ("agents", "environments", "graders", "users", "orchestrators", "judges")
 HARNESS_PARTS = ("agent", "env", "grader", "user", "orchestrator")
 
 

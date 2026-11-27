@@ -17,7 +17,7 @@ import os
 import re
 from typing import Any
 
-from .base import Grade, Grader
+from .base import Grade, Grader, Judge
 from .model import ChatModel, ModelError
 from .trace import Trace
 
@@ -176,3 +176,73 @@ class BinaryLengthPenaltyGrader(_LengthPenalty):
 
 class ScalarLengthPenaltyGrader(_LengthPenalty):
     """The inner grader's score, scaled down for answers longer than the group's reference answer."""
+
+
+ANNOTATE_PROMPT = """You review one conversation between a user and an AI assistant and fill in a form.
+
+CONVERSATION:
+{conversation}
+
+FORM (answer every key):
+{questions}
+
+Reply with only a JSON object with exactly these keys: {keys}."""
+
+
+class LLMAnnotator(Judge):
+    """Asks a model to fill in a form about each trace.
+    config: base_url, model, api_key_env, questions: [{key, question, type: yes_no | choice | score | text,
+    choices: [...] (for choice), scale: 10 (for score)}]."""
+
+    def __init__(self, **config: Any):
+        super().__init__(**config)
+        self.questions = config.get("questions") or []
+        if not self.questions:
+            raise ValueError("LLMAnnotator needs config.questions")
+        key = os.environ.get(config.get("api_key_env", ""), "") if config.get("api_key_env") else None
+        self.model = ChatModel(
+            config["base_url"], config["model"], api_key=key or None, temperature=0.0,
+            max_tokens=int(config.get("max_tokens", 400)),
+        )
+
+    def _form(self) -> str:
+        lines = []
+        for q in self.questions:
+            t = q.get("type", "yes_no")
+            hint = {
+                "yes_no": '"yes" or "no"',
+                "choice": " or ".join(f'"{c}"' for c in q.get("choices", [])),
+                "score": f"a number 0-{q.get('scale', 10)}",
+                "text": "a short sentence",
+            }[t]
+            lines.append(f"- {q['key']}: {q['question']} ({hint})")
+        return "\n".join(lines)
+
+    def annotate(self, trace: Trace, params: dict[str, Any]) -> dict[str, Any]:
+        convo = "\n".join(f"{m['role'].upper()}: {m.get('content') or ''}" for m in trace.messages if m.get("role") != "system")
+        keys = ", ".join(q["key"] for q in self.questions)
+        reply = self.model.chat(
+            [{"role": "user", "content": ANNOTATE_PROMPT.format(conversation=convo, questions=self._form(), keys=keys)}],
+            trace,
+        )
+        m = re.search(r"\{.*\}", reply, re.S)
+        if not m:
+            raise ValueError(f"judge did not reply with JSON: {reply[:200]}")
+        import json
+
+        raw = json.loads(m.group(0))
+        out: dict[str, Any] = {}
+        for q in self.questions:
+            v = raw.get(q["key"])
+            t = q.get("type", "yes_no")
+            if t == "yes_no":
+                v = "yes" if str(v).strip().lower() in ("yes", "true", "1") else "no"
+            elif t == "choice":
+                v = v if v in q.get("choices", []) else None
+            elif t == "score":
+                try:
+                    v = max(0.0, min(float(q.get("scale", 10)), float(v)))
+                except (TypeError, ValueError):
+                    v = None
+            out[q["key"]] = v
+        return out

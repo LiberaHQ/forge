@@ -47,21 +47,37 @@ def grade_items(grader, items: list[dict]) -> list[dict]:
     return out
 
 
+def judge_items(judge, items: list[dict]) -> list[dict]:
+    out = []
+    for it in items:
+        task = dict(it.get("task") or {})
+        trace = Trace(task_id=str(it.get("id", "")), task=task, messages=list(it.get("messages") or []))
+        trace.metadata.update(it.get("metadata") or {})
+        try:
+            out.append({"id": it.get("id"), "annotations": judge.annotate(trace, task), "error": None})
+        except Exception as e:  # noqa: BLE001
+            out.append({"id": it.get("id"), "annotations": {}, "error": f"{e.__class__.__name__}: {e}"})
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", required=True)
-    ap.add_argument("--grader", required=True)
+    ap.add_argument("--grader")
+    ap.add_argument("--judge", help="a judge from forge.yaml: write annotations instead of scores")
     ap.add_argument("--in", dest="inp", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     try:
-        grader = ForgeProject(a.project).get("graders", a.grader).make()
+        proj = ForgeProject(a.project)
+        maker = proj.get("judges", a.judge) if a.judge else proj.get("graders", a.grader or "")
+        obj = maker.make()
     except ProjectError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     items = [json.loads(ln) for ln in Path(a.inp).read_text(encoding="utf-8").splitlines() if ln.strip()]
     with open(a.out, "w") as f:
-        for row in grade_items(grader, items):
+        for row in (judge_items if a.judge else grade_items)(obj, items):
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return 0
 

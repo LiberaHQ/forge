@@ -55,6 +55,17 @@ class Grader(ABC):
     # def grade_group(self, traces: list[Trace], params: dict, grades: list[Grade]) -> list[Grade]: ...
 
 
+class Judge(ABC):
+    """Structured annotations for a trace (labels, not a single score), e.g.
+    {"hallucinated": "no", "tone": "friendly", "followed_policy": "yes"}. Used by forge judge run."""
+
+    def __init__(self, **config: Any):
+        self.config = config
+
+    @abstractmethod
+    def annotate(self, trace: Trace, params: dict[str, Any]) -> dict[str, Any]: ...
+
+
 class Orchestrator(ABC):
     """Custom rollout control flow: replaces the default reset -> act -> step loop of an episode.
     Fill in the trace (messages, observations, metadata); the grader runs afterwards as usual.

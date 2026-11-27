@@ -71,7 +71,7 @@ class EvalGPU(FakeGPU):
         self.tunnel_closed = True
 
 
-def _eval_setup(client, h, limit=5, checkpoint_id=None):
+def _eval_setup(client, h, limit=5, checkpoint_id=None, extra=None):
     pid = client.get("/v1/projects", headers=h).json()[0]["id"]
     d = client.post(f"/v1/projects/{pid}/datasets", json={"name": "math", "kind": "eval"}, headers=h).json()
     url = client.post(f"/v1/datasets/{d['id']}/upload", headers=h).json()["url"]
@@ -84,6 +84,7 @@ def _eval_setup(client, h, limit=5, checkpoint_id=None):
     assert client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()["exists"]
     spec = {"agent": "math", "env": "math", "grader": "math", "dataset": "math", "bundle": b["key"], "limit": limit}
     spec.update({"checkpoint_id": checkpoint_id} if checkpoint_id else {"model": "Qwen/Qwen3-0.6B"})
+    spec.update(extra or {})
     r = client.post(f"/v1/projects/{pid}/runs", json={"kind": "eval", "spec": spec}, headers=h)
     assert r.status_code == 201, r.text
     return r.json()

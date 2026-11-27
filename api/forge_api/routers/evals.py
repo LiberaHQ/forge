@@ -53,6 +53,7 @@ class ScoreOut(BaseModel):
     error: str | None
     explanation: str
     seconds: float
+    annotations: dict | None = None
 
 
 @router.get("/runs/{run_id}/scores", response_model=list[ScoreOut])
@@ -64,7 +65,14 @@ def scores(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = 
         return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s.task_id)]
 
     return [
-        ScoreOut(task_id=r.task_id, score=r.score, error=r.error, explanation=r.explanation, seconds=r.seconds)
+        ScoreOut(
+            task_id=r.task_id,
+            score=r.score,
+            error=r.error,
+            explanation=r.explanation,
+            seconds=r.seconds,
+            annotations=r.annotations,
+        )
         for r in sorted(rows, key=natural)
     ]
 

@@ -26,7 +26,10 @@ from .provider import Provider, ProviderError
 from .settings import WorkerSettings
 
 TRAINER_DIR = REPO_ROOT / "trainer"
-SUPPORTED = {RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote, RunKind.grade, RunKind.distill}
+SUPPORTED = {
+    RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote, RunKind.grade, RunKind.distill, RunKind.judge,
+    RunKind.pipeline, RunKind.opsd, RunKind.decision,
+}
 SDK_DIR = REPO_ROOT / "sdk" / "forge_sdk"
 
 
@@ -176,6 +179,10 @@ class Runner:
             from .gradejob import execute_grade
 
             return execute_grade(run_id)
+        if kind == RunKind.judge:
+            from .gradejob import execute_judge
+
+            return execute_judge(run_id)
         if kind == RunKind.promote:
             from .promote import PromoteJob
 

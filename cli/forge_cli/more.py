@@ -285,3 +285,83 @@ def blobs_list(project: ProjectOpt = None) -> None:
     for b in client.get(f"/v1/projects/{p['id']}/blobs"):
         t.add_row(b["ref"], f"{b['size'] / 1024:.0f} KB")
     console.print(t)
+
+
+# --- judges and traces ------------------------------------------------------------------
+
+judge_app = typer.Typer(help="Structured annotations (labels) for an eval's traces.", no_args_is_help=True)
+traces_app = typer.Typer(help="Download eval traces.", no_args_is_help=True)
+
+
+@judge_app.command("run")
+def judge_run(
+    judge: Annotated[str, typer.Option(help="Judge from your forge.yaml (judges:)")],
+    run: Annotated[str, typer.Option("--run", help="The eval whose traces to annotate")],
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    secret: Annotated[list[str] | None, typer.Option("--secret")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Label every trace of an eval (e.g. hallucinated yes/no). No GPU needed."""
+    from forge_sdk import ForgeProject, ProjectError
+
+    p = resolve_project(project)
+    src = resolve_run(run, project)
+    try:
+        ForgeProject(project_file).get("judges", judge)
+    except ProjectError as e:
+        raise fail(str(e)) from e
+    body = {
+        "kind": "judge",
+        "spec": {
+            "source_run": src["id"],
+            "judge": judge,
+            "bundle": upload_bundle(p, project_file),
+            "project_file": project_file.name,
+            "secrets": secret or [],
+            "model": src["spec"].get("model"),
+        },
+    }
+    r = client.post(f"/v1/projects/{p['id']}/runs", body)
+    rprint(f"Queued judge run [bold]{r['id'][:8]}[/bold] on eval {src['id'][:8]}. Results: forge judge show {r['id'][:8]}")
+
+
+@judge_app.command("show")
+def judge_show(run: str, project: ProjectOpt = None) -> None:
+    """Label counts and each trace's annotations."""
+    r = resolve_run(run, project)
+    res = r.get("result") or {}
+    for k, c in (res.get("labels") or {}).items():
+        rprint(f"[bold]{k}[/bold]: " + ", ".join(f"{v} {n}" for v, n in sorted(c.items())))
+    for k, v in (res.get("means") or {}).items():
+        rprint(f"[bold]{k}[/bold]: mean {v}")
+    t = Table("TASK", "ANNOTATIONS")
+    for s in client.get(f"/v1/runs/{r['id']}/scores"):
+        t.add_row(s["task_id"], s["error"] or ", ".join(f"{k}={v}" for k, v in (s.get("annotations") or {}).items()))
+    console.print(t)
+
+
+@traces_app.command("download")
+def traces_download(
+    run: str,
+    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
+    failed_only: Annotated[bool, typer.Option("--failed-only")] = False,
+    project: ProjectOpt = None,
+) -> None:
+    """Save an eval's traces as JSONL (every message, tool call, span, score)."""
+    import json as _json
+
+    r = resolve_run(run, project)
+    out = output or Path(f"traces-{r['id'][:8]}.jsonl")
+    n, offset = 0, 0
+    with out.open("w", encoding="utf-8") as f:
+        while True:
+            page = client.get(
+                f"/v1/runs/{r['id']}/traces", params={"limit": 200, "offset": offset, "failed_only": failed_only}
+            )
+            for t in page["traces"]:
+                f.write(_json.dumps(t, ensure_ascii=False) + "\n")
+                n += 1
+            offset += 200
+            if offset >= page["total"]:
+                break
+    rprint(f"Saved {n} traces to {out}")

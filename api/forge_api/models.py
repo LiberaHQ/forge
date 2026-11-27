@@ -54,6 +54,7 @@ class RunKind(enum.StrEnum):
     opsd = "opsd"  # on-policy self-distillation: the model learns to do without a hinter's hints
     decision = "decision"  # a small yes/no (or label) model, for graders and routers
     pipeline = "pipeline"  # a Python data pipeline that writes a dataset
+    judge = "judge"  # structured annotations (labels) for an eval's saved traces
 
 
 class PromotionStatus(enum.StrEnum):
@@ -193,6 +194,7 @@ class EvalScore(Base):
     error: Mapped[str | None] = mapped_column(Text)
     explanation: Mapped[str] = mapped_column(Text, default="")
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    annotations: Mapped[dict | None] = mapped_column(JSON)  # from a judge run
 
 
 class Checkpoint(Base):

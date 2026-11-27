@@ -112,7 +112,7 @@ def main() -> None:
                 continue
             with SessionLocal() as db:
                 kind = db.get(Run, rid).kind.value
-            if mgr is not None and mgr.pid is not None and kind != "grade":  # regrading needs no GPU
+            if mgr is not None and mgr.pid is not None and kind not in ("grade", "judge", "pipeline"):  # no GPU needed
                 mgr.pause(f"paused: {kind} run {str(rid)[:8]} is using the GPU; resumes when it ends")
                 print(f"serving: paused for run {rid}")
             print(f"run {rid}: starting")
