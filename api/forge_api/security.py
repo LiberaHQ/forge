@@ -29,7 +29,13 @@ def new_api_key() -> tuple[str, str, str]:
     return key, key[: len(KEY_PREFIX) + 4], hash_key(key)
 
 
-def current_user(authorization: str | None = Header(None), db: Session = Depends(get_db)) -> User:
+def current_user(
+    authorization: str | None = Header(None),
+    x_api_key: str | None = Header(None),  # Anthropic-style clients send the key here
+    db: Session = Depends(get_db),
+) -> User:
+    if not authorization and x_api_key:
+        authorization = f"Bearer {x_api_key}"
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing API key (Authorization: Bearer <key>)")
     row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(authorization.removeprefix("Bearer "))))

@@ -378,6 +378,34 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         body: dict[str, Any] = await request.json()
     except ValueError:
         return oai_error(400, "body must be JSON")
+    return await chat_core(body, request.headers, user, db)
+
+
+@router.post("/messages")
+async def gateway_messages(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Anthropic Messages API format for the same deployments and routers (x-api-key or Bearer auth)."""
+    from ..anthropic_compat import from_openai, sse, to_openai
+
+    try:
+        body: dict[str, Any] = await request.json()
+    except ValueError:
+        return JSONResponse({"type": "error", "error": {"type": "invalid_request_error", "message": "body must be JSON"}}, 400)
+    oai = to_openai(body)
+    resp = await chat_core({**oai, "stream": False}, request.headers, user, db)
+    payload = json.loads(bytes(resp.body)) if hasattr(resp, "body") else {}
+    if resp.status_code >= 400:
+        msg = (payload.get("error") or {}).get("message", "request failed")
+        kind = {401: "authentication_error", 404: "not_found_error", 429: "rate_limit_error"}.get(resp.status_code, "api_error")
+        return JSONResponse({"type": "error", "error": {"type": kind, "message": msg}}, resp.status_code, headers=dict(resp.headers))
+    message = from_openai(payload, body.get("model", ""))
+    keep = {k: v for k, v in resp.headers.items() if k.lower().startswith("x-forge") or k.lower() == "retry-after"}
+    if body.get("stream"):
+        return Response(sse(message), media_type="text/event-stream", headers=keep, background=resp.background)
+    return JSONResponse(message, headers=keep, background=resp.background)
+
+
+async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) -> Response:
+    """The gateway itself; /v1/messages (Anthropic format) converts and calls this too."""
     public = str(body.get("model", ""))
     proj_name, _, dep_name = public.partition("/")
     project = db.scalar(select(Project).where(Project.org_id == user.org_id, Project.name == proj_name))
@@ -390,7 +418,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         rt = None if row else db.scalar(select(Router).where(Router.project_id == project.id, Router.name == dep_name))
         if rt is not None:
             if rt.rate_limit_rpm:
-                wait = rate_limited(rt.id, request.headers.get("authorization", ""), rt.rate_limit_rpm)
+                wait = rate_limited(rt.id, hdrs.get("authorization", ""), rt.rate_limit_rpm)
                 if wait:
                     return oai_error(429, f"rate limit of {rt.rate_limit_rpm} requests/minute reached", wait)
             deps = {d.name: d for d in db.scalars(select(Deployment).where(Deployment.project_id == project.id))}
@@ -419,7 +447,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         if body.get(k) is None:
             body[k] = v
     body["model"] = adapter_name(dep_id, row.live_version or row.version)
-    trace_id = request.headers.get("x-forge-trace-id") or uuid.uuid4().hex
+    trace_id = hdrs.get("x-forge-trace-id") or uuid.uuid4().hex
     headers = {"X-Forge-Trace-Id": trace_id}
     if routed_to:
         headers["X-Forge-Routed-To"] = routed_to
