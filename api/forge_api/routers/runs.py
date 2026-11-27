@@ -43,8 +43,8 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         if source.kind not in (RunKind.eval, RunKind.grade) or source.status != RunStatus.succeeded:
             raise HTTPException(422, "regrade needs a finished eval run")
     if body.kind == RunKind.opsd:
-        if body.spec.get("mode", "online") not in ("online", "offline"):
-            raise HTTPException(422, "OPSD mode must be online or offline")
+        if body.spec.get("mode", "online") not in ("online", "one_step", "offline", "eval"):
+            raise HTTPException(422, "OPSD mode must be online, one_step, offline or eval")
         if (body.spec.get("hinter") or body.spec.get("grader")) and not body.spec.get("bundle"):
             raise HTTPException(422, "a hinter or grader from forge.yaml needs your code bundle")
     if body.kind == RunKind.pipeline:

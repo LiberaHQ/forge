@@ -179,7 +179,7 @@ class OPSDSpec(SFTSpec):
 
     output_dir: str = "outputs/opsd-qwen3-0.6b"
     load_in_4bit: bool = False
-    mode: str = "online"  # online or offline
+    mode: str = "online"  # online, one_step, offline, or eval (measure only, no training)
     project_dir: str = ""
     project_file: str = "forge.yaml"
     hinter: str = ""  # a hinter from forge.yaml; otherwise each row's "hint" field
@@ -208,8 +208,8 @@ def load_opsd_spec(path: str | None, overrides: list[str] | None = None) -> OPSD
         except json.JSONDecodeError:
             data[key] = raw
     spec = OPSDSpec(**data)
-    if spec.mode not in ("online", "offline"):
-        raise ValueError("mode must be online or offline")
+    if spec.mode not in ("online", "one_step", "offline", "eval"):
+        raise ValueError("mode must be online, one_step, offline or eval")
     return spec
 
 

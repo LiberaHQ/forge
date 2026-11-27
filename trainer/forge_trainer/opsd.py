@@ -66,9 +66,79 @@ def log_row(path: Path, row: dict) -> None:
         f.write(json.dumps(row) + "\n")
 
 
+def reverse_kl(spec: OPSDSpec, model, s_ids, t_ids, ans) -> torch.Tensor:
+    """Mean per-token KL(student || hinted teacher) over the answer tokens; gradient flows to the student."""
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16, enabled=spec.precision == "fp16"):
+        t_logits = model(torch.cat([t_ids, ans], 1)).logits[:, t_ids.shape[1] - 1 : -1].float()
+    with torch.autocast("cuda", dtype=torch.float16, enabled=spec.precision == "fp16"):
+        s_logits = model(torch.cat([s_ids, ans], 1)).logits[:, s_ids.shape[1] - 1 : -1].float()
+    s_lp, t_lp = F.log_softmax(s_logits, -1), F.log_softmax(t_logits, -1)
+    return (s_lp.exp() * (s_lp - t_lp)).sum(-1).mean()
+
+
+def sample(spec: OPSDSpec, model, tok, ids) -> torch.Tensor:
+    model.eval()
+    with torch.no_grad():
+        gen = model.generate(
+            ids, do_sample=True, temperature=spec.temperature, top_p=0.95,
+            max_new_tokens=spec.max_completion_length, pad_token_id=tok.pad_token_id,
+        )
+    model.train()
+    return gen[:, ids.shape[1] :]
+
+
+def step_loss_for(spec: OPSDSpec, model, tok, s_ids, t_ids):
+    """online: the student answers, the hinted model scores those tokens (reverse KL).
+    one_step: the hinted model answers now, and the student learns that answer (cross-entropy), every step."""
+    if spec.mode == "one_step":
+        ans = sample(spec, model, tok, t_ids)
+        if ans.shape[1] == 0:
+            return None
+        full = torch.cat([s_ids, ans], 1)
+        labels = full.clone()
+        labels[:, : s_ids.shape[1]] = -100
+        with torch.autocast("cuda", dtype=torch.float16, enabled=spec.precision == "fp16"):
+            return model(full, labels=labels).loss.float()
+    ans = sample(spec, model, tok, s_ids)
+    if ans.shape[1] == 0:
+        return None
+    return reverse_kl(spec, model, s_ids, t_ids, ans)
+
+
+def evaluate(spec: OPSDSpec, model, tok, rows: list[dict], hinter, grader) -> dict:
+    """How far the model without the hint is from itself with the hint (mean reverse KL, lower = it has learned
+    what the hint teaches), and, with a grader, pass rates without and with the hint."""
+    from forge_sdk import Trace
+
+    kls, plain, hinted = [], [], []
+    model.eval()
+    for n, row in enumerate(rows):
+        q = prompt_text(row)
+        s_ids = encode(tok, q, model.device)
+        t_ids = encode(tok, spec.hint_template.format(prompt=q, hint=hint_for(row, hinter)), model.device)
+        ans = sample(spec, model, tok, s_ids)
+        model.eval()
+        if ans.shape[1]:
+            with torch.no_grad():
+                kls.append(float(reverse_kl(spec, model, s_ids, t_ids, ans)))
+        if grader is not None:
+            for ids, bucket in ((s_ids, plain), (t_ids, hinted)):
+                a = ans if ids is s_ids else sample(spec, model, tok, ids)
+                text = tok.decode(a[0], skip_special_tokens=True).strip()
+                tr = Trace(task_id=str(row.get("id", n)), task=row, messages=[{"role": "user", "content": q}, {"role": "assistant", "content": text}])
+                try:
+                    bucket.append(float(grader.grade(tr, {**row, **(row.get("grader_params") or {})}).score) >= spec.pass_threshold)
+                except Exception:  # noqa: BLE001
+                    bucket.append(False)
+    out = {"eval_only": True, "prompts": len(rows), "mean_reverse_kl": round(sum(kls) / max(1, len(kls)), 5)}
+    if grader is not None:
+        out.update(pass_rate_without_hint=round(sum(plain) / max(1, len(plain)), 4), pass_rate_with_hint=round(sum(hinted) / max(1, len(hinted)), 4))
+    return out
+
+
 def online(spec: OPSDSpec, model, tok, rows: list[dict], hinter, out: Path) -> dict:
-    """Student samples without the hint; the hinted model (no gradient) scores the same tokens;
-    loss = reverse KL(student || teacher) over the answer tokens."""
+    """Each step: online = reverse KL toward the hinted model on the student's own answers;
+    one_step = the hinted model's fresh answers as SFT targets."""
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=spec.learning_rate, weight_decay=spec.weight_decay)
     per_step = spec.per_device_batch_size * spec.grad_accum_steps
@@ -100,27 +170,11 @@ def online(spec: OPSDSpec, model, tok, rows: list[dict], hinter, out: Path) -> d
                 hint = hint_for(row, hinter)
                 s_ids = encode(tok, q, model.device)
                 t_ids = encode(tok, spec.hint_template.format(prompt=q, hint=hint), model.device)
-                model.eval()
-                with torch.no_grad():
-                    gen = model.generate(
-                        s_ids,
-                        do_sample=True,
-                        temperature=spec.temperature,
-                        top_p=0.95,
-                        max_new_tokens=spec.max_completion_length,
-                        pad_token_id=tok.pad_token_id,
-                    )
-                ans = gen[:, s_ids.shape[1] :]
-                if ans.shape[1] == 0:
+                loss_value = step_loss_for(spec, model, tok, s_ids, t_ids)
+                if loss_value is None:
                     continue
-                model.train()
-                with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16, enabled=spec.precision == "fp16"):
-                    t_logits = model(torch.cat([t_ids, ans], 1)).logits[:, t_ids.shape[1] - 1 : -1].float()
-                with torch.autocast("cuda", dtype=torch.float16, enabled=spec.precision == "fp16"):
-                    s_logits = model(torch.cat([s_ids, ans], 1)).logits[:, s_ids.shape[1] - 1 : -1].float()
-                s_lp, t_lp = F.log_softmax(s_logits, -1), F.log_softmax(t_logits, -1)
-                kl = (s_lp.exp() * (s_lp - t_lp)).sum(-1).mean()  # reverse KL per token
-                loss = kl / (spec.grad_accum_steps * len(batch))
+                loss = loss_value / (spec.grad_accum_steps * len(batch))
+                kl = loss_value
                 scaler.scale(loss).backward()
                 step_loss += float(kl) / len(batch)
         scaler.unscale_(opt)
@@ -248,9 +302,15 @@ def main() -> None:
     print(f"OPSD ({spec.mode}) on {len(rows)} prompts" + (f", {missing} without a hint" if missing else ""), flush=True)
 
     t0 = time.time()
+    if spec.mode == "eval":
+        info = evaluate(spec, model, tok, rows, hinter, grader)
+        summary = {"model": spec.model, "method": "opsd-eval", **info, "runtime_min": round((time.time() - t0) / 60, 1)}
+        (out / "summary.json").write_text(json.dumps(summary, indent=2))
+        print(json.dumps(summary, indent=2))
+        return
     info = (
         online(spec, model, tok, rows, hinter, out)
-        if spec.mode == "online"
+        if spec.mode in ("online", "one_step")
         else offline(spec, model, tok, rows, hinter, grader, out)
     )
     model.save_pretrained(out / "adapter")

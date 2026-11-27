@@ -434,6 +434,14 @@ class Runner:
                 for ln in tail:
                     log(db, run, ln[:500], "error")
             raise RunFailed(f"training exited without finishing: {err.strip()[:300]}")
+        if info.get("eval_only"):  # an OPSD eval: numbers, no adapter
+            with SessionLocal() as db:
+                run = db.get(Run, rid)
+                run.result = {k: v for k, v in info.items() if k not in ("eval_only", "model")}
+                db.commit()
+                log(db, run, "result: " + ", ".join(f"{k} {v}" for k, v in run.result.items()))
+                transition(db, run, RunStatus.succeeded)
+            return RunStatus.succeeded
         prefix = f"runs/{rid}/adapter"
         storage = get_storage()
         with tempfile.TemporaryDirectory() as tmp:
