@@ -424,10 +424,6 @@ def train_stop(run_id: str, project: ProjectOpt = None) -> None:
     rprint(f"Run {r['id'][:8]} is now {status(r['status'])}.")
 
 
-if __name__ == "__main__":
-    app()
-
-
 # --- evals on the platform -------------------------------------------------------
 
 
@@ -816,3 +812,43 @@ def routers_delete(name: str, project: ProjectOpt = None) -> None:
         raise fail(f"no router '{name}'")
     client.delete(f"/v1/routers/{r['id']}")
     rprint(f"Deleted router {r['model']}.")
+
+
+# --- MCP ------------------------------------------------------------------------------
+
+mcp_app = typer.Typer(help="Read-only MCP server for coding agents.", invoke_without_command=True)
+app.add_typer(mcp_app, name="mcp")
+
+
+@mcp_app.callback()
+def mcp_main(ctx: typer.Context) -> None:
+    """Run the stdio MCP server (coding agents start this themselves)."""
+    if ctx.invoked_subcommand is None:
+        from .mcp_server import main as serve
+
+        serve()
+
+
+@mcp_app.command("install")
+def mcp_install(
+    run: Annotated[bool, typer.Option("--run", help="Run the command instead of printing it")] = False,
+) -> None:
+    """Register the forge MCP server with Claude Code (user scope)."""
+    import shutil
+    import subprocess
+    import sys
+
+    forge = shutil.which("forge") or f"{sys.executable} -m forge_cli.main"
+    cmd = ["claude", "mcp", "add", "--scope", "user", "forge", "--", *forge.split(), "mcp"]
+    if not run:
+        rprint("Run this to add the read-only forge MCP server to Claude Code:\n")
+        rprint("  " + " ".join(cmd))
+        rprint("\nIt reads with the API key from forge login (or FORGE_API_KEY). Restart Claude Code afterwards.")
+        return
+    if shutil.which("claude") is None:
+        raise fail("the claude command is not installed")
+    raise typer.Exit(subprocess.call(cmd))
+
+
+if __name__ == "__main__":
+    app()
