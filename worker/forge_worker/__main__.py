@@ -36,25 +36,55 @@ def serving_switch() -> tuple[bool, str]:
         return (bool(n and n.desired), (n.base_model if n else None) or "Qwen/Qwen3-0.6B")
 
 
+def background_duties(harness_mgr: HarnessManager) -> None:
+    try:
+        harness_mgr.tick()
+    except Exception as e:  # noqa: BLE001 - hosted harnesses must never stop the worker
+        print(f"hosted harness problem: {e}")
+    try:
+        with SessionLocal() as db:
+            if n := advance_workflows(db, run_check):
+                print(f"workflows: {n} step change(s)")
+    except Exception as e:  # noqa: BLE001 - a bad workflow must never stop the worker
+        print(f"workflow problem: {e}")
+    try:
+        if n := score_conversations():
+            print(f"online eval: scored {n} conversation(s)")
+    except Exception as e:  # noqa: BLE001 - scoring must never stop jobs or serving
+        print(f"online eval problem: {e}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--once", action="store_true", help="handle at most one run, then exit")
     ap.add_argument("--no-serving", action="store_true", help="ignore the serving switch")
     ap.add_argument("--idle-seconds", type=float, default=5.0)
+    ap.add_argument(
+        "--compute",
+        help="run jobs for this compute target (forge compute add) instead of the .env machine; "
+        "only the default worker serves, hosts harnesses and advances workflows",
+    )
     args = ap.parse_args()
 
-    s = get_worker_settings()
+    compute = args.compute
+    if compute:
+        from .settings import settings_for_compute
+
+        s = settings_for_compute(compute)
+        args.no_serving = True
+    else:
+        s = get_worker_settings()
     provider = SSHProvider(s)
     runner = Runner(provider, s)
     mgr: ServingManager | None = None
     harness_mgr = HarnessManager()
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(
-        f"forge worker: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, waiting for jobs"
-        + ("" if args.no_serving else " and the serving switch")
+        f"forge worker{f' [{compute}]' if compute else ''}: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, "
+        "waiting for jobs" + ("" if args.no_serving else " and the serving switch")
     )
     try:
-        for rid in orphaned_runs():  # runs a crashed or restarted worker was watching
+        for rid in orphaned_runs(compute):  # runs a crashed or restarted worker was watching
             print(f"run {rid}: re-attaching")
             print(f"run {rid}: {runner.resume(rid).value}")
         try:
@@ -65,7 +95,11 @@ def main() -> None:
         last_reap_error = ""
         while True:
             try:
-                for rid in reap(provider):  # a stop in the console always reaches the GPU
+                if compute:
+                    from .settings import heartbeat_compute
+
+                    heartbeat_compute(compute)
+                for rid in reap(provider, compute):  # a stop in the console always reaches the GPU
                     print(f"run {rid}: stopped its GPU process")
             except ProviderError as e:
                 if str(e) != last_reap_error:  # say it once, not every few seconds
@@ -92,25 +126,10 @@ def main() -> None:
                     mgr = None
                     print("serving: stopped")
 
-            try:
-                harness_mgr.tick()
-            except Exception as e:  # noqa: BLE001 - hosted harnesses must never stop the worker
-                print(f"hosted harness problem: {e}")
+            if not compute:  # hosted harnesses, workflows and online evals: the default worker only
+                background_duties(harness_mgr)
 
-            try:
-                with SessionLocal() as db:
-                    if n := advance_workflows(db, run_check):
-                        print(f"workflows: {n} step change(s)")
-            except Exception as e:  # noqa: BLE001 - a bad workflow must never stop the worker
-                print(f"workflow problem: {e}")
-
-            try:
-                if n := score_conversations():
-                    print(f"online eval: scored {n} conversation(s)")
-            except Exception as e:  # noqa: BLE001 - scoring must never stop jobs or serving
-                print(f"online eval problem: {e}")
-
-            rid = claim_next()
+            rid = claim_next(compute)
             if rid is None:
                 if args.once:
                     print("no queued runs")

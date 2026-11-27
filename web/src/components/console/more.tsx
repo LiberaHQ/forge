@@ -541,6 +541,7 @@ export function OrgPage() {
             New deployments start with zero data retention (only timing and token counts are kept)
           </label>
         </Card>
+        <ComputeCard admin={admin} />
         <Card title="Your API keys">
           <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => {
             const k = await post<{ key: string }>("/v1/keys", { name: keyName }); setNewKey(k.key); setKeyName(""); reloadKeys();
@@ -593,6 +594,52 @@ function Statements() {
           <p className="mt-2 text-xs text-zinc-500">{data[0]?.note} Token prices: FORGE_PRICE_INPUT_PER_MTOK_USD / FORGE_PRICE_OUTPUT_PER_MTOK_USD.</p>
         </>
       )}
+    </Card>
+  );
+}
+
+interface ComputeList { default: string; storage: { backend: string; where: string }; targets: { id: string; name: string; ssh: string; gpu: string; hourly_usd: number; worker_online: boolean; start_worker: string }[] }
+
+function ComputeCard({ admin }: { admin: boolean }) {
+  const { data, reload } = useApi<ComputeList>("/v1/org/compute");
+  const [f, setF] = useState({ name: "", ssh: "", gpu: "", hourly: "0" });
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <Card title="Where things run">
+      <div className="space-y-1 text-sm">
+        <div><span className="font-medium">Default GPU machine:</span> {data?.default}</div>
+        <div><span className="font-medium">Data:</span> {data?.storage.backend} storage at <span className="font-mono">{data?.storage.where}</span></div>
+      </div>
+      <table className="mt-3 w-full text-sm">
+        <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Machine</th><th>SSH</th><th>GPU</th><th>$/hour</th><th>Worker</th></tr></thead>
+        <tbody className="divide-y divide-zinc-100">
+          {(data?.targets ?? []).map((c) => (
+            <tr key={c.id} title={c.start_worker}>
+              <td className="py-2 font-medium">{c.name}</td><td className="font-mono text-xs">{c.ssh}</td><td>{c.gpu}</td><td>{c.hourly_usd}</td>
+              <td>{c.worker_online ? <Badge status="ready" /> : <span className="text-xs text-zinc-500">offline: {c.start_worker}</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {admin && (
+        <form className="mt-3 flex flex-wrap gap-2" onSubmit={async (e) => {
+          e.preventDefault();
+          const [user, rest] = f.ssh.includes("@") ? f.ssh.split("@") : ["root", f.ssh];
+          const [host, port] = rest.split(":");
+          try {
+            await post("/v1/org/compute", { name: f.name, ssh_host: host, ssh_port: Number(port || 22), ssh_user: user, gpu: f.gpu, hourly_usd: Number(f.hourly) });
+            setF({ name: "", ssh: "", gpu: "", hourly: "0" }); reload();
+          } catch (x) { setErr(msg(x)); }
+        }}>
+          <input placeholder="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={`${inputCls} w-32`} />
+          <input placeholder="root@host:port" value={f.ssh} onChange={(e) => setF({ ...f, ssh: e.target.value })} className={`${inputCls} w-56 font-mono`} />
+          <input placeholder="GPU label" value={f.gpu} onChange={(e) => setF({ ...f, gpu: e.target.value })} className={`${inputCls} w-40`} />
+          <input placeholder="$/hour" value={f.hourly} onChange={(e) => setF({ ...f, hourly: e.target.value })} className={`${inputCls} w-24`} />
+          <Button type="submit" disabled={!f.name || !f.ssh}>Add machine</Button>
+        </form>
+      )}
+      <ErrorNote error={err} />
+      <p className="mt-2 text-xs text-zinc-500">Send a project&apos;s runs to a machine with <code>forge project settings --compute NAME</code> (or <code>&quot;compute&quot;</code> in a run spec).</p>
     </Card>
   );
 }

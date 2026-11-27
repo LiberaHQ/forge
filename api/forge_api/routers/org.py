@@ -603,3 +603,107 @@ def get_statement(month: str, format: str = "json", user: User = Depends(current
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="forge-statement-{month}.csv"'},
     )
+
+
+# --- where things run: compute targets and project settings -------------------------------------
+
+
+class ComputeIn(BaseModel):
+    name: str = Field(pattern=NAME)
+    ssh_host: str = Field(min_length=1, max_length=255)
+    ssh_port: int = Field(default=22, ge=1, le=65535)
+    ssh_user: str = "root"
+    remote_dir: str = "/workspace/forge"
+    python: str = "/venv/main/bin/python"
+    gpu: str = ""
+    hourly_usd: float = Field(default=0.0, ge=0)
+    max_runtime_min: int = Field(default=180, ge=1)
+    max_cost_usd: float = Field(default=5.0, ge=0)
+
+
+def _compute_out(c) -> dict:
+    alive = c.heartbeat_at is not None and (datetime.now(UTC) - c.heartbeat_at).total_seconds() < 120
+    return {
+        "id": str(c.id),
+        "name": c.name,
+        "ssh": f"{c.ssh_user}@{c.ssh_host}:{c.ssh_port}",
+        "gpu": c.gpu,
+        "hourly_usd": c.hourly_usd,
+        "max_runtime_min": c.max_runtime_min,
+        "max_cost_usd": c.max_cost_usd,
+        "worker_online": alive,
+        "start_worker": f"uv run python -m forge_worker --compute {c.name}",
+    }
+
+
+@router.get("/org/compute")
+def list_compute(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    from ..models import ComputeTarget
+
+    s = get_settings()
+    rows = db.scalars(select(ComputeTarget).where(ComputeTarget.org_id == user.org_id).order_by(ComputeTarget.name))
+    return {
+        "default": "the machine in the server's .env (FORGE_GPU_SSH_HOST)",
+        "targets": [_compute_out(c) for c in rows],
+        "storage": {"backend": s.storage_backend, "where": s.s3_bucket or s.storage_dir},
+    }
+
+
+@router.post("/org/compute", status_code=201)
+def add_compute(body: ComputeIn, user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    from ..models import ComputeTarget
+
+    c = ComputeTarget(org_id=user.org_id, **body.model_dump())
+    db.add(c)
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(409, f"compute target '{body.name}' already exists") from e
+    return _compute_out(c)
+
+
+@router.delete("/org/compute/{name}", status_code=204)
+def delete_compute(name: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..models import ComputeTarget
+
+    c = db.scalar(select(ComputeTarget).where(ComputeTarget.org_id == user.org_id, ComputeTarget.name == name))
+    if c is None:
+        raise HTTPException(404, "compute target not found")
+    db.delete(c)
+    db.commit()
+    return Response(status_code=204)
+
+
+class ProjectSettingsIn(BaseModel):
+    compute: str | None = None  # "" = back to the default machine
+    harness: str | None = Field(default=None, pattern=r"^(worker|hosted|remote)$")
+
+
+@router.get("/projects/{project_id}/settings")
+def project_settings(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    p = project_for(db, user, project_id)
+    return {"compute": None, "harness": "worker", **(p.settings or {})}
+
+
+@router.patch("/projects/{project_id}/settings")
+def update_project_settings(
+    project_id: uuid.UUID, body: ProjectSettingsIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    """compute: which GPU machine this project's runs go to. harness: where its evals' code runs (the worker,
+    a hosted harness, or your own servers; informational for the console and agents)."""
+    from ..models import ComputeTarget
+
+    p = project_for(db, user, project_id)
+    s = dict(p.settings or {})
+    if body.compute is not None:
+        if body.compute and not db.scalar(
+            select(ComputeTarget).where(ComputeTarget.org_id == user.org_id, ComputeTarget.name == body.compute)
+        ):
+            raise HTTPException(422, f"no compute target '{body.compute}'")
+        s["compute"] = body.compute or None
+    if body.harness is not None:
+        s["harness"] = body.harness
+    p.settings = s
+    db.commit()
+    return {"compute": None, "harness": "worker", **s}

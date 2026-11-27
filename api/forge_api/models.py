@@ -139,6 +139,8 @@ class Project(Base):
     id: Mapped[uuid.UUID] = _uuid()
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
+    # {"compute": "<target name>" (default: the .env machine), "harness": "worker" | "hosted" | "remote"}
+    settings: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = _created()
 
 
@@ -453,4 +455,26 @@ class Invite(Base):
     role: Mapped[str] = mapped_column(String(20), default="member")
     invited_by: Mapped[str] = mapped_column(String(320), default="")
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+class ComputeTarget(Base):
+    """A GPU machine runs can be sent to (besides the one in .env). Start one worker per machine:
+    uv run python -m forge_worker --compute <name>."""
+
+    __tablename__ = "compute_targets"
+    __table_args__ = (UniqueConstraint("org_id", "name"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    ssh_host: Mapped[str] = mapped_column(String(255))
+    ssh_port: Mapped[int] = mapped_column(Integer, default=22)
+    ssh_user: Mapped[str] = mapped_column(String(100), default="root")
+    remote_dir: Mapped[str] = mapped_column(String(500), default="/workspace/forge")
+    python: Mapped[str] = mapped_column(String(500), default="/venv/main/bin/python")
+    gpu: Mapped[str] = mapped_column(String(100), default="")  # a label, e.g. "RTX 4090 24GB"
+    hourly_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    max_runtime_min: Mapped[int] = mapped_column(Integer, default=180)
+    max_cost_usd: Mapped[float] = mapped_column(Float, default=5.0)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # its worker's last pass
     created_at: Mapped[datetime] = _created()

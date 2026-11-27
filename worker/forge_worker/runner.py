@@ -61,16 +61,23 @@ def trainer_spec_fields() -> dict[str, frozenset[str]]:
     }
 
 
-def claim_next() -> uuid.UUID | None:
-    """Atomically take the oldest queued run. SKIP LOCKED lets several workers share one queue."""
+def run_compute(run: Run) -> str | None:
+    """The GPU machine a run belongs to (None = the default machine in .env)."""
+    return (run.spec or {}).get("compute") or None
+
+
+def claim_next(compute: str | None = None) -> uuid.UUID | None:
+    """Atomically take the oldest queued run for this worker's machine. SKIP LOCKED lets several workers
+    (one per GPU machine) share one queue."""
     with SessionLocal() as db:
-        run = db.scalars(
+        rows = db.scalars(
             select(Run)
             .where(Run.status == RunStatus.queued)
             .order_by(Run.created_at)
-            .limit(1)
+            .limit(50)
             .with_for_update(skip_locked=True)
-        ).first()
+        ).all()
+        run = next((r for r in rows if run_compute(r) == compute), None)
         if run is None:
             return None
         if run.kind not in SUPPORTED:
@@ -543,6 +550,8 @@ class Runner:
         if not ev:
             return
         spec = {**ev, "checkpoint_id": str(ck.id), "model": run.spec.get("model"), "source_run": str(run.id)}
+        if run.spec.get("compute"):
+            spec["compute"] = run.spec["compute"]  # evaluate on the machine that trained it
         follow = Run(project_id=run.project_id, kind=RunKind.eval, spec=spec)
         db.add(follow)
         db.flush()
@@ -608,17 +617,16 @@ class Runner:
 TRAINING = (RunKind.sft, RunKind.grpo, RunKind.distill, RunKind.opsd, RunKind.decision)
 
 
-def orphaned_runs() -> list[uuid.UUID]:
-    """Training runs marked running with a GPU process: a previous worker was watching them."""
+def orphaned_runs(compute: str | None = None) -> list[uuid.UUID]:
+    """Training runs marked running with a GPU process on this machine: a previous worker was watching them."""
     with SessionLocal() as db:
-        return list(
-            db.scalars(
-                select(Run.id).where(Run.status == RunStatus.running, Run.gpu_pid.is_not(None), Run.kind.in_(TRAINING))
-            )
-        )
+        rows = db.scalars(
+            select(Run).where(Run.status == RunStatus.running, Run.gpu_pid.is_not(None), Run.kind.in_(TRAINING))
+        ).all()
+        return [r.id for r in rows if run_compute(r) == compute]
 
 
-def reap(provider: Provider) -> list[uuid.UUID]:
+def reap(provider: Provider, compute: str | None = None) -> list[uuid.UUID]:
     """Stop GPU processes of runs that are already over (cancelled from the console, failed, ...).
     Returns the runs whose process was stopped."""
     stopped = []
@@ -629,6 +637,8 @@ def reap(provider: Provider) -> list[uuid.UUID]:
             )
         ).all()
         for run in rows:
+            if run_compute(run) != compute:
+                continue  # another machine's worker handles it
             try:
                 gone = provider.kill_if(run.gpu_pid, str(run.id))
             except ProviderError:

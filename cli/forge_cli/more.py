@@ -842,3 +842,78 @@ def billing_statement(
         f"(GPU ${st['gpu_usd']:.2f}, inference ${st['inference_usd']:.2f})"
     )
     rprint(f"[dim]{st['note']}[/dim]")
+
+
+# --- compute targets and project settings -----------------------------------------------------------
+
+compute_app = typer.Typer(help="GPU machines runs can be sent to (one worker per machine).", no_args_is_help=True)
+
+
+@compute_app.command("add")
+def compute_add(
+    name: str,
+    ssh: Annotated[str, typer.Option(help="user@host:port")],
+    gpu: Annotated[str, typer.Option(help="A label, e.g. 'RTX 4090 24GB'")] = "",
+    hourly_usd: Annotated[float, typer.Option()] = 0.0,
+    max_runtime_min: Annotated[int, typer.Option()] = 180,
+    max_cost_usd: Annotated[float, typer.Option()] = 5.0,
+    python: Annotated[str, typer.Option()] = "/venv/main/bin/python",
+    remote_dir: Annotated[str, typer.Option()] = "/workspace/forge",
+) -> None:
+    """Register a GPU machine reachable with your SSH key. Then start its worker (printed)."""
+    user, _, rest = ssh.rpartition("@")
+    host, _, port = rest.partition(":")
+    body = {
+        "name": name,
+        "ssh_host": host,
+        "ssh_port": int(port or 22),
+        "ssh_user": user or "root",
+        "gpu": gpu,
+        "hourly_usd": hourly_usd,
+        "max_runtime_min": max_runtime_min,
+        "max_cost_usd": max_cost_usd,
+        "python": python,
+        "remote_dir": remote_dir,
+    }
+    c = client.post("/v1/org/compute", body)
+    rprint(
+        f"Added [bold]{name}[/bold] ({c['ssh']}). Start its worker with:\n  {c['start_worker']}\n"
+        f"Send a project's runs there: forge project settings --compute {name}"
+    )
+
+
+@compute_app.command("list")
+def compute_list() -> None:
+    r = client.get("/v1/org/compute")
+    t = Table("NAME", "SSH", "GPU", "$/H", "WORKER")
+    t.add_row("(default)", r["default"], "", "", "")
+    for c in r["targets"]:
+        t.add_row(
+            c["name"], c["ssh"], c["gpu"], f"{c['hourly_usd']:.3f}", "online" if c["worker_online"] else "offline"
+        )
+    console.print(t)
+    rprint(f"[dim]Data: {r['storage']['backend']} storage at {r['storage']['where']}[/dim]")
+
+
+@compute_app.command("remove")
+def compute_remove(name: str) -> None:
+    client.call("DELETE", f"/v1/org/compute/{name}")
+    rprint(f"Removed {name}.")
+
+
+@project_app.command("settings")
+def project_settings_cmd(
+    compute: Annotated[str | None, typer.Option(help="GPU machine for this project's runs ('' = default)")] = None,
+    harness: Annotated[str | None, typer.Option(help="Where eval code runs: worker, hosted or remote")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Show or change where this project's work runs."""
+    p = resolve_project(project)
+    if compute is None and harness is None:
+        s = client.get(f"/v1/projects/{p['id']}/settings")
+    else:
+        body = {k: v for k, v in (("compute", compute), ("harness", harness)) if v is not None}
+        s = client.call("PATCH", f"/v1/projects/{p['id']}/settings", json=body)
+    rprint(
+        f"{p['name']}: runs on [bold]{s['compute'] or 'the default machine'}[/bold], eval code runs on {s['harness']}"
+    )

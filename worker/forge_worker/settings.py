@@ -29,3 +29,43 @@ class WorkerSettings(BaseSettings):
 @lru_cache
 def get_worker_settings() -> WorkerSettings:
     return WorkerSettings()
+
+
+def settings_for_compute(name: str) -> WorkerSettings:
+    """WorkerSettings for a named compute target (registered with forge compute add)."""
+    from sqlalchemy import select
+
+    from forge_api.db import SessionLocal
+    from forge_api.models import ComputeTarget
+
+    with SessionLocal() as db:
+        c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == name))
+        if c is None:
+            raise SystemExit(f"no compute target '{name}' (add it with forge compute add)")
+        base = get_worker_settings()
+        return WorkerSettings(
+            ssh_host=c.ssh_host,
+            ssh_port=c.ssh_port,
+            ssh_user=c.ssh_user,
+            remote_dir=c.remote_dir,
+            python=c.python,
+            hourly_usd=c.hourly_usd,
+            max_runtime_min=c.max_runtime_min,
+            max_cost_usd=c.max_cost_usd,
+            poll_seconds=base.poll_seconds,
+        )
+
+
+def heartbeat_compute(name: str) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from forge_api.db import SessionLocal
+    from forge_api.models import ComputeTarget
+
+    with SessionLocal() as db:
+        c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == name))
+        if c is not None:
+            c.heartbeat_at = datetime.now(UTC)
+            db.commit()

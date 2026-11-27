@@ -60,6 +60,8 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         missing = [k for k in need if not body.spec.get(k)]
         if missing:
             raise HTTPException(422, f"GRPO spec needs: {', '.join(missing)} (your grader is the reward)")
+    if body.kind not in (RunKind.grade, RunKind.judge, RunKind.pipeline):  # these need no GPU
+        attach_compute(db, user, project_id, body.spec)
     tags = body.tags or body.spec.get("tags")
     run = Run(
         project_id=project_id,
@@ -74,6 +76,19 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
     db.commit()
     db.refresh(run)
     return run
+
+
+def attach_compute(db: Session, user: User, project_id: uuid.UUID, spec: dict) -> None:
+    """spec.compute: a named GPU machine (from the request, else the project's setting); none = the default one."""
+    from ..models import ComputeTarget, Project
+
+    name = spec.get("compute") or ((db.get(Project, project_id).settings or {}).get("compute"))
+    if not name:
+        spec.pop("compute", None)
+        return
+    if not db.scalar(select(ComputeTarget).where(ComputeTarget.org_id == user.org_id, ComputeTarget.name == name)):
+        raise HTTPException(422, f"no compute target '{name}'")
+    spec["compute"] = name
 
 
 TRAINING_KINDS = (RunKind.sft, RunKind.grpo, RunKind.distill, RunKind.opsd, RunKind.decision)
