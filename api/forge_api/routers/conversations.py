@@ -211,3 +211,71 @@ def _text(content: Any) -> str:
     if isinstance(content, list):
         return "".join(p.get("text", "") for p in content if isinstance(p, dict))
     return str(content or "")
+
+
+@router.get("/deployments/{deployment_id}/metrics")
+def deployment_metrics(
+    deployment_id: uuid.UUID,
+    minutes: int = 60,
+    bucket_seconds: int = 60,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Requests, errors, latency (p50/p95), time to first token and output speed, per time bucket."""
+    from datetime import UTC, timedelta
+
+    deployment_for(db, user, deployment_id)
+    minutes = max(1, min(minutes, 7 * 24 * 60))
+    bucket_seconds = max(10, min(bucket_seconds, 86400))
+    since = datetime.now(UTC) - timedelta(minutes=minutes)
+    rows = db.execute(
+        select(
+            Conversation.created_at,
+            Conversation.status_code,
+            Conversation.latency_ms,
+            Conversation.first_token_ms,
+            Conversation.completion_tokens,
+        )
+        .where(Conversation.deployment_id == deployment_id, Conversation.created_at >= since)
+        .order_by(Conversation.created_at)
+    ).all()
+
+    def pct(xs: list[int], p: float) -> int | None:
+        if not xs:
+            return None
+        xs = sorted(xs)
+        return xs[min(len(xs) - 1, int(round(p * (len(xs) - 1))))]
+
+    buckets: dict[int, list] = {}
+    for r in rows:
+        b = int(r.created_at.timestamp()) // bucket_seconds * bucket_seconds
+        buckets.setdefault(b, []).append(r)
+    out = []
+    for b in sorted(buckets):
+        rs = buckets[b]
+        ok = [r for r in rs if r.status_code == 200]
+        lat = [r.latency_ms for r in ok]
+        ttft = [r.first_token_ms for r in ok if r.first_token_ms is not None]
+        secs = sum(r.latency_ms for r in ok) / 1000
+        toks = sum(r.completion_tokens for r in ok)
+        out.append(
+            {
+                "t": datetime.fromtimestamp(b, UTC).isoformat(),
+                "requests": len(rs),
+                "errors": len(rs) - len(ok),
+                "p50_ms": pct(lat, 0.5),
+                "p95_ms": pct(lat, 0.95),
+                "ttft_p50_ms": pct(ttft, 0.5),
+                "tokens_out": toks,
+                "tokens_per_s": round(toks / secs, 1) if secs else None,
+            }
+        )
+    all_ok = [r for r in rows if r.status_code == 200]
+    total = {
+        "requests": len(rows),
+        "errors": len(rows) - len(all_ok),
+        "p50_ms": pct([r.latency_ms for r in all_ok], 0.5),
+        "p95_ms": pct([r.latency_ms for r in all_ok], 0.95),
+        "ttft_p50_ms": pct([r.first_token_ms for r in all_ok if r.first_token_ms is not None], 0.5),
+    }
+    return {"minutes": minutes, "bucket_seconds": bucket_seconds, "total": total, "buckets": out}

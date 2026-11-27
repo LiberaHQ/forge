@@ -103,3 +103,15 @@ def test_conversations_are_scoped_to_the_org(client, queued_run, tmp_path, upstr
     assert client.get(f"/v1/projects/{pid}/conversations", headers=other).status_code == 404
     with db.SessionLocal() as s:
         assert s.query(Conversation).count() == 1
+
+
+def test_deployment_metrics(client, queued_run, tmp_path, upstream):  # noqa: F811
+    port, _ = upstream
+    h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
+    ask = {"model": "p/v1", "messages": [{"role": "user", "content": "hi"}]}
+    for _ in range(3):
+        client.post("/v1/chat/completions", json=ask, headers=h)
+    client.post("/v1/chat/completions", json={**ask, "model": "p/v2"}, headers=h)
+    m = client.get(f"/v1/deployments/{ids['v1']}/metrics?minutes=10", headers=h).json()
+    assert m["total"]["requests"] == 3 and m["total"]["errors"] == 0 and m["total"]["p50_ms"] is not None
+    assert sum(b["requests"] for b in m["buckets"]) == 3

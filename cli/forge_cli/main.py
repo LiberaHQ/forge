@@ -814,6 +814,64 @@ def inference_conversations(
     rprint(f"[dim]{res['total']} conversation(s) in total[/dim]")
 
 
+@inference_app.command("logs")
+def inference_logs(
+    name: str,
+    tail: Annotated[int, typer.Option("--tail", "-n")] = 50,
+    follow: Annotated[bool, typer.Option("--follow", "-f")] = False,
+    project: ProjectOpt = None,
+) -> None:
+    """Request log of a deployment: time, status, latency, first token, tokens, trace id."""
+    d = resolve_deployment(name, project)
+    p = resolve_project(project)
+    seen: set[str] = set()
+    first = True
+    while True:
+        items = client.get(
+            f"/v1/projects/{p['id']}/conversations", params={"deployment": d["name"], "limit": tail if first else 50}
+        )["items"]
+        for c in reversed(items):
+            if c["id"] in seen:
+                continue
+            seen.add(c["id"])
+            color = "green" if c["status_code"] == 200 else "red"
+            ttft = f" first {c['first_token_ms']}ms" if c["first_token_ms"] is not None else ""
+            rprint(
+                f"[dim]{c['created_at'][11:19]}[/dim] [{color}]{c['status_code']}[/] {c['latency_ms']:>6}ms{ttft} "
+                f"{c['completion_tokens']:>4} tok  {'stream' if c['stream'] else '      '}  "
+                f"[dim]trace {c['trace_id'][:12]}{' via ' + c['router'] if c['router'] else ''}[/dim]"
+            )
+        first = False
+        if not follow:
+            return
+        time.sleep(2)
+
+
+@inference_app.command("metrics")
+def inference_metrics(name: str, minutes: Annotated[int, typer.Option()] = 60, project: ProjectOpt = None) -> None:
+    """Requests, errors, latency p50/p95 and time to first token over the last N minutes."""
+    d = resolve_deployment(name, project)
+    m = client.get(f"/v1/deployments/{d['id']}/metrics", params={"minutes": minutes})
+    t = m["total"]
+    ms = lambda v: f"{v} ms" if v is not None else "—"  # noqa: E731
+    rprint(
+        f"[bold]{d['model']}[/bold], last {minutes} min: {t['requests']} requests, {t['errors']} errors, "
+        f"latency p50 {ms(t['p50_ms'])} / p95 {ms(t['p95_ms'])}, first token p50 {ms(t['ttft_p50_ms'])}"
+    )
+    tbl = Table("minute", "requests", "errors", "p50", "p95", "first token", "tok/s")
+    for b in m["buckets"][-20:]:
+        tbl.add_row(
+            b["t"][11:16],
+            str(b["requests"]),
+            str(b["errors"]),
+            ms(b["p50_ms"]),
+            ms(b["p95_ms"]),
+            ms(b["ttft_p50_ms"]),
+            str(b["tokens_per_s"] or "—"),
+        )
+    console.print(tbl)
+
+
 @inference_app.command("zdr")
 def inference_zdr(
     name: str, on: Annotated[bool, typer.Option("--on/--off")] = True, project: ProjectOpt = None

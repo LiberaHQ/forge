@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import MetricChart from "./MetricChart";
 
 const EXAMPLE_SPEC = {
   model: "Qwen/Qwen3-0.6B",
@@ -335,6 +336,7 @@ export function Deployments({ projectId }: { projectId: string }) {
               {copied === d.id ? "Copied" : "Copy"}
             </button>
           </div>
+          <DeploymentMetrics id={d.id} />
           <UsageTable id={d.id} />
         </Card>
       ))}
@@ -355,5 +357,35 @@ function UsageTable({ id }: { id: string }) {
           <td>{u.prompt_tokens.toLocaleString()}</td><td>{u.completion_tokens.toLocaleString()}</td><td>{u.errors}</td></tr>
       ))}</tbody>
     </table>
+  );
+}
+
+interface Metrics {
+  total: { requests: number; errors: number; p50_ms: number | null; p95_ms: number | null; ttft_p50_ms: number | null };
+  buckets: { t: string; requests: number; errors: number; p50_ms: number | null; p95_ms: number | null; ttft_p50_ms: number | null }[];
+}
+
+function DeploymentMetrics({ id }: { id: string }) {
+  const { data: m } = useApi<Metrics>(`/v1/deployments/${id}/metrics?minutes=60`, 15000);
+  if (!m || m.total.requests === 0) return <p className="mb-3 text-xs text-zinc-500">No requests in the last hour.</p>;
+  const now = Math.max(...m.buckets.map((b) => new Date(b.t).getTime()));  // newest minute = 0
+  const pts = (k: "p50_ms" | "p95_ms") => m.buckets.filter((b) => b[k] != null)
+    .map((b) => ({ x: Math.round((new Date(b.t).getTime() - now) / 60000), y: b[k] as number }));
+  const ms = (v: number | null) => (v == null ? "—" : `${v} ms`);
+  return (
+    <div className="mb-4 space-y-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {[["Requests (1h)", String(m.total.requests)], ["Errors", String(m.total.errors)], ["Latency p50", ms(m.total.p50_ms)],
+          ["Latency p95", ms(m.total.p95_ms)], ["First token p50", ms(m.total.ttft_p50_ms)]].map(([l, v]) => (
+          <div key={l} className="rounded-lg border border-zinc-200 px-3 py-2">
+            <div className="text-[11px] uppercase text-zinc-500">{l}</div><div className="font-mono text-sm">{v}</div>
+          </div>
+        ))}
+      </div>
+      {m.buckets.length > 1 && (
+        <MetricChart title="Latency by minute (ms)" xLabel="minutes before the latest" format={(v) => v.toFixed(0)}
+          series={[{ name: "p50", color: "#d9541e", points: pts("p50_ms") }, { name: "p95", color: "#2a5fd8", points: pts("p95_ms") }]} />
+      )}
+    </div>
   );
 }
