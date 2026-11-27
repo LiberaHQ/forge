@@ -116,7 +116,11 @@ export default function Shell({ children }: { children: ReactNode }) {
           <ProjectSwitcher projects={projects} current={project} />
           {project && <span className="hidden font-mono text-[13px] text-zinc-400 sm:inline">prj_{project.id.replace(/-/g, "").slice(0, 12)}</span>}
           <div className="ml-auto">
-            {me && <Avatar me={me} onLogout={() => { clearCreds(); router.push("/login"); }} />}
+            {me && <Avatar me={me} onLogout={async () => {
+              await api("/v1/auth/logout", { method: "POST" }).catch(() => undefined);  // ends a Google session
+              clearCreds();
+              router.push("/login");
+            }} />}
           </div>
         </header>
         <main className="w-full max-w-6xl flex-1 px-8 py-8">{children}</main>

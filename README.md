@@ -190,6 +190,12 @@ carries an `X-Forge-Trace-Id` header. The gateway is part of the forge API inste
 On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
 `/v1/load_lora_adapter` endpoints the manager uses.
 
+**Sign in with Google.** Set `FORGE_GOOGLE_CLIENT_ID` / `FORGE_GOOGLE_CLIENT_SECRET` (an OAuth client of type "Web
+application" with redirect URI `http://localhost:8800/v1/auth/google/callback`) and list who may sign in in
+`FORGE_ALLOWED_EMAILS`. The console's login page then shows **Continue with Google**; new accounts join
+`FORGE_DEFAULT_ORG`, sessions last 7 days and **Log out** ends them. API keys still work for the CLI, scripts and the
+"Use an API key instead" link.
+
 **Playground.** Try any ready deployment or router with your forge key: the console's **Playground** (top bar, or
 **Try it** on a deployment) streams answers, can send the same prompt to two models side by side, shows latency, time
 to first token, tokens, which deployment a router picked and the trace id, and gives the same request as Python and

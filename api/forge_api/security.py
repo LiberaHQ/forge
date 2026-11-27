@@ -35,6 +35,8 @@ def current_user(authorization: str | None = Header(None), db: Session = Depends
     row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key(authorization.removeprefix("Bearer "))))
     if row is None or row.revoked_at is not None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or revoked API key")
+    if row.expires_at is not None and row.expires_at < datetime.now(UTC):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session expired: sign in again")
     row.last_used_at = datetime.now(UTC)
     db.commit()
     return row.user

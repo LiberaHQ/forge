@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     s3_region: str = "auto"
     max_upload_bytes: int = 2 * 1024**3
 
+    # Google sign-in for the console (optional). Only allowed_emails can sign in; they join default_org.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    allowed_emails: str = ""
+    default_org: str = "personal"
+    console_url: str = "http://localhost:3000"
+    session_days: int = 7
+
 
 @lru_cache
 def get_settings() -> Settings:
