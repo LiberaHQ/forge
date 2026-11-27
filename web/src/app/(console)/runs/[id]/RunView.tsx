@@ -6,7 +6,8 @@ import Link from "next/link";
 import { Badge, Button, Card, Empty, ErrorNote, ago, duration } from "@/components/ui";
 import MetricChart from "@/components/console/MetricChart";
 import { rememberProject } from "@/lib/project";
-import { api, evalResult, post, type Checkpoint, type Run, type RunEvent } from "@/lib/api";
+import { api, del, evalResult, post, TRAINING_KINDS, type Checkpoint, type Run, type RunEvent } from "@/lib/api";
+import { ContinueTraining, RunTags } from "@/components/console/more";
 import { useApi } from "@/lib/hooks";
 import { EvalSection } from "@/components/RunSections";
 
@@ -75,7 +76,15 @@ export default function RunView() {
       </div>
       <ErrorNote error={cancelError ?? run.error} />
 
-      {(run.kind === "sft" || run.kind === "grpo" || run.kind === "distill") && <TrainingView run={run} events={events} followUp={followUp} />}
+      <RunTags run={run} onChange={reload} />
+      {(TRAINING_KINDS as readonly string[]).includes(run.kind) && <TrainingView run={run} events={events} followUp={followUp} />}
+      {(TRAINING_KINDS as readonly string[]).includes(run.kind) && run.status === "succeeded" && <ContinueTraining run={run} />}
+      {run.kind === "pipeline" && run.result && (
+        <Card title="Pipeline output">
+          <p className="text-sm">Wrote <b>{String(run.result.rows)}</b> rows to dataset{" "}
+            <Link className="font-mono text-ember-500 hover:underline" href={`/projects/${run.project_id}/datasets`}>{String(run.result.dataset)}</Link>.</p>
+        </Card>
+      )}
       <EvalSection run={run} />
 
       <Card title="Checkpoints">
@@ -228,8 +237,21 @@ function CheckpointActions({ c, projectId }: { c: Checkpoint; projectId: string 
       setMsg(`Deployed as ${d.model}; see the project's Deployments tab.`);
     } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   }
+  async function download() {
+    try {
+      const files = await api<{ path: string; url: string }[]>(`/v1/checkpoints/${c.id}/files`);
+      for (const f of files) window.open(f.url, "_blank");
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+  async function remove() {
+    if (!confirm(`Delete checkpoint ${c.step} and its files? This can't be undone.`)) return;
+    try { await del(`/v1/checkpoints/${c.id}`); setMsg("Deleted."); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
   return (
     <span className="space-x-2 text-xs">
+      <button className="text-zinc-500 hover:underline" onClick={download}>Download</button>
+      <button className="text-zinc-500 hover:underline" onClick={remove}>Delete</button>
       {state === "available" ? <button className="font-medium hover:underline" onClick={deploy}>Deploy…</button>
         : state === "pending" ? <span className="text-zinc-500">promoting…</span>
         : <button className="font-medium hover:underline" onClick={promote}>{state === "failed" ? "Retry promote" : "Promote"}</button>}

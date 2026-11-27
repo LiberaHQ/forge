@@ -12,10 +12,13 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Runs", items: [
     { label: "Training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },
     { label: "Evals", href: (p) => `/projects/${p}/evals`, icon: "evals", match: /\/evals$/ },
+    { label: "Workflows", href: (p) => `/projects/${p}/workflows`, icon: "routers", match: /\/workflows$/ },
   ] },
   { group: "Project", items: [
     { label: "Datasets", href: (p) => `/projects/${p}/datasets`, icon: "datasets", match: /\/datasets$/ },
     { label: "Models", href: (p) => `/projects/${p}/models`, icon: "models", match: /\/models$/ },
+    { label: "Code", href: (p) => `/projects/${p}/code`, icon: "compare", match: /\/code$/ },
+    { label: "Collections", href: (p) => `/projects/${p}/collections`, icon: "folder", match: /\/collections$/ },
     { label: "Secrets", href: (p) => `/projects/${p}/secrets`, icon: "secrets", match: /\/secrets$/ },
   ] },
   { group: "Deployments", items: [
@@ -26,6 +29,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Analysis", items: [
     { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },
     { label: "Compare", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
+    { label: "Usage & billing", href: () => "/billing", icon: "building", match: /^\/billing/ },
   ] },
 ];
 

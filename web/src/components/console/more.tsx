@@ -1,0 +1,446 @@
+"use client";
+
+// Console pages and pieces for workflows, collections, code versions, billing, org secrets,
+// deployment versions, run tags and "train more".
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import { Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
+import { api, del, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
+import { useApi } from "@/lib/hooks";
+import { PageHeader } from "./pages";
+
+function msg(e: unknown) {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// --- run tags and "train more" ------------------------------------------------------------
+
+export function RunTags({ run, onChange }: { run: Run; onChange: () => void }) {
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  async function change(add: string[], remove: string[]) {
+    try { await post(`/v1/runs/${run.id}/tags`, { add, remove }); setText(""); onChange(); }
+    catch (e) { setErr(msg(e)); }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      {(run.tags ?? []).map((t) => (
+        <span key={t} className="flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-0.5 text-zinc-700">
+          {t}<button className="text-zinc-400 hover:text-zinc-700" title="Remove tag" onClick={() => change([], [t])}>×</button>
+        </span>
+      ))}
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) change([text.trim()], []); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="+ tag"
+          className="w-24 rounded-full border border-dashed border-zinc-300 bg-transparent px-2.5 py-0.5 text-sm outline-none focus:border-ember-500" />
+      </form>
+      <ErrorNote error={err} />
+    </div>
+  );
+}
+
+export function ContinueTraining({ run }: { run: Run }) {
+  const router = useRouter();
+  const [steps, setSteps] = useState(50);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <Card title="Train more">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-zinc-600">Continue from the final checkpoint for</span>
+        <input type="number" min={1} value={steps} onChange={(e) => setSteps(Number(e.target.value))} className={`${inputCls} w-24`} />
+        <span className="text-zinc-600">more steps, same settings.</span>
+        <Button onClick={async () => {
+          try { const r = await post<Run>(`/v1/runs/${run.id}/continue`, { steps }); router.push(`/runs/${r.id}`); }
+          catch (e) { setErr(msg(e)); }
+        }}>Queue run</Button>
+      </div>
+      <ErrorNote error={err} />
+    </Card>
+  );
+}
+
+// --- workflows ------------------------------------------------------------------------------
+
+const MARK: Record<string, string> = { succeeded: "✓", failed: "✗", running: "…", waiting: "?" };
+const EXAMPLE = `{
+  "name": "story-release",
+  "steps": [
+    {"name": "train", "type": "sft", "spec": {"model": "Qwen/Qwen3-0.6B", "dataset": "wp", "max_steps": 50}},
+    {"name": "ok", "type": "approval", "message": "Training done. Promote and deploy?"},
+    {"name": "promote", "type": "promote", "checkpoint_id": "{{steps.train.checkpoint_id}}"},
+    {"name": "deploy", "type": "deploy", "deployment": "story-model-v3", "checkpoint_id": "{{steps.train.checkpoint_id}}"}
+  ]
+}`;
+
+export function WorkflowsPage() {
+  const pid = useParams<{ id: string }>().id;
+  const { data, error, reload } = useApi<Workflow[]>(`/v1/projects/${pid}/workflows`, 5000);
+  const [open, setOpen] = useState<string | null>(null);
+  const [showNew, setShowNew] = useState(false);
+  return (
+    <>
+      <PageHeader title="Workflows" sub="Steps that run in order: train, evaluate, check a gate, ask you, promote, deploy."
+        actions={<Button onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : "New workflow"}</Button>} />
+      <div className="space-y-6">
+        {showNew && <NewWorkflow pid={pid} onDone={() => { setShowNew(false); reload(); }} />}
+        <ErrorNote error={error} />
+        <Card title="Workflows">
+          {!data ? <Empty>Loading…</Empty> : data.length === 0 ? (
+            <Empty>No workflows yet. Start one here, or from the CLI: forge workflow run workflow.yaml</Empty>
+          ) : (
+            <div className="divide-y divide-zinc-100">
+              {data.map((w) => (
+                <div key={w.id} className="py-3">
+                  <button className="flex w-full items-center gap-3 text-left" onClick={() => setOpen(open === w.id ? null : w.id)}>
+                    <span className="font-medium">{w.name}</span>
+                    <Badge status={w.status === "waiting" ? "pending" : w.status} />
+                    <span className="text-sm text-zinc-500">
+                      {w.steps.map((s) => `${MARK[w.state[s.name]?.status ?? ""] ?? "○"} ${s.name}`).join("  ")}
+                    </span>
+                    <span className="ml-auto text-sm text-zinc-400">{ago(w.created_at)}</span>
+                  </button>
+                  {(open === w.id || w.status === "waiting") && <WorkflowDetail w={w} onChange={reload} />}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+function WorkflowDetail({ w, onChange }: { w: Workflow; onChange: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  async function act(path: string, body?: unknown) {
+    try { await post(`/v1/workflows/${w.id}/${path}`, body); onChange(); } catch (e) { setErr(msg(e)); }
+  }
+  const current = w.steps[w.step_index];
+  return (
+    <div className="mt-3 space-y-3 rounded-lg bg-zinc-50 p-4 text-sm">
+      <ol className="space-y-1.5">
+        {w.steps.map((s, i) => {
+          const st = w.state[s.name] ?? {};
+          return (
+            <li key={s.name} className="flex flex-wrap items-baseline gap-2">
+              <span className="w-5 text-center">{MARK[st.status ?? ""] ?? "○"}</span>
+              <span className={`font-medium ${i === w.step_index && w.status !== "succeeded" ? "text-ember-500" : ""}`}>{s.name}</span>
+              <span className="text-zinc-400">{s.type}</span>
+              {st.run_id && <Link className="font-mono text-xs text-ember-500 hover:underline" href={`/runs/${st.run_id}`}>run {st.run_id.slice(0, 8)}</Link>}
+              {st.message && <span className="text-zinc-600">{st.message}</span>}
+            </li>
+          );
+        })}
+      </ol>
+      {w.error && <ErrorNote error={w.error} />}
+      {w.status === "waiting" && current?.type === "approval" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <span className="font-medium text-amber-900">{current.message ?? "Waiting for your approval"}</span>
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="note (optional)" className={`${inputCls} w-56`} />
+          <Button onClick={() => act("approve", { note })}>Approve</Button>
+          <Button variant="danger" onClick={() => act("reject", { note })}>Reject</Button>
+        </div>
+      )}
+      <div className="flex gap-2">
+        {(w.status === "running" || w.status === "waiting") && <Button variant="danger" onClick={() => act("cancel")}>Cancel workflow</Button>}
+        {(w.status === "failed" || w.status === "cancelled" || w.status === "succeeded") && (
+          <Button variant="ghost" onClick={() => act("retry")}>Run again (reuse finished steps)</Button>
+        )}
+      </div>
+      <ErrorNote error={err} />
+    </div>
+  );
+}
+
+function NewWorkflow({ pid, onDone }: { pid: string; onDone: () => void }) {
+  const [text, setText] = useState(EXAMPLE);
+  const [err, setErr] = useState<string | null>(null);
+  async function start() {
+    try {
+      const spec = JSON.parse(text);
+      await post(`/v1/projects/${pid}/workflows`, { spec });
+      onDone();
+    } catch (e) { setErr(msg(e)); }
+  }
+  return (
+    <Card title="New workflow">
+      <p className="mb-3 text-sm text-zinc-500">
+        JSON here, or YAML with <code>forge workflow run file.yaml</code>. Steps that run your code (eval, GRPO, pipelines) need
+        {" "}<code>&quot;bundle&quot;: &quot;version:latest&quot;</code> in their spec (push code with <code>forge project push</code>), or start them from the CLI.
+      </p>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14} className={`${inputCls} font-mono text-xs`} />
+      <div className="mt-3 flex gap-2"><Button onClick={start}>Start</Button></div>
+      <ErrorNote error={err} />
+    </Card>
+  );
+}
+
+// --- collections ------------------------------------------------------------------------------
+
+interface CollectionRow {
+  id: string; name: string; description: string; created_at: string;
+  items: { kind: string; id: string; note: string; label: string; status: string | null; result?: Record<string, unknown> | null }[];
+}
+
+export function CollectionsPage() {
+  const pid = useParams<{ id: string }>().id;
+  const { data, error, reload } = useApi<CollectionRow[]>(`/v1/projects/${pid}/collections`);
+  const { data: runs } = useApi<Run[]>(`/v1/projects/${pid}/runs`);
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <>
+      <PageHeader title="Collections" sub="Group the runs, deployments and datasets of one experiment or release." />
+      <div className="space-y-6">
+        <Card title="New collection">
+          <form className="flex gap-2" onSubmit={async (e) => {
+            e.preventDefault();
+            try { await post(`/v1/projects/${pid}/collections`, { name }); setName(""); reload(); } catch (x) { setErr(msg(x)); }
+          }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. story-v3" className={`${inputCls} max-w-xs`} />
+            <Button type="submit" disabled={!name}>Create</Button>
+          </form>
+          <ErrorNote error={err ?? error} />
+        </Card>
+        {(data ?? []).map((c) => (
+          <Card key={c.id} title={c.name} actions={
+            <div className="flex items-center gap-2">
+              <select className={`${inputCls} w-64`} defaultValue="" onChange={async (e) => {
+                if (!e.target.value) return;
+                try { await post(`/v1/collections/${c.id}/items`, { kind: "run", id: e.target.value }); reload(); } catch (x) { setErr(msg(x)); }
+                e.target.value = "";
+              }}>
+                <option value="">Add a run…</option>
+                {(runs ?? []).map((r) => <option key={r.id} value={r.id}>{r.kind} {r.id.slice(0, 8)} ({r.status})</option>)}
+              </select>
+              <Button variant="danger" onClick={async () => { if (confirm(`Delete collection ${c.name}?`)) { await del(`/v1/collections/${c.id}`); reload(); } }}>Delete</Button>
+            </div>
+          }>
+            {c.items.length === 0 ? <Empty>Empty.</Empty> : (
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Kind</th><th>Item</th><th>Status</th><th>Score</th><th /></tr></thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {c.items.map((it) => (
+                    <tr key={`${it.kind}-${it.id}`}>
+                      <td className="py-2 text-zinc-500">{it.kind}</td>
+                      <td>{it.kind === "run" ? <Link className="text-ember-500 hover:underline" href={`/runs/${it.id}`}>{it.label}</Link> : it.label}</td>
+                      <td>{it.status && <Badge status={it.status} />}</td>
+                      <td className="font-mono">{typeof it.result?.mean_score === "number" ? (it.result.mean_score as number).toFixed(3) : ""}</td>
+                      <td className="text-right"><button className="text-xs text-zinc-400 hover:underline" onClick={async () => {
+                        await del(`/v1/collections/${c.id}/items/${it.kind}/${it.id}`); reload();
+                      }}>remove</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// --- code versions ------------------------------------------------------------------------------
+
+interface Version { version: number; sha256: string; message: string; components: Record<string, string[]>; created_by: string; created_at: string }
+
+export function CodePage() {
+  const pid = useParams<{ id: string }>().id;
+  const { data, error } = useApi<Version[]>(`/v1/projects/${pid}/versions`);
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <>
+      <PageHeader title="Code" sub="Versions of your project code (agents, environments, graders, pipelines). Push with forge project push." />
+      <ErrorNote error={error} />
+      <Card title="Versions">
+        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No versions yet. Run forge project push in the folder with forge.yaml.</Empty> : (
+          <div className="divide-y divide-zinc-100">
+            {data.map((v) => (
+              <div key={v.version} className="py-3 text-sm">
+                <button className="flex w-full items-center gap-4 text-left" onClick={() => setOpen(open === v.version ? null : v.version)}>
+                  <span className="font-semibold">v{v.version}</span>
+                  <span className="font-mono text-xs text-zinc-500">{v.sha256.slice(0, 12)}</span>
+                  <span>{v.message}</span>
+                  <span className="ml-auto text-zinc-400">{v.created_by} · {ago(v.created_at)}</span>
+                </button>
+                {open === v.version && <VersionDetail pid={pid} v={v} />}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function VersionDetail({ pid, v }: { pid: string; v: Version }) {
+  const { data } = useApi<{ download_url: string; runs: { id: string; kind: string; status: string }[] }>(`/v1/projects/${pid}/versions/${v.version}`);
+  return (
+    <div className="mt-3 space-y-2 rounded-lg bg-zinc-50 p-4">
+      {Object.entries(v.components).map(([k, names]) => (
+        <div key={k}><span className="font-medium">{k}:</span> <span className="font-mono text-xs">{names.join(", ")}</span></div>
+      ))}
+      {data && (
+        <>
+          <div>
+            <span className="font-medium">Runs using it:</span>{" "}
+            {data.runs.length === 0 ? "none" : data.runs.map((r) => (
+              <Link key={r.id} href={`/runs/${r.id}`} className="mr-2 font-mono text-xs text-ember-500 hover:underline">{r.kind} {r.id.slice(0, 8)}</Link>
+            ))}
+          </div>
+          <a className="text-ember-500 hover:underline" href={data.download_url}>Download code (.tgz)</a>
+        </>
+      )}
+    </div>
+  );
+}
+
+// --- billing ------------------------------------------------------------------------------------
+
+interface Billing {
+  days: number;
+  runs: { total_usd: number; by_project: Record<string, number>; by_kind: Record<string, number>; by_day: Record<string, number>; gpu_minutes: number; count: number };
+  inference: { model: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }[];
+  month: { spent_usd: number; budget_usd: number; left_usd: number | null };
+}
+
+export function BillingPage() {
+  const [days, setDays] = useState(30);
+  const { data, error } = useApi<Billing>(`/v1/billing?days=${days}`);
+  const maxDay = Math.max(0.0001, ...Object.values(data?.runs.by_day ?? {}));
+  return (
+    <>
+      <PageHeader title="Usage & billing" sub="GPU cost estimates of your runs (at your machine's hourly price) and hosted-inference usage."
+        actions={<select className={`${inputCls} w-36`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          {[7, 30, 90, 365].map((d) => <option key={d} value={d}>Last {d} days</option>)}
+        </select>} />
+      <ErrorNote error={error} />
+      {data && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-4">
+            {[
+              ["GPU spend", `$${data.runs.total_usd.toFixed(2)}`],
+              ["GPU minutes", data.runs.gpu_minutes.toFixed(0)],
+              ["Runs", String(data.runs.count)],
+              ["This month", data.month.budget_usd ? `$${data.month.spent_usd.toFixed(2)} / $${data.month.budget_usd}` : `$${data.month.spent_usd.toFixed(2)}`],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-xl border border-zinc-200 bg-white p-4">
+                <div className="text-xs uppercase text-zinc-500">{k}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{v}</div>
+              </div>
+            ))}
+          </div>
+          <Card title="Spend per day">
+            {Object.keys(data.runs.by_day).length === 0 ? <Empty>No runs in this period.</Empty> : (
+              <div className="flex h-32 items-end gap-1">
+                {Object.entries(data.runs.by_day).map(([d, v]) => (
+                  <div key={d} title={`${d}: $${v.toFixed(3)}`} className="flex-1 rounded-t bg-ember-500/80" style={{ height: `${(v / maxDay) * 100}%`, minHeight: 2 }} />
+                ))}
+              </div>
+            )}
+          </Card>
+          <div className="grid gap-6 md:grid-cols-2">
+            <Card title="By project">{Object.entries(data.runs.by_project).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
+            <Card title="By run type">{Object.entries(data.runs.by_kind).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
+          </div>
+          <Card title="Inference">
+            {data.inference.length === 0 ? <Empty>No inference traffic in this period.</Empty> : (
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Model</th><th>Requests</th><th>Tokens in</th><th>Tokens out</th><th>Errors</th></tr></thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {data.inference.map((u) => (
+                    <tr key={u.model}><td className="py-2 font-mono">{u.model}</td><td>{u.requests}</td><td>{u.prompt_tokens}</td><td>{u.completion_tokens}</td><td>{u.errors}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Card>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return <div className="flex justify-between border-b border-zinc-100 py-1.5 text-sm last:border-0"><span>{k}</span><span className="font-mono">{v}</span></div>;
+}
+
+// --- org secrets --------------------------------------------------------------------------------
+
+export function OrgSecrets() {
+  const { data, error, reload } = useApi<{ key: string; updated_at: string }[]>("/v1/org/secrets");
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <Card title="Org secrets (every project)">
+      <p className="mb-3 text-sm text-zinc-500">Shared by all projects in your org. A project secret with the same name wins.</p>
+      <form className="mb-4 flex gap-2" onSubmit={async (e) => {
+        e.preventDefault();
+        try { await api(`/v1/org/secrets/${key}`, { method: "PUT", body: JSON.stringify({ value }) }); setKey(""); setValue(""); reload(); }
+        catch (x) { setErr(msg(x)); }
+      }}>
+        <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="NAME" className={`${inputCls} max-w-48 font-mono`} />
+        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="value" type="password" className={`${inputCls} max-w-xs`} />
+        <Button type="submit" disabled={!key || !value}>Save</Button>
+      </form>
+      <ErrorNote error={err ?? error} />
+      {(data ?? []).length === 0 ? <Empty>No org secrets.</Empty> : (data ?? []).map((s) => (
+        <div key={s.key} className="flex items-center justify-between border-b border-zinc-100 py-2 text-sm last:border-0">
+          <span className="font-mono">{s.key}</span>
+          <span className="flex items-center gap-3 text-zinc-400">{ago(s.updated_at)}
+            <button className="text-red-600 hover:underline" onClick={async () => { if (confirm(`Delete ${s.key}?`)) { await del(`/v1/org/secrets/${s.key}`); reload(); } }}>Delete</button>
+          </span>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+// --- deployment versions ----------------------------------------------------------------------
+
+interface DepVersion { version: number; checkpoint_id: string; note: string; created_at: string; live: boolean; current: boolean }
+
+export function DeploymentVersions({ d, onChange }: { d: Deployment; onChange: () => void }) {
+  const { data, reload } = useApi<DepVersion[]>(`/v1/deployments/${d.id}/versions`, 10000);
+  const { data: runs } = useApi<Run[]>(`/v1/projects/${d.project_id}/runs`);
+  const [ckpts, setCkpts] = useState<Checkpoint[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  async function loadCkpts() {
+    const out: Checkpoint[] = [];
+    for (const r of (runs ?? []).filter((x) => x.status === "succeeded" && x.spec.model === d.base_model).slice(0, 15)) {
+      const cs = await api<Checkpoint[]>(`/v1/runs/${r.id}/checkpoints`);
+      out.push(...cs.filter((c) => c.promotion_status === "available"));
+    }
+    setCkpts(out);
+  }
+  async function swap(body: object) {
+    try { await post(`/v1/deployments/${d.id}/versions`, body); reload(); onChange(); } catch (e) { setErr(msg(e)); }
+  }
+  return (
+    <div className="mb-3 rounded-md border border-zinc-200 p-3 text-sm">
+      <div className="mb-2 flex items-center gap-3">
+        <span className="font-medium">Versions</span>
+        <span className="text-zinc-500">a new checkpoint loads next to the live one; traffic moves when it&apos;s loaded</span>
+        {ckpts === null ? <button className="ml-auto text-ember-500 hover:underline" onClick={loadCkpts}>Update checkpoint…</button> : (
+          <select className={`${inputCls} ml-auto w-72`} defaultValue="" onChange={(e) => e.target.value && swap({ checkpoint_id: e.target.value })}>
+            <option value="">{ckpts.length ? "Serve another promoted checkpoint…" : "No other promoted checkpoints"}</option>
+            {ckpts.filter((c) => c.id !== d.checkpoint_id).map((c) => <option key={c.id} value={c.id}>run {c.run_id.slice(0, 8)} · step {c.step}</option>)}
+          </select>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {(data ?? []).map((v) => (
+          <span key={v.version} className={`rounded-md border px-2 py-1 text-xs ${v.live ? "border-green-300 bg-green-50" : v.current ? "border-amber-300 bg-amber-50" : "border-zinc-200"}`}
+            title={`checkpoint ${v.checkpoint_id.slice(0, 8)} ${v.note}`}>
+            v{v.version}{v.live ? " · live" : v.current ? " · loading" : ""}
+            {!v.live && !v.current && <button className="ml-2 text-ember-500 hover:underline" onClick={() => swap({ rollback_to: v.version })}>roll back</button>}
+          </span>
+        ))}
+      </div>
+      <ErrorNote error={err} />
+    </div>
+  );
+}

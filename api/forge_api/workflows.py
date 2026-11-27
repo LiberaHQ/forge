@@ -188,6 +188,16 @@ def _set(db: Session, wf: Workflow, step: str, **values: Any) -> None:
 def _start_run(db: Session, wf: Workflow, st: dict) -> Run:
     typ = st["type"]
     spec = resolve(st["spec"], wf.state)
+    if str(spec.get("bundle", "")).startswith("version:"):  # pushed code: "version:latest" or "version:3"
+        from .models import ProjectVersion
+
+        want = spec["bundle"].split(":", 1)[1]
+        q = select(ProjectVersion).where(ProjectVersion.project_id == wf.project_id)
+        q = q.order_by(ProjectVersion.version.desc()) if want == "latest" else q.where(ProjectVersion.version == int(want))
+        v = db.scalars(q).first()
+        if v is None:
+            raise WorkflowError(f"step '{st['name']}': no pushed code version {want} (forge project push)")
+        spec["bundle"] = v.bundle
     if typ == "eval" and spec.get("checkpoint_id") and not spec.get("model"):
         ck = db.get(Checkpoint, uuid.UUID(str(spec["checkpoint_id"])))
         if ck is None:

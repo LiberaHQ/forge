@@ -6,6 +6,7 @@ import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import MetricChart from "./MetricChart";
+import { DeploymentVersions } from "./more";
 
 const EXAMPLE_SPEC = {
   model: "Qwen/Qwen3-0.6B",
@@ -375,6 +376,7 @@ export function Deployments({ projectId }: { projectId: string }) {
             </span>
             <Link href={`/projects/${projectId}/conversations`} className="text-ember-500 hover:underline">Conversations →</Link>
           </div>
+          <DeploymentVersions d={d} onChange={reload} />
           <SamplingDefaults d={d} onSaved={reload} />
           <div className="relative">
             <pre className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs text-zinc-200">{curl(d)}</pre>

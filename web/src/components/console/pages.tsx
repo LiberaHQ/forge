@@ -6,6 +6,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
 import { api, del, post, type Checkpoint, type Deployment, type Run } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { OrgSecrets } from "./more";
 import { Datasets, Deployments, Runs, Secrets } from "./ProjectSections";
 
 export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
@@ -35,8 +36,8 @@ export function TrainingPage() {
   const pid = usePid();
   return (
     <>
-      <PageHeader title="Training" sub="Fine-tuning runs (SFT, GRPO and distillation). The worker picks queued runs up and trains them on your GPU." />
-      <Runs projectId={pid} kinds={["sft", "grpo", "distill"]} title="Training runs" />
+      <PageHeader title="Training" sub="Fine-tuning runs (SFT, GRPO, distillation, OPSD and decision models). The worker picks queued runs up and trains them on your GPU." />
+      <Runs projectId={pid} kinds={["sft", "grpo", "distill", "opsd", "decision"]} title="Training runs" />
     </>
   );
 }
@@ -46,17 +47,31 @@ export function EvalsPage() {
   return (
     <>
       <PageHeader title="Evals" sub="Your agent, environment and grader, scored against a base model or a checkpoint." />
-      <Runs projectId={pid} kinds={["eval", "grade"]} title="Eval runs" />
+      <Runs projectId={pid} kinds={["eval", "grade", "judge"]} title="Eval runs" />
     </>
   );
 }
 
 export function DatasetsPage() {
-  return (<><PageHeader title="Datasets" sub="Training and eval data, checked line by line on upload." /><Datasets projectId={usePid()} /></>);
+  const pid = usePid();
+  return (
+    <>
+      <PageHeader title="Datasets" sub="Training and eval data, checked line by line on upload or written by your pipelines." />
+      <div className="space-y-6">
+        <Datasets projectId={pid} />
+        <Runs projectId={pid} kinds={["pipeline"]} title="Pipeline runs" />
+      </div>
+    </>
+  );
 }
 
 export function SecretsPage() {
-  return (<><PageHeader title="Secrets" sub="Encrypted at rest and never shown again. Runs get the ones they need." /><Secrets projectId={usePid()} /></>);
+  return (
+    <>
+      <PageHeader title="Secrets" sub="Encrypted at rest and never shown again. Runs get the ones they need." />
+      <div className="space-y-6"><Secrets projectId={usePid()} /><OrgSecrets /></div>
+    </>
+  );
 }
 
 export function InferencePage() {

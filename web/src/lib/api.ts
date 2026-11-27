@@ -12,7 +12,9 @@ export interface Dataset {
   error: string | null; created_at: string;
 }
 export interface Run {
-  id: string; project_id: string; kind: "sft" | "grpo" | "eval" | "promote" | "grade" | "distill"; spec: Record<string, unknown>;
+  id: string; project_id: string;
+  kind: "sft" | "grpo" | "eval" | "promote" | "grade" | "distill" | "opsd" | "decision" | "judge" | "pipeline";
+  spec: Record<string, unknown>; tags?: string[] | null;
   status: RunStatus; cost_estimate_usd: number | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
   result: Record<string, unknown> | null; // shape depends on kind: evals have scores, promotions a sample reply
@@ -24,11 +26,23 @@ export function evalResult(r: Run): EvalResult | null {
   const x = r.result;
   return (r.kind === "eval" || r.kind === "grade") && x && typeof x.mean_score === "number" ? (x as unknown as EvalResult) : null;
 }
-export interface Score { task_id: string; score: number; error: string | null; explanation: string; seconds: number }
-export interface TraceMessage { role: string; content: string }
+export interface Score {
+  task_id: string; score: number; error: string | null; explanation: string; seconds: number;
+  annotations?: Record<string, unknown> | null;
+}
+export interface ToolCall { id?: string; function: { name: string; arguments: string } }
+export interface TraceMessage { role: string; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
+export interface Span { id: number; parent: number | null; name: string; start: number; seconds?: number; attributes: Record<string, unknown>; error?: string }
+export interface Workflow {
+  id: string; project_id: string; name: string; status: "running" | "waiting" | "succeeded" | "failed" | "cancelled";
+  step_index: number; steps: { name: string; type: string; message?: string; gate?: Record<string, unknown> }[];
+  state: Record<string, { status?: string; run_id?: string; message?: string; checkpoint_id?: string; deployment?: string; result?: Record<string, unknown> }>;
+  error: string | null; tags: string[] | null; created_at: string; finished_at: string | null;
+}
+export const TRAINING_KINDS = ["sft", "grpo", "distill", "opsd", "decision"] as const;
 export interface Trace {
   task_id: string; task: Record<string, unknown>; messages: TraceMessage[]; score: number | null;
-  explanation: string; error: string | null; seconds: number;
+  explanation: string; error: string | null; seconds: number; metadata?: Record<string, unknown>;
   model_calls: { model: string; seconds: number; prompt_tokens: number; completion_tokens: number; error: string | null }[];
 }
 export interface Checkpoint {
@@ -41,6 +55,7 @@ export interface Deployment {
   status: "provisioning" | "ready" | "failed"; error: string | null; created_at: string;
   zdr: boolean; online_eval: Record<string, unknown> | null;
   defaults: Record<string, number> | null;
+  version?: number; live_version?: number | null; tags?: string[] | null;
 }
 export interface Usage { day: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }
 export interface RunEvent { id: number; time: string; level: string; message: string }
