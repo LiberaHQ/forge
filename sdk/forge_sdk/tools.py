@@ -70,6 +70,9 @@ def tools_of(env: Environment) -> dict[str, Callable]:
 
 
 def tool_schemas(env: Environment) -> list[dict]:
+    remote = getattr(env, "remote_tool_schemas", None)
+    if remote is not None:  # a harness on your own servers (forge_sdk.remote)
+        return remote()
     return [
         {
             "type": "function",
@@ -89,6 +92,8 @@ def call_tool(env: Environment, name: str, arguments: dict | str, trace: Trace |
     t0 = time.time()
     try:
         args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments or {})
+        if hasattr(env, "call_remote_tool"):
+            fns = {name: lambda **kw: env.call_remote_tool(name, kw)}
         if name not in fns:
             raise KeyError(f"no tool named {name!r} (have: {', '.join(sorted(fns))})")
         result = fns[name](**args)

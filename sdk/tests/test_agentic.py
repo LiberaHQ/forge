@@ -128,3 +128,45 @@ def test_tool_schema_from_type_hints():
         "properties": {"a": {"type": "integer"}, "b": {"type": "number"}, "note": {"type": "string"}},
         "required": ["a"],
     }
+
+
+def test_byoh_over_http(tmp_path, monkeypatch):
+    """examples/agentic hosted with forge_sdk.remote, used through HttpEnvironment/HttpGrader."""
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from forge_sdk.remote import HttpEnvironment, HttpGrader, make_handler
+
+    data = (EX / "sales.csv").read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    (tmp_path / sha).write_bytes(data)
+    monkeypatch.setenv("FORGE_BLOB_DIR", str(tmp_path))
+    monkeypatch.setenv("HARNESS_KEY", "s3cret")
+    proj = ForgeProject(EX / "forge.yaml")
+    env_e, grader_e = proj.get("environments", "analyst"), proj.get("graders", "number")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(lambda: env_e.make(backend="process"), grader_e.make, "s3cret"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        code = "print(80+150)"
+        model, seen = scripted_model([{"call": "python", "args": {"code": code}}, "February: 230"])
+        from forge_sdk.tools import ToolAgent
+
+        r = run_eval(
+            [{"id": "q", "question": "Units in Feb?", "file": f"blob:{sha}", "answer": 230}],
+            lambda: ToolAgent(model),
+            lambda: HttpEnvironment(url=url, api_key_env="HARNESS_KEY"),
+            lambda: HttpGrader(url=url, api_key_env="HARNESS_KEY"),
+            concurrency=1,
+        )
+        t = r.traces[0]
+        assert t.score == 1.0, (t.error, t.explanation)
+        assert t.metadata["tool_calls"][0]["result"].strip() == "230"
+        assert "python" in [x["function"]["name"] for x in seen[0]["tools"]]
+        monkeypatch.setenv("HARNESS_KEY", "wrong")
+        bad = run_eval([{"id": "q", "question": "?", "file": f"blob:{sha}", "answer": 1}], lambda: ToolAgent(model),
+                       lambda: HttpEnvironment(url=url, api_key_env="HARNESS_KEY", max_retries=0),
+                       lambda: HttpGrader(url=url, api_key_env="HARNESS_KEY", max_retries=0), concurrency=1)
+        assert bad.traces[0].error and "401" in bad.traces[0].error
+    finally:
+        srv.shutdown()
