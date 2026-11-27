@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export function CodeBlock({ code, lang }: { code: string; lang: string }) {
   const [copied, setCopied] = useState(false);
@@ -76,13 +77,17 @@ export function Search({ items }: { items: SearchItem[] }) {
   }, [q, items]);
   return (
     <>
+      <button onClick={() => setOpen(true)} aria-label="Search docs"
+        className="flex items-center gap-2 rounded-xl p-2 text-zinc-500 sm:hidden">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>
+      </button>
       <button onClick={() => setOpen(true)}
-        className="flex w-full max-w-sm items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-left text-sm text-zinc-400 hover:border-zinc-300">
+        className="hidden w-full max-w-sm items-center gap-2 rounded-xl sm:flex border border-zinc-200 bg-white px-3 py-1.5 text-left text-sm text-zinc-400 hover:border-zinc-300">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>
         <span className="flex-1">Search docs…</span>
         <kbd className="rounded border border-zinc-200 px-1.5 font-mono text-[11px]">⌘K</kbd>
       </button>
-      {open && (
+      {open && createPortal(
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/30 px-4 pt-24 backdrop-blur-sm" onClick={() => setOpen(false)}>
           <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the docs"
@@ -100,8 +105,52 @@ export function Search({ items }: { items: SearchItem[] }) {
               ))}
             </ul>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
+  );
+}
+
+export function MobileNav({ groups, current }: { groups: { group: string; pages: { slug: string; title: string }[] }[]; current: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    document.body.style.overflow = open ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [open]);
+  return (
+    <div className="lg:hidden">
+      <button onClick={() => setOpen(true)} aria-label="Open the docs menu" className="rounded-lg p-2 text-zinc-600 hover:bg-zinc-100">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+      </button>
+      {open && createPortal(
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true">
+          <div className="absolute inset-0 bg-zinc-900/30" onClick={() => setOpen(false)} />
+          <nav className="absolute inset-y-0 left-0 w-[85%] max-w-xs overflow-y-auto bg-white px-4 py-5 shadow-2xl">
+            <div className="mb-5 flex items-center justify-between">
+              <span className="font-serif text-[22px]">forge <span className="font-sans text-sm text-zinc-400">docs</span></span>
+              <button onClick={() => setOpen(false)} aria-label="Close the menu" className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100">✕</button>
+            </div>
+            <div className="mb-5 flex gap-4 border-b border-zinc-100 pb-4 text-sm">
+              <Link href="/" onClick={() => setOpen(false)} className="text-zinc-600">Home</Link>
+              <Link href="/docs/rest-api" onClick={() => setOpen(false)} className="text-zinc-600">API</Link>
+              <Link href="/projects" onClick={() => setOpen(false)} className="font-medium text-ember-600">Console</Link>
+            </div>
+            {groups.map(({ group, pages }) => (
+              <div key={group} className="mb-5">
+                <div className="mb-1.5 px-2 text-[13px] font-semibold text-zinc-900">{group}</div>
+                {pages.map((p) => (
+                  <Link key={p.slug} href={`/docs/${p.slug}`} onClick={() => setOpen(false)}
+                    className={`block rounded-lg px-2 py-2 text-[15px] ${p.slug === current ? "bg-ember-50 font-medium text-ember-600" : "text-zinc-600"}`}>
+                    {p.title}
+                  </Link>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </div>,
+        document.body,
+      )}
+    </div>
   );
 }

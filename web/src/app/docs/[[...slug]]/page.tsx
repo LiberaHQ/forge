@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { Search, Toc } from "@/docs/client";
+import { MobileNav, Search, Toc } from "@/docs/client";
 import { allPages } from "@/docs/load";
 import { Markdown, headings } from "@/docs/markdown";
 import { NAV } from "@/docs/nav";
@@ -44,7 +44,10 @@ async function Doc({ params }: Params) {
   return (
     <div className="min-h-screen bg-white text-zinc-900">
       <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-6 px-6">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-3 px-4 sm:gap-6 sm:px-6">
+          <MobileNav current={page.slug} groups={NAV.map(({ group, pages: slugs }) => ({
+            group, pages: slugs.map((s) => ({ slug: s, title: pages.find((x) => x.slug === s)!.title })),
+          }))} />
           <Link href="/docs" className="flex items-center gap-2">
             <svg width="26" height="20" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
               <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
@@ -52,8 +55,8 @@ async function Doc({ params }: Params) {
             <span className="font-serif text-[22px] leading-none">forge</span>
             <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">docs</span>
           </Link>
-          <div className="flex flex-1 justify-center"><Search items={search} /></div>
-          <nav className="flex items-center gap-5 text-sm text-zinc-600">
+          <div className="flex flex-1 justify-end sm:justify-center"><Search items={search} /></div>
+          <nav className="hidden items-center gap-5 text-sm text-zinc-600 sm:flex">
             <Link href="/docs/rest-api" className="hover:text-zinc-900">API</Link>
             <Link href="/" className="hover:text-zinc-900">Home</Link>
             <Link href="/projects" className="rounded-lg bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">Console</Link>
@@ -61,7 +64,7 @@ async function Doc({ params }: Params) {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-[1440px] gap-10 px-6">
+      <div className="mx-auto flex max-w-[1440px] gap-10 px-4 sm:px-6">
         <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 overflow-y-auto py-8 lg:block">
           {NAV.map(({ group, pages: slugs }) => (
             <div key={group} className="mb-6">
@@ -80,10 +83,10 @@ async function Doc({ params }: Params) {
           ))}
         </aside>
 
-        <main className="min-w-0 flex-1 py-10">
+        <main className="min-w-0 flex-1 py-8 sm:py-10">
           <article className="mx-auto max-w-3xl">
             <div className="mb-2 text-sm font-medium text-ember-600">{page.group}</div>
-            <h1 className="text-[34px] font-semibold tracking-tight">{page.title}</h1>
+            <h1 className="text-[28px] font-semibold tracking-tight sm:text-[34px]">{page.title}</h1>
             <p className="mt-2 text-lg text-zinc-500">{page.description}</p>
             <div className="mt-8"><Markdown source={page.body} /></div>
             <div className="mt-16 grid grid-cols-2 gap-4 border-t border-zinc-200 pt-6">
