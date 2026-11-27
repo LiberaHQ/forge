@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import LineChart from "@/components/LineChart";
 import { Card, Empty } from "@/components/ui";
-import { api, type Run, type RunEvent, type Score, type Trace } from "@/lib/api";
+import { api, evalResult, type Run, type RunEvent, type Score, type Trace } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 /** Training loss: stored metrics once the run finishes, live "step N  loss X" log lines before that. */
@@ -35,7 +35,7 @@ export function EvalSection({ run }: { run: Run }) {
   const [open, setOpen] = useState<string | null>(null);
   if (run.kind !== "eval") return null;
   const shown = (scores ?? []).filter((s) => !failedOnly || s.score < 1 || s.error);
-  const r = run.result;
+  const r = evalResult(run);
   return (
     <>
       {r && (

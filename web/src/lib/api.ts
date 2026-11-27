@@ -15,7 +15,14 @@ export interface Run {
   id: string; project_id: string; kind: "sft" | "grpo" | "eval"; spec: Record<string, unknown>;
   status: RunStatus; cost_estimate_usd: number | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
-  result: { mean_score: number; pass_rate: number; tasks: number; errors: number } | null;
+  result: Record<string, unknown> | null; // shape depends on kind: evals have scores, promotions a sample reply
+}
+export interface EvalResult { mean_score: number; pass_rate: number; tasks: number; errors: number }
+
+/** The eval summary of a run, or null for runs that aren't finished evals. */
+export function evalResult(r: Run): EvalResult | null {
+  const x = r.result;
+  return r.kind === "eval" && x && typeof x.mean_score === "number" ? (x as unknown as EvalResult) : null;
 }
 export interface Score { task_id: string; score: number; error: string | null; explanation: string; seconds: number }
 export interface TraceMessage { role: string; content: string }

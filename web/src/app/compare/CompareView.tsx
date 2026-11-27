@@ -4,12 +4,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { ScoreBadge } from "@/components/RunSections";
 import { Card, Crumbs, Empty, ErrorNote, inputCls } from "@/components/ui";
-import { api, type Project, type Run, type Score, type Trace } from "@/lib/api";
+import { api, evalResult, type Project, type Run, type Score, type Trace } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 function label(r: Run) {
   const target = r.spec.checkpoint_id ? `checkpoint ${String(r.spec.checkpoint_id).slice(0, 8)}` : String(r.spec.model);
-  const score = r.result ? ` · ${r.result.mean_score.toFixed(3)}` : "";
+  const res = evalResult(r);
+  const score = res ? ` · ${res.mean_score.toFixed(3)}` : "";
   return `${r.id.slice(0, 8)} · ${target} · ${String(r.spec.dataset)}${score}`;
 }
 
@@ -70,10 +71,10 @@ export default function CompareView() {
           </label>
         ))}
       </div>
-      {runA?.result && runB?.result && (
+      {runA && runB && evalResult(runA) && evalResult(runB) && (
         <div className="grid gap-4 sm:grid-cols-3">
-          <Delta label="Mean score" a={runA.result.mean_score} b={runB.result.mean_score} fmt={(v) => v.toFixed(3)} />
-          <Delta label="Pass rate" a={runA.result.pass_rate} b={runB.result.pass_rate} fmt={(v) => `${(v * 100).toFixed(1)}%`} />
+          <Delta label="Mean score" a={evalResult(runA)!.mean_score} b={evalResult(runB)!.mean_score} fmt={(v) => v.toFixed(3)} />
+          <Delta label="Pass rate" a={evalResult(runA)!.pass_rate} b={evalResult(runB)!.pass_rate} fmt={(v) => `${(v * 100).toFixed(1)}%`} />
           <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
             <div className="text-xs uppercase text-zinc-500">Per task</div>
             <div className="mt-1 text-sm"><b className="tabular-nums">{better}</b> better · <b className="tabular-nums">{worse}</b> worse ·{" "}

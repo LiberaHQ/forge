@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
-import { api, del, getCreds, post, put, type Deployment, type Usage, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
+import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 const EXAMPLE_SPEC = {
@@ -104,7 +104,7 @@ function Runs({ projectId }: { projectId: string }) {
                     {r.spec.checkpoint_id ? `ckpt ${String(r.spec.checkpoint_id).slice(0, 8)}` : String(r.spec.model ?? "—")}
                   </td>
                   <td><Badge status={r.status} /></td>
-                  <td className="font-mono">{r.result ? r.result.mean_score.toFixed(3) : "—"}</td>
+                  <td className="font-mono">{evalResult(r)?.mean_score.toFixed(3) ?? "—"}</td>
                   <td>{duration(r.started_at, r.finished_at)}</td>
                   <td className="text-zinc-500">{ago(r.created_at)}</td>
                 </tr>
