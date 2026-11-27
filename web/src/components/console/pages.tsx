@@ -1,0 +1,234 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
+import { api, del, post, type Checkpoint, type Deployment, type Run } from "@/lib/api";
+import { useApi } from "@/lib/hooks";
+import { Datasets, Deployments, Runs, Secrets } from "./ProjectSections";
+
+export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="mb-7 flex items-end justify-between gap-6">
+      <div>
+        <h1 className="text-[26px] font-semibold tracking-tight">{title}</h1>
+        {sub && <p className="mt-1 text-[15px] text-zinc-500">{sub}</p>}
+      </div>
+      {actions}
+    </div>
+  );
+}
+
+function usePid() {
+  return useParams<{ id: string }>().id;
+}
+
+export function ProjectHome() {
+  const pid = usePid();
+  const router = useRouter();
+  useEffect(() => { router.replace(`/projects/${pid}/training`); }, [pid, router]);
+  return null;
+}
+
+export function TrainingPage() {
+  const pid = usePid();
+  return (
+    <>
+      <PageHeader title="Training" sub="Fine-tuning runs (SFT and GRPO). The worker picks queued runs up and trains them on your GPU." />
+      <Runs projectId={pid} kinds={["sft", "grpo"]} title="Training runs" />
+    </>
+  );
+}
+
+export function EvalsPage() {
+  const pid = usePid();
+  return (
+    <>
+      <PageHeader title="Evals" sub="Your agent, environment and grader, scored against a base model or a checkpoint." />
+      <Runs projectId={pid} kinds={["eval"]} title="Eval runs" />
+    </>
+  );
+}
+
+export function DatasetsPage() {
+  return (<><PageHeader title="Datasets" sub="Training and eval data, checked line by line on upload." /><Datasets projectId={usePid()} /></>);
+}
+
+export function SecretsPage() {
+  return (<><PageHeader title="Secrets" sub="Encrypted at rest and never shown again. Runs get the ones they need." /><Secrets projectId={usePid()} /></>);
+}
+
+export function InferencePage() {
+  return (<><PageHeader title="Inference" sub="Promoted checkpoints served behind the OpenAI-compatible gateway." /><Deployments projectId={usePid()} /></>);
+}
+
+/* ------------------------------------------------------------------ Models */
+
+export function ModelsPage() {
+  const pid = usePid();
+  const { data: runs } = useApi<Run[]>(`/v1/projects/${pid}/runs`);
+  const trained = (runs ?? []).filter((r) => (r.kind === "sft" || r.kind === "grpo") && r.status === "succeeded");
+  const [cks, setCks] = useState<Record<string, Checkpoint[]>>({});
+  const [msg, setMsg] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    trained.forEach((r) => api<Checkpoint[]>(`/v1/runs/${r.id}/checkpoints`).then((c) =>
+      setCks((m) => ({ ...m, [r.id]: c.filter((x) => x.r2_prefix.startsWith("runs/")) }))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runs, tick]);
+
+  async function promote(c: Checkpoint) {
+    try { await post(`/v1/checkpoints/${c.id}/promote`); setMsg("Promotion queued: the worker test-loads it on the GPU."); setTick((t) => t + 1); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+  async function deploy(c: Checkpoint) {
+    const name = prompt("Deployment name (clients call it as <project>/<name>):");
+    if (!name) return;
+    try { const d = await post<Deployment>(`/v1/projects/${pid}/deployments`, { name, checkpoint_id: c.id }); setMsg(`Deployed as ${d.model}.`); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+
+  return (
+    <>
+      <PageHeader title="Models" sub="Finished checkpoints of your training runs. Promote one to make it deployable." />
+      <ErrorNote error={msg} />
+      <Card title="Checkpoints">
+        {runs === null ? <Empty>Loading…</Empty> : trained.length === 0 ? <Empty>No finished training runs yet.</Empty> : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500">
+              <tr><th className="pb-2">Checkpoint</th><th>Run</th><th>Base</th><th>Metrics</th><th>Status</th><th /></tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {trained.flatMap((r) => (cks[r.id] ?? []).map((c) => (
+                <tr key={c.id}>
+                  <td className="py-2.5 font-mono">{c.id.slice(0, 8)} <span className="text-zinc-400">@{c.step}</span></td>
+                  <td><Link href={`/runs/${r.id}`} className="font-mono text-ember-500 hover:underline">{r.kind}@{r.id.slice(0, 8)}</Link></td>
+                  <td className="text-zinc-600">{String(r.spec.model)}</td>
+                  <td className="font-mono text-xs text-zinc-600">
+                    {Object.entries(c.metrics).filter(([k]) => k.startsWith("last_") || k === "runtime_min")
+                      .map(([k, v]) => `${k.replace("last_", "")} ${typeof v === "number" ? v.toFixed(2) : v}`).join(" · ")}
+                  </td>
+                  <td><Badge status={c.promotion_status === "available" ? "available" : c.promotion_status === "none" ? "not promoted" : c.promotion_status} /></td>
+                  <td className="text-right">
+                    {c.promotion_status === "available"
+                      ? <button className="text-sm font-medium hover:underline" onClick={() => deploy(c)}>Deploy…</button>
+                      : c.promotion_status === "pending" ? <span className="text-sm text-zinc-500">promoting…</span>
+                      : <button className="text-sm font-medium hover:underline" onClick={() => promote(c)}>Promote</button>}
+                  </td>
+                </tr>
+              )))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </>
+  );
+}
+
+/* ----------------------------------------------------------------- Routers */
+
+interface RouterRow { id: string; name: string; model: string; targets: { deployment: string; weight: number }[];
+  shadow: string | null; shadow_fraction: number; rate_limit_rpm: number | null; created_at: string }
+
+export function RoutersPage() {
+  const pid = usePid();
+  const { data: routers, error, reload } = useApi<RouterRow[]>(`/v1/projects/${pid}/routers`);
+  const { data: deps } = useApi<Deployment[]>(`/v1/projects/${pid}/deployments`);
+  const [editing, setEditing] = useState<RouterRow | "new" | null>(null);
+  return (
+    <>
+      <PageHeader title="Routers" sub="One stable model name over several deployments: weighted splits, shadow traffic and rate limits."
+        actions={<Button onClick={() => setEditing("new")}>New router</Button>} />
+      <ErrorNote error={error} />
+      {editing && <RouterForm pid={pid} deps={deps ?? []} initial={editing === "new" ? null : editing}
+        onDone={() => { setEditing(null); reload(); }} />}
+      <div className="space-y-4">
+        {routers?.length === 0 && !editing && <Card><Empty>No routers yet.</Empty></Card>}
+        {routers?.map((r) => (
+          <Card key={r.id} title={<span className="font-mono">{r.model}</span>} actions={
+            <div className="flex gap-3 text-sm">
+              <Link href={`/playground?model=${encodeURIComponent(r.model)}`} className="font-medium hover:underline">Try it</Link>
+              <button className="hover:underline" onClick={() => setEditing(r)}>Edit</button>
+              <button className="text-red-600 hover:underline" onClick={async () => { if (confirm(`Delete router ${r.model}?`)) { await del(`/v1/routers/${r.id}`); reload(); } }}>Delete</button>
+            </div>}>
+            <div className="space-y-2">
+              {r.targets.map((t) => {
+                const total = r.targets.reduce((a, x) => a + x.weight, 0);
+                const pct = Math.round((t.weight / total) * 100);
+                return (
+                  <div key={t.deployment} className="flex items-center gap-3 text-sm">
+                    <span className="w-40 font-mono">{t.deployment}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-ember-500" style={{ width: `${pct}%` }} /></div>
+                    <span className="w-12 text-right font-mono tabular-nums">{pct}%</span>
+                  </div>
+                );
+              })}
+              <p className="pt-1 text-xs text-zinc-500">
+                {r.shadow ? `Shadow: ${Math.round(r.shadow_fraction * 100)}% of requests copied to ${r.shadow}. ` : ""}
+                {r.rate_limit_rpm ? `Limit: ${r.rate_limit_rpm} requests/min per API key.` : "No rate limit."}
+              </p>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function RouterForm({ pid, deps, initial, onDone }: { pid: string; deps: Deployment[]; initial: RouterRow | null; onDone: () => void }) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [weights, setWeights] = useState<Record<string, number>>(
+    Object.fromEntries(deps.map((d) => [d.name, initial?.targets.find((t) => t.deployment === d.name)?.weight ?? 0])));
+  const [shadow, setShadow] = useState(initial?.shadow ?? "");
+  const [fraction, setFraction] = useState(initial?.shadow_fraction ?? 0.1);
+  const [limit, setLimit] = useState(initial?.rate_limit_rpm ? String(initial.rate_limit_rpm) : "");
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const body = {
+      name, targets: Object.entries(weights).filter(([, w]) => w > 0).map(([deployment, weight]) => ({ deployment, weight })),
+      shadow: shadow || null, shadow_fraction: shadow ? fraction : 0, rate_limit_rpm: limit ? Number(limit) : null,
+    };
+    try {
+      if (initial) await api(`/v1/routers/${initial.id}`, { method: "PUT", body: JSON.stringify(body) });
+      else await post(`/v1/projects/${pid}/routers`, body);
+      onDone();
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+  }
+
+  return (
+    <div className="mb-6"><Card title={initial ? `Edit ${initial.name}` : "New router"}>
+      <form onSubmit={save} className="space-y-4">
+        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="name, e.g. chat" required />
+        <div>
+          <div className="mb-2 text-xs uppercase text-zinc-500">Traffic weights</div>
+          {deps.length === 0 && <p className="text-sm text-zinc-500">Deploy something first.</p>}
+          {deps.map((d) => (
+            <label key={d.name} className="mb-2 flex items-center gap-3 text-sm">
+              <span className="w-40 font-mono">{d.name}</span>
+              <input type="range" min={0} max={100} value={weights[d.name] ?? 0} className="flex-1 accent-[#d9541e]"
+                onChange={(e) => setWeights((w) => ({ ...w, [d.name]: Number(e.target.value) }))} />
+              <span className="w-10 text-right font-mono">{weights[d.name] ?? 0}</span>
+            </label>
+          ))}
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <label className="space-y-1 text-sm"><span className="text-xs uppercase text-zinc-500">Shadow deployment</span>
+            <select className={inputCls} value={shadow} onChange={(e) => setShadow(e.target.value)}>
+              <option value="">None</option>{deps.map((d) => <option key={d.name}>{d.name}</option>)}
+            </select></label>
+          <label className="space-y-1 text-sm"><span className="text-xs uppercase text-zinc-500">Shadow share {Math.round(fraction * 100)}%</span>
+            <input type="range" min={0} max={1} step={0.05} value={fraction} disabled={!shadow} className="w-full accent-[#d9541e]"
+              onChange={(e) => setFraction(Number(e.target.value))} /></label>
+          <label className="space-y-1 text-sm"><span className="text-xs uppercase text-zinc-500">Requests / min per key</span>
+            <input className={inputCls} type="number" min={1} value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="no limit" /></label>
+        </div>
+        <ErrorNote error={error} />
+        <div className="flex gap-2"><Button type="submit">Save</Button><Button variant="ghost" onClick={onDone}>Cancel</Button></div>
+      </form>
+    </Card></div>
+  );
+}

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
-import { post, type Project } from "@/lib/api";
+import { del, post, type Project } from "@/lib/api";
+import { PageHeader } from "@/components/console/pages";
 import { useApi } from "@/lib/hooks";
 
 export default function ProjectsPage() {
@@ -25,20 +26,27 @@ export default function ProjectsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Projects</h1>
+      <PageHeader title="Projects" sub="Each project holds its datasets, runs, checkpoints, deployments and secrets." />
       <ErrorNote error={error} />
       <Card title="All projects">
         {projects === null ? <Empty>Loading…</Empty> : projects.length === 0 ? (
           <Empty>No projects yet. Create one below.</Empty>
         ) : (
-          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+          <ul className="divide-y divide-zinc-100">
             {projects.map((p) => (
               <li key={p.id}>
-                <Link href={`/projects/${p.id}`}
-                  className="flex items-center justify-between py-3 hover:text-zinc-500">
-                  <span className="font-medium">{p.name}</span>
-                  <span className="text-sm text-zinc-500">created {ago(p.created_at)}</span>
-                </Link>
+                <div className="flex items-center justify-between py-3">
+                  <Link href={`/projects/${p.id}/training`} className="font-medium hover:text-ember-500">{p.name}</Link>
+                  <span className="flex items-center gap-4 text-sm text-zinc-500">
+                    <span className="font-mono text-xs text-zinc-400">prj_{p.id.replace(/-/g, "").slice(0, 12)}</span>
+                    created {ago(p.created_at)}
+                    <button className="text-red-600 hover:underline" onClick={async () => {
+                      if (confirm(`Delete project "${p.name}" with all its runs, datasets, deployments and secrets?`)) {
+                        await del(`/v1/projects/${p.id}`); reload();
+                      }
+                    }}>Delete</button>
+                  </span>
+                </div>
               </li>
             ))}
           </ul>

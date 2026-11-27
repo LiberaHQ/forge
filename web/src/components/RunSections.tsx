@@ -1,32 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import LineChart from "@/components/LineChart";
+import { useEffect, useState } from "react";
 import { Card, Empty } from "@/components/ui";
-import { api, evalResult, type Run, type RunEvent, type Score, type Trace } from "@/lib/api";
+import { api, evalResult, type Run, type Score, type Trace } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-
-/** Training loss: stored metrics once the run finishes, live "step N  loss X" log lines before that. */
-export function LossSection({ run, events }: { run: Run; events: RunEvent[] }) {
-  const done = !["queued", "provisioning", "running"].includes(run.status);
-  const { data: metrics } = useApi<{ step: number; loss?: number }[]>(done ? `/v1/runs/${run.id}/metrics` : null);
-  const points = useMemo(() => {
-    const stored = (metrics ?? []).filter((m) => typeof m.loss === "number").map((m) => ({ x: m.step, y: m.loss! }));
-    if (stored.length) return stored;
-    return events.flatMap((e) => {
-      const m = e.message.match(/^step (\d+)\s+loss ([\d.]+)/);
-      return m ? [{ x: Number(m[1]), y: Number(m[2]) }] : [];
-    });
-  }, [metrics, events]);
-  if (run.kind === "eval") return null;
-  return (
-    <Card title="Loss">
-      {points.length ? <LineChart points={points} title="Training loss" xLabel="step" yLabel="loss" />
-        : <Empty>No loss logged yet.</Empty>}
-    </Card>
-  );
-}
 
 export function EvalSection({ run }: { run: Run }) {
   const done = run.status === "succeeded";

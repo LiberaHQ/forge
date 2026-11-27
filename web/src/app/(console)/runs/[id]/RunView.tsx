@@ -1,21 +1,27 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration } from "@/components/ui";
-import { api, post, type Checkpoint, type Project, type Run, type RunEvent } from "@/lib/api";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Badge, Button, Card, Empty, ErrorNote, ago, duration } from "@/components/ui";
+import MetricChart from "@/components/console/MetricChart";
+import { rememberProject } from "@/lib/project";
+import { api, evalResult, post, type Checkpoint, type Run, type RunEvent } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-import { EvalSection, LossSection } from "@/components/RunSections";
+import { EvalSection } from "@/components/RunSections";
 
 const ACTIVE = new Set(["queued", "provisioning", "running"]);
 
 export default function RunView() {
   const { id } = useParams<{ id: string }>();
   const { data: run, error, reload } = useApi<Run>(`/v1/runs/${id}`, 5000);
-  const { data: project } = useApi<Project>(run ? `/v1/projects/${run.project_id}` : null);
   const { data: checkpoints } = useApi<Checkpoint[]>(`/v1/runs/${id}/checkpoints`, 10000);
+  const { data: siblings } = useApi<Run[]>(run ? `/v1/projects/${run.project_id}/runs` : null);
   const events = useEvents(id, run ? ACTIVE.has(run.status) : true);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [showSpec, setShowSpec] = useState(false);
+
+  useEffect(() => { if (run) rememberProject(run.project_id); }, [run]);
 
   async function cancel() {
     if (!confirm("Cancel this run?")) return;
@@ -27,73 +33,170 @@ export default function RunView() {
     }
   }
 
+  if (!run) return <ErrorNote error={error} />;
+  const spec = run.spec as Record<string, unknown>;
+  const model = String(spec.model ?? "model").split("/").pop()!.toLowerCase();
+  const name = run.kind === "eval" ? `${model}-eval` : `${model}-${run.kind}`;
+  const prefix = run.kind === "eval" ? "eval" : run.kind === "promote" ? "promote" : "train";
+  const tags = Array.from(new Set([spec.agent, spec.env, spec.grader, spec.dataset,
+    spec.checkpoint_id ? `ckpt ${String(spec.checkpoint_id).slice(0, 8)}` : null].filter(Boolean).map(String)));
+  const followUp = (siblings ?? []).find((r) => r.kind === "eval" && r.spec.source_run === run.id);
+
   return (
     <div className="space-y-6">
-      <Crumbs items={[
-        { href: "/projects", label: "Projects" },
-        { href: run ? `/projects/${run.project_id}` : undefined, label: project?.name ?? "…" },
-        { label: `run ${id.slice(0, 8)}` },
-      ]} />
-      <ErrorNote error={error} />
-      {run && (
-        <>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <h1 className="font-mono text-2xl font-semibold">{id.slice(0, 8)}</h1>
-              <Badge status={run.status} />
+      <div className="flex items-start justify-between gap-6">
+        <div>
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h1 className="text-[28px] font-semibold tracking-tight">{name}</h1>
+            <span className="font-mono text-[15px] text-zinc-500">{prefix}_{run.id.replace(/-/g, "").slice(0, 12)}</span>
+            <Badge status={run.status} />
+          </div>
+          {tags.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 text-[15px] text-zinc-500">
+              {tags.map((t, i) => <span key={t} className="flex items-center gap-3">{i > 0 && <span className="text-zinc-300">·</span>}{t}</span>)}
             </div>
-            {ACTIVE.has(run.status) && <Button variant="danger" onClick={cancel}>Cancel run</Button>}
-          </div>
-          <ErrorNote error={cancelError ?? run.error} />
-          <div className="grid gap-4 sm:grid-cols-4">
-            <Stat label="Kind" value={run.kind} />
-            <Stat label="Model" value={String(run.spec.model ?? "—")} />
-            <Stat label="Duration" value={duration(run.started_at, run.finished_at)} />
-            <Stat label="Est. cost" value={run.cost_estimate_usd != null ? `$${run.cost_estimate_usd.toFixed(2)}` : "—"} />
-          </div>
-          <EvalSection run={run} />
-          <LossSection run={run} events={events} />
-          <Card title="Logs">
-            {events.length === 0 ? <Empty>No events yet.</Empty> : (
-              <pre className="max-h-96 overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-200">
-                {events.map((e) => (
-                  <div key={e.id} className={e.level === "error" ? "text-red-400" : e.level === "warning" ? "text-amber-300" : ""}>
-                    <span className="text-zinc-500">{new Date(e.time).toLocaleTimeString()}</span> {e.message}
-                  </div>
-                ))}
-              </pre>
-            )}
-          </Card>
-          <Card title="Checkpoints">
-            {!checkpoints || checkpoints.length === 0 ? <Empty>No checkpoints yet.</Empty> : (
-              <table className="w-full text-sm">
-                <thead className="text-left text-xs uppercase text-zinc-500">
-                  <tr><th className="pb-2">Step</th><th>Metrics</th><th>Location</th><th>Saved</th><th /></tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                  {checkpoints.map((c) => (
-                    <tr key={c.id}>
-                      <td className="py-2 font-mono">{c.step}{c.promoted && " ★"}</td>
-                      <td className="font-mono text-xs">
-                        {Object.entries(c.metrics).map(([k, v]) => `${k}=${typeof v === "number" ? v.toFixed(3) : v}`).join("  ")}
-                      </td>
-                      <td className="font-mono text-xs text-zinc-500">{c.r2_prefix}</td>
-                      <td className="text-zinc-500">{ago(c.created_at)}</td>
-                      <td className="text-right"><CheckpointActions c={c} projectId={run.project_id} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </Card>
-          <Card title="Spec">
-            <pre className="overflow-auto rounded-md bg-zinc-100 p-3 font-mono text-xs dark:bg-zinc-950">
-              {JSON.stringify(run.spec, null, 2)}
-            </pre>
-          </Card>
-        </>
-      )}
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-3 text-sm text-zinc-500">
+          <span>{duration(run.started_at, run.finished_at)}</span>
+          {run.cost_estimate_usd != null && <span>· ${run.cost_estimate_usd.toFixed(2)}</span>}
+          {ACTIVE.has(run.status) && <Button variant="danger" onClick={cancel}>Cancel run</Button>}
+        </div>
+      </div>
+      <ErrorNote error={cancelError ?? run.error} />
+
+      {(run.kind === "sft" || run.kind === "grpo") && <TrainingView run={run} events={events} followUp={followUp} />}
+      <EvalSection run={run} />
+
+      <Card title="Checkpoints">
+        {!checkpoints || checkpoints.length === 0 ? <Empty>No checkpoints yet.</Empty> : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500">
+              <tr><th className="pb-2">Step</th><th>Metrics</th><th>Location</th><th>Saved</th><th /></tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {checkpoints.map((c) => (
+                <tr key={c.id}>
+                  <td className="py-2 font-mono">{c.step}{c.promoted && " ★"}</td>
+                  <td className="font-mono text-xs">
+                    {Object.entries(c.metrics).map(([k, v]) => `${k}=${typeof v === "number" ? v.toFixed(3) : v}`).join("  ")}
+                  </td>
+                  <td className="max-w-xs truncate font-mono text-xs text-zinc-500" title={c.r2_prefix}>{c.r2_prefix}</td>
+                  <td className="text-zinc-500">{ago(c.created_at)}</td>
+                  <td className="text-right"><CheckpointActions c={c} projectId={run.project_id} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      <Card title="Logs" actions={<button className="text-sm text-zinc-500 hover:underline" onClick={() => setShowSpec((v) => !v)}>{showSpec ? "Hide spec" : "Show spec"}</button>}>
+        {showSpec && <pre className="mb-4 overflow-auto rounded-lg bg-zinc-100 p-3 font-mono text-xs">{JSON.stringify(run.spec, null, 2)}</pre>}
+        {events.length === 0 ? <Empty>No events yet.</Empty> : (
+          <pre className="max-h-96 overflow-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs leading-5 text-zinc-200">
+            {events.map((e) => (
+              <div key={e.id} className={e.level === "error" ? "text-red-400" : e.level === "warning" ? "text-amber-300" : ""}>
+                <span className="text-zinc-500">{new Date(e.time).toLocaleTimeString()}</span> {e.message}
+              </div>
+            ))}
+          </pre>
+        )}
+      </Card>
     </div>
+  );
+}
+
+type MetricRow = Record<string, number> & { step: number };
+const TRAIN = "#d9541e", EVAL = "#2a5fd8";
+
+/** Chart + step table for training runs: stored metrics when finished, live log lines while running. */
+function TrainingView({ run, events, followUp }: { run: Run; events: RunEvent[]; followUp?: Run }) {
+  const done = !ACTIVE.has(run.status);
+  const { data: stored } = useApi<MetricRow[]>(done ? `/v1/runs/${run.id}/metrics` : null);
+  const key = run.kind === "grpo" ? "reward" : "loss";
+  const label = run.kind === "grpo" ? String(run.spec.grader ?? "reward") : "loss";
+  const [open, setOpen] = useState<string | null>(null);
+
+  const rows: MetricRow[] = useMemo(() => {
+    const fromStore = (stored ?? []).filter((m) => typeof m[key] === "number");
+    if (fromStore.length) return fromStore;
+    return events.flatMap((e) => {  // live: "step 25  loss 3.410  ..." log lines
+      const m = e.message.match(/^step (\d+)\s+(.*)$/);
+      if (!m) return [];
+      const row: MetricRow = { step: Number(m[1]) } as MetricRow;
+      for (const [, k, v] of m[2].matchAll(/([a-z_]+) ([-\d.e]+)/g)) row[k] = Number(v);
+      return typeof row[key] === "number" ? [row] : [];
+    });
+  }, [stored, events, key]);
+
+  const evalScore = followUp ? evalResult(followUp)?.mean_score : undefined;
+  const last = rows.at(-1)?.step ?? 0;
+  const series = [{ name: `train ${label}`, color: TRAIN, points: rows.map((r) => ({ x: r.step, y: r[key] })) }];
+  if (evalScore != null && key === "reward") series.push({ name: `eval ${label}`, color: EVAL, points: [{ x: last, y: evalScore }] });
+
+  const cols = ([[key, label], ["learning_rate", "lr"], ["grad_norm", "grad norm"],
+    run.kind === "grpo" ? ["completions/mean_length", "answer len"] : ["num_tokens", "tokens"]] as const)
+    .filter(([k]) => rows.some((r) => typeof r[k] === "number"));
+  const fmt = (k: string, v: number | undefined) => v == null ? "—"
+    : k === "learning_rate" ? v.toExponential(1) : k === "num_tokens" ? Math.round(v).toLocaleString()
+    : k.includes("length") ? v.toFixed(0) : v.toFixed(3);
+
+  return (
+    <>
+      {rows.length > 1 ? <MetricChart title={`${label} by step`} series={series} />
+        : <Card title={`${label} by step`}><Empty>No {label} logged yet.</Empty></Card>}
+      <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+        <table className="w-full text-[14px]">
+          <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
+            <tr>
+              <th className="px-5 py-3 text-left font-medium">Step</th>
+              {cols.map(([k, l]) => <th key={k} className="px-5 py-3 text-right font-medium">{l}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-100">
+            {followUp && (
+              <tr className="hover:bg-zinc-50">
+                <td className="px-5 py-3">
+                  <Link href={`/runs/${followUp.id}`} className="font-mono text-[15px] text-[#2a5fd8] hover:underline">eval@{last}</Link>
+                  <div className="text-xs text-zinc-500">{evalResult(followUp)?.tasks ?? "…"} tasks · {followUp.status}</div>
+                </td>
+                <td className="px-5 py-3 text-right font-mono">{evalScore?.toFixed(3) ?? "—"}</td>
+                {cols.slice(1).map(([k]) => <td key={k} className="px-5 py-3 text-right text-zinc-400">—</td>)}
+              </tr>
+            )}
+            {[...rows].reverse().map((r) => {
+              const k = String(r.step);
+              return (
+                <Fragment key={k}>
+                  <tr className="cursor-pointer hover:bg-zinc-50" onClick={() => setOpen(open === k ? null : k)}>
+                    <td className="px-5 py-3">
+                      <span className="flex items-center gap-2">
+                        <span className={`text-zinc-400 transition ${open === k ? "rotate-90" : ""}`}>›</span>
+                        <span className="font-mono text-[15px] text-ember-500">train@{r.step}</span>
+                      </span>
+                    </td>
+                    {cols.map(([c]) => <td key={c} className="px-5 py-3 text-right font-mono tabular-nums">{fmt(c, r[c])}</td>)}
+                  </tr>
+                  {open === k && (
+                    <tr className="bg-zinc-50">
+                      <td colSpan={cols.length + 1} className="px-5 py-3">
+                        <div className="grid grid-cols-2 gap-x-8 gap-y-1 font-mono text-xs sm:grid-cols-3">
+                          {Object.entries(r).map(([mk, mv]) => (
+                            <div key={mk} className="flex justify-between gap-3"><span className="text-zinc-500">{mk}</span>
+                              <span>{typeof mv === "number" ? (Math.abs(mv) < 0.01 && mv !== 0 ? mv.toExponential(2) : +mv.toFixed(4)) : String(mv)}</span></div>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+    </>
   );
 }
 
@@ -122,15 +225,6 @@ function CheckpointActions({ c, projectId }: { c: Checkpoint; projectId: string 
         : <button className="font-medium hover:underline" onClick={promote}>{state === "failed" ? "Retry promote" : "Promote"}</button>}
       {(msg || c.promotion_error) && <span className="block text-zinc-500">{msg ?? c.promotion_error}</span>}
     </span>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="text-xs uppercase text-zinc-500">{label}</div>
-      <div className="mt-1 truncate font-medium" title={value}>{value}</div>
-    </div>
   );
 }
 

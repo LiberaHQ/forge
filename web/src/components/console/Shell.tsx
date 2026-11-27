@@ -1,0 +1,187 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, clearCreds, getCreds, type Me, type Project } from "@/lib/api";
+import { rememberProject, setLocal, useLastProject, useLocal } from "@/lib/project";
+import { Icons } from "./icons";
+
+type NavItem = { label: string; href: (pid: string) => string; icon: keyof typeof Icons; match: RegExp; external?: boolean };
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "Runs", items: [
+    { label: "Training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },
+    { label: "Evals", href: (p) => `/projects/${p}/evals`, icon: "evals", match: /\/evals$/ },
+  ] },
+  { group: "Project", items: [
+    { label: "Datasets", href: (p) => `/projects/${p}/datasets`, icon: "datasets", match: /\/datasets$/ },
+    { label: "Models", href: (p) => `/projects/${p}/models`, icon: "models", match: /\/models$/ },
+    { label: "Secrets", href: (p) => `/projects/${p}/secrets`, icon: "secrets", match: /\/secrets$/ },
+  ] },
+  { group: "Deployments", items: [
+    { label: "Inference", href: (p) => `/projects/${p}/inference`, icon: "inference", match: /\/inference$/ },
+    { label: "Routers", href: (p) => `/projects/${p}/routers`, icon: "routers", match: /\/routers$/ },
+  ] },
+  { group: "Analysis", items: [
+    { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },
+    { label: "Compare", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
+  ] },
+];
+
+function projectFromPath(path: string): string | null {
+  return path.match(/^\/projects\/([0-9a-f-]{36})/)?.[1] ?? null;
+}
+
+export default function Shell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [me, setMe] = useState<Me | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const remembered = useLastProject();
+  const collapsed = useLocal("forge.sidebar") === "collapsed";
+  const isLogin = pathname === "/login";
+
+  useEffect(() => {
+    if (isLogin) return;
+    if (!getCreds().key) { router.replace("/login"); return; }
+    api<Me>("/v1/me").then(setMe).catch(() => router.replace("/login"));
+    api<Project[]>("/v1/projects").then(setProjects).catch(() => setProjects([]));
+  }, [isLogin, router, pathname]);
+
+  const fromPath = projectFromPath(pathname);
+  useEffect(() => { if (fromPath) rememberProject(fromPath); }, [fromPath]);
+  const pid = fromPath ?? (projects.some((p) => p.id === remembered) ? remembered : projects[0]?.id) ?? null;
+  const project = projects.find((p) => p.id === pid);
+
+  if (isLogin) return <main className="flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16">{children}</main>;
+
+  function toggle() {
+    setLocal("forge.sidebar", collapsed ? "open" : "collapsed");
+  }
+
+  return (
+    <div className="flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
+      <aside className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 transition-[width] ${collapsed ? "w-[68px]" : "w-60"}`}>
+        <div className="flex h-16 items-center justify-between border-b border-zinc-200 px-4">
+          <Link href="/" aria-label="forge home" className="flex items-center gap-2">
+            <svg width="28" height="22" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
+              <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
+            </svg>
+            {!collapsed && <span className="font-serif text-[22px] leading-none">forge</span>}
+          </Link>
+          {!collapsed && (
+            <button onClick={toggle} title="Collapse sidebar" className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700">
+              <Icons.panel />
+            </button>
+          )}
+        </div>
+        <nav className="flex-1 overflow-y-auto px-3 py-4">
+          {collapsed && (
+            <button onClick={toggle} title="Expand sidebar" className="mb-3 flex w-full justify-center rounded-lg py-2 text-zinc-400 hover:bg-zinc-100">
+              <Icons.panel />
+            </button>
+          )}
+          {NAV.map(({ group, items }) => (
+            <div key={group} className="mb-5">
+              {!collapsed && <div className="mb-1.5 px-3 text-[13px] font-semibold text-zinc-700">{group}</div>}
+              {items.map((it) => {
+                const Icon = Icons[it.icon];
+                const active = it.match.test(pathname);
+                const disabled = !pid && it.href("x").includes("/projects/");
+                return (
+                  <Link key={it.label} href={disabled ? "/projects" : it.href(pid ?? "")} title={it.label}
+                    className={`mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] transition ${
+                      active ? "bg-ember-50 font-medium text-ember-500" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                    } ${collapsed ? "justify-center px-0" : ""}`}>
+                    <Icon className={active ? "text-ember-500" : "text-zinc-500"} />
+                    {!collapsed && it.label}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <a href={`${getCreds().url}/docs`} target="_blank" rel="noreferrer"
+          className={`flex items-center gap-3 border-t border-zinc-200 px-6 py-4 text-[14px] text-zinc-600 hover:text-zinc-900 ${collapsed ? "justify-center px-0" : ""}`}>
+          <Icons.docs className="text-zinc-500" />
+          {!collapsed && <><span className="flex-1">Documentation</span><Icons.external width={15} height={15} className="text-zinc-400" /></>}
+        </a>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-zinc-200 bg-zinc-50/90 px-8 backdrop-blur">
+          <Icons.building className="text-zinc-500" />
+          <span className="text-[15px] font-semibold">{me?.org_name ?? "…"}</span>
+          <span className="text-zinc-300">/</span>
+          <ProjectSwitcher projects={projects} current={project} />
+          {project && <span className="hidden font-mono text-[13px] text-zinc-400 sm:inline">prj_{project.id.replace(/-/g, "").slice(0, 12)}</span>}
+          <div className="ml-auto">
+            {me && <Avatar me={me} onLogout={() => { clearCreds(); router.push("/login"); }} />}
+          </div>
+        </header>
+        <main className="w-full max-w-6xl flex-1 px-8 py-8">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+function useClickAway(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) close(); };
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [open, close]);
+  return ref;
+}
+
+function ProjectSwitcher({ projects, current }: { projects: Project[]; current?: Project }) {
+  const [open, setOpen] = useState(false);
+  const ref = useClickAway(open, () => setOpen(false));
+  return (
+    <div ref={ref} className="relative">
+      <button onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[15px] font-semibold hover:bg-zinc-50">
+        <Icons.folder className="text-zinc-500" width={17} height={17} />
+        {current?.name ?? "Choose a project"}
+        <Icons.chevronDown className="text-zinc-400" width={15} height={15} />
+      </button>
+      {open && (
+        <div className="absolute left-0 top-11 z-20 w-64 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg">
+          {projects.map((p) => (
+            <Link key={p.id} href={`/projects/${p.id}/training`} onClick={() => setOpen(false)}
+              className={`flex items-center gap-2 px-3 py-2 text-sm hover:bg-zinc-50 ${p.id === current?.id ? "font-medium text-ember-500" : ""}`}>
+              <Icons.folder width={15} height={15} className="text-zinc-400" />{p.name}
+            </Link>
+          ))}
+          <div className="my-1 border-t border-zinc-100" />
+          <Link href="/projects" onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-50">
+            <Icons.plus width={15} height={15} /> All projects / new project
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Avatar({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useClickAway(open, () => setOpen(false));
+  const initials = (me.org_name || me.email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  return (
+    <div ref={ref} className="relative">
+      <button onClick={() => setOpen((o) => !o)} title={me.email}
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-ember-100 text-[14px] font-semibold text-ember-500">
+        {initials || "?"}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-12 z-20 w-56 rounded-xl border border-zinc-200 bg-white py-1 text-sm shadow-lg">
+          <div className="px-3 py-2"><div className="font-medium">{me.email}</div><div className="text-zinc-500">{me.org_name}</div></div>
+          <div className="my-1 border-t border-zinc-100" />
+          <button onClick={onLogout} className="w-full px-3 py-2 text-left hover:bg-zinc-50">Log out</button>
+        </div>
+      )}
+    </div>
+  );
+}

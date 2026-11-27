@@ -4,14 +4,14 @@ import type { RunStatus } from "@/lib/api";
 
 export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-lg border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+    <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
       {(title || actions) && (
-        <div className="mb-4 flex items-center justify-between gap-4">
-          {title && <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">{title}</h2>}
+        <div className="flex min-h-14 items-center justify-between gap-4 border-b border-zinc-200 px-5 py-3">
+          {title && <h2 className="text-[15px] font-semibold text-zinc-900">{title}</h2>}
           {actions}
         </div>
       )}
-      {children}
+      <div className="p-5">{children}</div>
     </section>
   );
 }
@@ -23,20 +23,20 @@ export function Button({
   variant?: "primary" | "ghost" | "danger"; disabled?: boolean;
 }) {
   const styles = {
-    primary: "bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300",
+    primary: "bg-zinc-900 text-white hover:bg-zinc-700",
     ghost: "border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800",
     danger: "border border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950",
   }[variant];
   return (
     <button type={type} onClick={onClick} disabled={disabled}
-      className={`rounded-md px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 ${styles}`}>
+      className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 ${styles}`}>
       {children}
     </button>
   );
 }
 
 export const inputCls =
-  "w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-950";
+  "w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-ember-500 focus:ring-2 focus:ring-ember-100";
 
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;
@@ -49,6 +49,7 @@ const STATUS: Record<string, string> = {
   running: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
   succeeded: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
   ready: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
+  available: "bg-green-100 text-green-800",
   failed: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
   cancelled: "bg-zinc-100 text-zinc-500 line-through dark:bg-zinc-800",
   pending: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",

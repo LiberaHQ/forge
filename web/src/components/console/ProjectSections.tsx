@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
-import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
+import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
+import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 const EXAMPLE_SPEC = {
@@ -21,48 +20,12 @@ const EXAMPLE_SPEC = {
   max_seq_length: 512,
 };
 
-type Tab = "runs" | "datasets" | "secrets" | "deployments";
-
-export default function ProjectView() {
-  const { id } = useParams<{ id: string }>();
-  const router = useRouter();
-  const { data: project, error } = useApi<Project>(`/v1/projects/${id}`);
-  const [tab, setTab] = useState<Tab>("runs");
-
-  async function remove() {
-    if (!project || !confirm(`Delete project "${project.name}" and everything in it?`)) return;
-    await del(`/v1/projects/${id}`);
-    router.push("/projects");
-  }
-
-  return (
-    <div className="space-y-6">
-      <Crumbs items={[{ href: "/projects", label: "Projects" }, { label: project?.name ?? "…" }]} />
-      <ErrorNote error={error} />
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{project?.name ?? "…"}</h1>
-        <Button variant="danger" onClick={remove}>Delete project</Button>
-      </div>
-      <div className="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
-        {(["runs", "datasets", "secrets", "deployments"] as Tab[]).map((t) => (
-          <button key={t} onClick={() => setTab(t)}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm capitalize ${tab === t
-              ? "border-zinc-900 font-medium dark:border-zinc-100" : "border-transparent text-zinc-500"}`}>
-            {t}
-          </button>
-        ))}
-      </div>
-      {tab === "runs" && <Runs projectId={id} />}
-      {tab === "datasets" && <Datasets projectId={id} />}
-      {tab === "secrets" && <Secrets projectId={id} />}
-      {tab === "deployments" && <Deployments projectId={id} />}
-    </div>
-  );
-}
-
-function Runs({ projectId }: { projectId: string }) {
-  const { data: runs, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
-  const [kind, setKind] = useState<Run["kind"]>("sft");
+export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Run["kind"][]; title: string }) {
+  const { data: all, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
+  const runs = all ? all.filter((r) => kinds.includes(r.kind)) : null;
+  const isEval = kinds.includes("eval");
+  const [showNew, setShowNew] = useState(false);
+  const [kind, setKind] = useState<Run["kind"]>(kinds[0]);
   const [spec, setSpec] = useState(JSON.stringify(EXAMPLE_SPEC, null, 2));
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -87,11 +50,15 @@ function Runs({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-6">
       <ErrorNote error={error} />
-      <Card title="Runs" actions={<Link href={`/compare?project=${projectId}`} className="text-sm hover:underline">Compare evals</Link>}>
-        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>No runs yet.</Empty> : (
+      <Card title={title} actions={
+        <div className="flex items-center gap-4 text-sm">
+          {isEval && <Link href={`/compare?project=${projectId}`} className="hover:underline">Compare evals</Link>}
+          {!isEval && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : "New run"}</Button>}
+        </div>}>
+        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Run one with forge eval run." : "No training runs yet."}</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
-              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th><th>Score</th><th>Duration</th><th>Created</th></tr>
+              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th></tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {runs.map((r) => (
@@ -104,7 +71,7 @@ function Runs({ projectId }: { projectId: string }) {
                     {r.spec.checkpoint_id ? `ckpt ${String(r.spec.checkpoint_id).slice(0, 8)}` : String(r.spec.model ?? "—")}
                   </td>
                   <td><Badge status={r.status} /></td>
-                  <td className="font-mono">{evalResult(r)?.mean_score.toFixed(3) ?? "—"}</td>
+                  {isEval && <td className="font-mono">{evalResult(r)?.mean_score.toFixed(3) ?? "—"}</td>}
                   <td>{duration(r.started_at, r.finished_at)}</td>
                   <td className="text-zinc-500">{ago(r.created_at)}</td>
                 </tr>
@@ -113,27 +80,26 @@ function Runs({ projectId }: { projectId: string }) {
           </table>
         )}
       </Card>
-      <Card title="New run">
+      {showNew && <Card title="New training run">
         <form onSubmit={create} className="space-y-3">
           <p className="text-sm text-zinc-500">
             The run is queued; the worker (uv run python -m forge_worker) starts it on your GPU machine.
           </p>
           <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as Run["kind"])}>
             <option value="sft">SFT (supervised fine-tuning)</option>
-            <option value="grpo">GRPO (reinforcement learning)</option>
-            <option value="eval">Eval</option>
+            <option value="grpo">GRPO (reinforcement learning, needs env, grader and bundle in the spec)</option>
           </select>
           <textarea className={`${inputCls} h-64 font-mono text-xs`} value={spec}
             onChange={(e) => setSpec(e.target.value)} spellCheck={false} />
           <ErrorNote error={formError} />
           <Button type="submit">Queue run</Button>
         </form>
-      </Card>
+      </Card>}
     </div>
   );
 }
 
-function Datasets({ projectId }: { projectId: string }) {
+export function Datasets({ projectId }: { projectId: string }) {
   const { data: datasets, error, reload } = useApi<Dataset[]>(`/v1/projects/${projectId}/datasets`);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Dataset["kind"]>("train");
@@ -248,7 +214,7 @@ function Datasets({ projectId }: { projectId: string }) {
   );
 }
 
-function Secrets({ projectId }: { projectId: string }) {
+export function Secrets({ projectId }: { projectId: string }) {
   const { data: secrets, error, reload } = useApi<Secret[]>(`/v1/projects/${projectId}/secrets`);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
@@ -307,7 +273,7 @@ function Secrets({ projectId }: { projectId: string }) {
   );
 }
 
-function Deployments({ projectId }: { projectId: string }) {
+export function Deployments({ projectId }: { projectId: string }) {
   const { data: deps, error, reload } = useApi<Deployment[]>(`/v1/projects/${projectId}/deployments`, 5000);
   const [copied, setCopied] = useState<string | null>(null);
   const url = getCreds().url;

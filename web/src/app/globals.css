@@ -1,9 +1,31 @@
 @import "tailwindcss";
 
+/* The console is a light, warm-paper UI: dark: classes only apply under a .dark ancestor (never set). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-serif: var(--font-serif);
+}
+
+/* Warm neutrals instead of Tailwind's cool zinc, shared with the homepage. */
+@theme {
+  --color-zinc-50: #faf9f5;
+  --color-zinc-100: #f4f2ec;
+  --color-zinc-200: #e7e4dc;
+  --color-zinc-300: #d8d3c7;
+  --color-zinc-400: #a29d91;
+  --color-zinc-500: #7a756a;
+  --color-zinc-600: #5b5850;
+  --color-zinc-700: #3a3833;
+  --color-zinc-800: #2a2925;
+  --color-zinc-900: #1c1b18;
+  --color-zinc-950: #12110f;
+  --color-ember-50: #fdf1eb;
+  --color-ember-100: #fbe3d7;
+  --color-ember-500: #d9541e;
+  --color-ember-600: #c04512;
 }
 
 body {
