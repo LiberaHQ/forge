@@ -684,12 +684,20 @@ def harnesses_create(
     except ProjectError as e:
         raise fail(str(e)) from e
     p = resolve_project(project)
-    body = {"name": name, "env": env, "grader": grader, "secrets": secret or [],
-            "bundle": upload_bundle(p, project_file), "project_file": project_file.name}
+    body = {
+        "name": name,
+        "env": env,
+        "grader": grader,
+        "secrets": secret or [],
+        "bundle": upload_bundle(p, project_file),
+        "project_file": project_file.name,
+    }
     h = client.post(f"/v1/projects/{p['id']}/harnesses", body)
-    rprint(f"Hosted harness [bold]{name}[/bold] is {h['status']}.\n  url: {h['url']}\n"
-           "  forge.yaml: environments: {mine: {class: forge_sdk.remote:HttpEnvironment, "
-           f"config: {{url: {h['url']}, api_key_env: FORGE_API_KEY}}}}}}")
+    rprint(
+        f"Hosted harness [bold]{name}[/bold] is {h['status']}.\n  url: {h['url']}\n"
+        "  forge.yaml: environments: {mine: {class: forge_sdk.remote:HttpEnvironment, "
+        f"config: {{url: {h['url']}, api_key_env: FORGE_API_KEY}}}}}}"
+    )
 
 
 @harnesses_app.command("list")
@@ -703,15 +711,18 @@ def harnesses_list(project: ProjectOpt = None) -> None:
 
 @harnesses_app.command("start")
 def harnesses_start(name: str, project: ProjectOpt = None) -> None:
-    rprint(f"{name}: {client.post(f'/v1/harnesses/{_harness(name, project)['id']}/start')['status']}")
+    hid = _harness(name, project)["id"]
+    rprint(f"{name}: {client.post(f'/v1/harnesses/{hid}/start')['status']}")
 
 
 @harnesses_app.command("stop")
 def harnesses_stop(name: str, project: ProjectOpt = None) -> None:
-    rprint(f"{name}: {client.post(f'/v1/harnesses/{_harness(name, project)['id']}/stop')['status']}")
+    hid = _harness(name, project)["id"]
+    rprint(f"{name}: {client.post(f'/v1/harnesses/{hid}/stop')['status']}")
 
 
 @harnesses_app.command("delete")
 def harnesses_delete(name: str, project: ProjectOpt = None) -> None:
-    client.call("DELETE", f"/v1/harnesses/{_harness(name, project)['id']}")
+    hid = _harness(name, project)["id"]
+    client.call("DELETE", f"/v1/harnesses/{hid}")
     rprint(f"Deleted {name}.")

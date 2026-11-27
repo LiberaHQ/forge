@@ -61,12 +61,18 @@ def test_hosted_harness(client, make_user, tmp_path):
         assert r["observation"] == "say hi"
         tools = client.post(f"{base}/tools", json={"episode_id": "e1"}, headers=h).json()["tools"]
         assert tools[0]["function"]["name"] == "secret_hint"
-        res = client.post(f"{base}/call_tool", json={"episode_id": "e1", "name": "secret_hint", "arguments": {}}, headers=h)
+        res = client.post(
+            f"{base}/call_tool", json={"episode_id": "e1", "name": "secret_hint", "arguments": {}}, headers=h
+        )
         assert res.json()["result"] == "z"  # the named secret reached the harness process
         g = client.post(
             f"{base}/grade",
-            json={"episode_id": "e1", "task": {"word": "hi"}, "params": {"word": "hi"},
-                  "messages": [{"role": "assistant", "content": "hi there"}]},
+            json={
+                "episode_id": "e1",
+                "task": {"word": "hi"},
+                "params": {"word": "hi"},
+                "messages": [{"role": "assistant", "content": "hi there"}],
+            },
             headers=h,
         ).json()
         assert g["score"] == 1.0

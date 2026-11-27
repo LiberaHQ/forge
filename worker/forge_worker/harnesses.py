@@ -71,8 +71,12 @@ class HarnessManager:
                 p = self.procs.get(h.id)
                 if p is not None:
                     try:
-                        httpx.post(f"http://127.0.0.1:{p.port}/close", json={"episode_id": "health"}, timeout=3,
-                                   headers={"Authorization": f"Bearer {decrypt(h.internal_key_encrypted)}"})
+                        httpx.post(
+                            f"http://127.0.0.1:{p.port}/close",
+                            json={"episode_id": "health"},
+                            timeout=3,
+                            headers={"Authorization": f"Bearer {decrypt(h.internal_key_encrypted)}"},
+                        )
                         h.status, h.heartbeat_at = "running", datetime.now(UTC)
                     except httpx.HTTPError:
                         pass  # still starting
@@ -86,12 +90,33 @@ class HarnessManager:
         get_storage().get_file(h.bundle, tmp / "bundle.tgz")
         safe_extract(tmp / "bundle.tgz", code)
         port = free_port()
-        env = {**clean_env(tmp), **secret_env(h.project_id, list(h.secrets or [])), "HARNESS_KEY": decrypt(h.internal_key_encrypted)}
+        env = {
+            **clean_env(tmp),
+            **secret_env(h.project_id, list(h.secrets or [])),
+            "HARNESS_KEY": decrypt(h.internal_key_encrypted),
+        }
         log = (tmp / "harness.log").open("w")
         proc = subprocess.Popen(
-            [sys.executable, "-m", "forge_sdk.remote", "--project", str(code / h.project_file), "--env", h.env,
-             "--grader", h.grader, "--host", "127.0.0.1", "--port", str(port)],
-            cwd=code, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            [
+                sys.executable,
+                "-m",
+                "forge_sdk.remote",
+                "--project",
+                str(code / h.project_file),
+                "--env",
+                h.env,
+                "--grader",
+                h.grader,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            cwd=code,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
         )
         time.sleep(0.2)
         return Proc(proc, port, folder, h.bundle)

@@ -355,7 +355,8 @@ def train_run(
     ] = None,
     hinter: Annotated[str | None, typer.Option(help="opsd: hinter from forge.yaml (else each row's 'hint')")] = None,
     opsd_mode: Annotated[
-        str, typer.Option(help="opsd: online, one_step, offline, or eval (reverse KL of --from-checkpoint, no training)")
+        str,
+        typer.Option(help="opsd: online, one_step, offline, or eval (reverse KL of --from-checkpoint, no training)"),
     ] = "online",
     labels: Annotated[str | None, typer.Option(help="decision: comma-separated labels, e.g. yes,no")] = None,
     project: ProjectOpt = None,

@@ -80,8 +80,12 @@ def sample(spec: OPSDSpec, model, tok, ids) -> torch.Tensor:
     model.eval()
     with torch.no_grad():
         gen = model.generate(
-            ids, do_sample=True, temperature=spec.temperature, top_p=0.95,
-            max_new_tokens=spec.max_completion_length, pad_token_id=tok.pad_token_id,
+            ids,
+            do_sample=True,
+            temperature=spec.temperature,
+            top_p=0.95,
+            max_new_tokens=spec.max_completion_length,
+            pad_token_id=tok.pad_token_id,
         )
     model.train()
     return gen[:, ids.shape[1] :]
@@ -125,14 +129,24 @@ def evaluate(spec: OPSDSpec, model, tok, rows: list[dict], hinter, grader) -> di
             for ids, bucket in ((s_ids, plain), (t_ids, hinted)):
                 a = ans if ids is s_ids else sample(spec, model, tok, ids)
                 text = tok.decode(a[0], skip_special_tokens=True).strip()
-                tr = Trace(task_id=str(row.get("id", n)), task=row, messages=[{"role": "user", "content": q}, {"role": "assistant", "content": text}])
+                tr = Trace(
+                    task_id=str(row.get("id", n)),
+                    task=row,
+                    messages=[{"role": "user", "content": q}, {"role": "assistant", "content": text}],
+                )
                 try:
-                    bucket.append(float(grader.grade(tr, {**row, **(row.get("grader_params") or {})}).score) >= spec.pass_threshold)
+                    bucket.append(
+                        float(grader.grade(tr, {**row, **(row.get("grader_params") or {})}).score)
+                        >= spec.pass_threshold
+                    )
                 except Exception:  # noqa: BLE001
                     bucket.append(False)
     out = {"eval_only": True, "prompts": len(rows), "mean_reverse_kl": round(sum(kls) / max(1, len(kls)), 5)}
     if grader is not None:
-        out.update(pass_rate_without_hint=round(sum(plain) / max(1, len(plain)), 4), pass_rate_with_hint=round(sum(hinted) / max(1, len(hinted)), 4))
+        out.update(
+            pass_rate_without_hint=round(sum(plain) / max(1, len(plain)), 4),
+            pass_rate_with_hint=round(sum(hinted) / max(1, len(hinted)), 4),
+        )
     return out
 
 

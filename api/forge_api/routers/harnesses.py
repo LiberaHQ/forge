@@ -62,13 +62,21 @@ def harness_for(db: Session, user: User, hid: uuid.UUID) -> HostedHarness:
 
 
 @router.post("/projects/{project_id}/harnesses", status_code=201)
-def create_harness(project_id: uuid.UUID, body: HarnessIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_harness(
+    project_id: uuid.UUID, body: HarnessIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
     project_for(db, user, project_id)
     if not body.bundle.startswith(f"bundles/{project_id}/") or not get_storage().exists(body.bundle):
         raise HTTPException(422, "upload the code bundle first")
     h = HostedHarness(
-        project_id=project_id, name=body.name, bundle=body.bundle, project_file=body.project_file, env=body.env,
-        grader=body.grader, secrets=body.secrets, internal_key_encrypted=encrypt(pysecrets.token_urlsafe(32)),
+        project_id=project_id,
+        name=body.name,
+        bundle=body.bundle,
+        project_file=body.project_file,
+        env=body.env,
+        grader=body.grader,
+        secrets=body.secrets,
+        internal_key_encrypted=encrypt(pysecrets.token_urlsafe(32)),
     )
     db.add(h)
     try:
@@ -86,7 +94,9 @@ def list_harnesses(project_id: uuid.UUID, user: User = Depends(current_user), db
 
 
 @router.post("/harnesses/{harness_id}/{action}")
-def switch_harness(harness_id: uuid.UUID, action: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def switch_harness(
+    harness_id: uuid.UUID, action: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
     if action not in ("start", "stop"):
         raise HTTPException(404, "use start or stop")
     h = harness_for(db, user, harness_id)
@@ -106,7 +116,11 @@ def delete_harness(harness_id: uuid.UUID, user: User = Depends(current_user), db
 
 @router.post("/harnesses/{harness_id}/h/{path:path}")
 async def harness_proxy(
-    harness_id: uuid.UUID, path: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+    harness_id: uuid.UUID,
+    path: str,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
     """The harness protocol (/reset, /step, /tools, /call_tool, /grade, /close), forwarded to the running service."""
     h = harness_for(db, user, harness_id)
