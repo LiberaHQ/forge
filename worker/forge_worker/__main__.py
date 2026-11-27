@@ -20,7 +20,7 @@ from forge_api.models import Run, ServingNode
 
 from .online import score_conversations
 from .provider import ProviderError, SSHProvider
-from .runner import Runner, claim_next, orphaned_runs, reap
+from .runner import Runner, claim_next, orphaned_runs, reap, reap_job_servers
 from .serving import ServingManager
 from .settings import get_worker_settings
 
@@ -53,6 +53,11 @@ def main() -> None:
         for rid in orphaned_runs():  # runs a crashed or restarted worker was watching
             print(f"run {rid}: re-attaching")
             print(f"run {rid}: {runner.resume(rid).value}")
+        try:
+            for rid in reap_job_servers(provider):
+                print(f"run {rid}: stopped its leftover model server on the GPU")
+        except ProviderError as e:
+            print(f"could not check the GPU for leftover servers: {e}")
         last_reap_error = ""
         while True:
             try:

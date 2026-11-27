@@ -441,3 +441,30 @@ def reap(provider: Provider) -> list[uuid.UUID]:
                 db.commit()
                 stopped.append(run.id)
     return stopped
+
+
+JOB_SERVER = re.compile(r"^(\d+) .*forge_trainer\.serve .*--adapter runs/([0-9a-f-]{36})/")
+
+
+def reap_job_servers(provider: Provider) -> list[uuid.UUID]:
+    """Stop eval/probe model servers left on the GPU by a worker that died mid-job (their run is already over)."""
+    sh = getattr(provider, "sh", None)
+    if sh is None:
+        return []
+    out = sh("pgrep -af '^/venv/main/bin/python -m forge_trainer.serve ' || true", check=False)
+    text = out if isinstance(out, str) else getattr(out, "stdout", "") or ""
+    stopped = []
+    with SessionLocal() as db:
+        for line in text.splitlines():
+            m = JOB_SERVER.match(line.strip())
+            if not m:
+                continue
+            pid, rid = int(m.group(1)), uuid.UUID(m.group(2))
+            run = db.get(Run, rid)
+            if run is None or run.status in (RunStatus.cancelled, RunStatus.failed, RunStatus.succeeded):
+                if provider.kill_if(pid, str(rid)):
+                    stopped.append(rid)
+                    if run is not None:
+                        log(db, run, f"stopped its leftover model server on the GPU (pid {pid})")
+                        db.commit()
+    return stopped

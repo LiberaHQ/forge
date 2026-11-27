@@ -204,9 +204,19 @@ class EvalJob:
             if proc is not None and proc.poll() is None:
                 proc.kill()
             self.p.close_tunnel(tunnel)
-            if server_pid is not None:
-                self.p.kill(server_pid)
-            self.p.remove(f"runs/{rid}/adapter")
+            self._cleanup(rid, server_pid)
+
+    def _cleanup(self, rid: uuid.UUID, server_pid: int | None) -> None:
+        """Stop the eval's model server and drop its adapter copy. An SSH hiccup here must not crash the worker."""
+        for attempt in range(6):
+            try:
+                if server_pid is not None:
+                    self.p.kill(server_pid)
+                    server_pid = None
+                self.p.remove(f"runs/{rid}/adapter")
+                return
+            except ProviderError:
+                self.sleep(10 * (attempt + 1))
 
     def _watch(self, rid: uuid.UUID, proc: subprocess.Popen, out: Path, total: int) -> RunStatus | None:
         started, reported = time.monotonic(), 0
