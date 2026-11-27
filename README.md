@@ -190,6 +190,15 @@ carries an `X-Forge-Trace-Id` header. The gateway is part of the forge API inste
 On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
 `/v1/load_lora_adapter` endpoints the manager uses.
 
+**Playground.** Try any ready deployment or router with your forge key: the console's **Playground** (top bar, or
+**Try it** on a deployment) streams answers, can send the same prompt to two models side by side, shows latency, time
+to first token, tokens, which deployment a router picked and the trace id, and gives the same request as Python and
+curl. From the terminal:
+
+```bash
+forge inference chat story-model "Write a two-line poem about rain."
+```
+
 **Routers (Phase 5.1).** One stable model name over several deployments:
 
 ```bash

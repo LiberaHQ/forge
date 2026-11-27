@@ -19,7 +19,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
     allow_methods=["*"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Forge-Trace-Id"],
+    expose_headers=["X-Forge-Trace-Id", "X-Forge-Routed-To", "Retry-After"],  # the playground shows these
 )
 app.include_router(projects.router)
 app.include_router(runs.router)

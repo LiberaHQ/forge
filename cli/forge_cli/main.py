@@ -850,5 +850,79 @@ def mcp_install(
     raise typer.Exit(subprocess.call(cmd))
 
 
+@inference_app.command("chat")
+def inference_chat(
+    model: Annotated[
+        str, typer.Argument(help='"<project>/<deployment or router>"; a bare name uses your current project')
+    ],
+    prompt: Annotated[str, typer.Argument(help="What to send")],
+    system: Annotated[str | None, typer.Option(help="System prompt")] = None,
+    max_tokens: Annotated[int, typer.Option()] = 256,
+    temperature: Annotated[float, typer.Option()] = 0.7,
+    stream: Annotated[bool, typer.Option(help="Print the answer as it arrives")] = True,
+) -> None:
+    """Send one test prompt through the gateway with your forge key, like your apps would."""
+    import json as _json
+
+    import httpx
+
+    if "/" not in model:
+        proj = config.current_project()
+        if not proj:
+            raise fail("give the model as <project>/<name>, or pick a project with forge project use")
+        model = f"{proj}/{model}"
+    key = config.api_key()
+    if not key:
+        raise fail("not logged in. Run forge login first.")
+    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    body = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "stream": stream,
+    }
+    headers = {"Authorization": f"Bearer {key}"}
+    t0 = time.time()
+    try:
+        with (
+            httpx.Client(timeout=600) as c,
+            c.stream("POST", f"{config.api_url()}/v1/chat/completions", json=body, headers=headers) as r,
+        ):
+            if r.status_code >= 400:
+                r.read()
+                try:
+                    msg = r.json()["error"]["message"]
+                except (ValueError, KeyError, TypeError):
+                    msg = r.text
+                retry = r.headers.get("retry-after")
+                raise fail(f"{r.status_code}: {msg}" + (f" (retry in {retry}s)" if retry else ""))
+            routed = r.headers.get("x-forge-routed-to")
+            first, usage = None, None
+            if stream:
+                for line in r.iter_lines():
+                    if line.startswith("data: {"):
+                        piece = _json.loads(line[6:])["choices"][0].get("delta", {}).get("content") or ""
+                        if piece and first is None:
+                            first = time.time() - t0
+                        print(piece, end="", flush=True)
+                print()
+            else:
+                r.read()
+                data = r.json()
+                print(data["choices"][0]["message"]["content"])
+                usage = data.get("usage")
+    except httpx.HTTPError as e:
+        raise fail(f"can't reach the forge API at {config.api_url()} ({e.__class__.__name__})") from e
+    parts = [f"{time.time() - t0:.2f}s"]
+    if first is not None:
+        parts.append(f"first token {first:.2f}s")
+    if usage:
+        parts.append(f"{usage.get('prompt_tokens')} tokens in, {usage.get('completion_tokens')} out")
+    if routed:
+        parts.append(f"routed to {routed}")
+    console.print(f"[dim]{model} · {' · '.join(parts)}[/dim]")
+
+
 if __name__ == "__main__":
     app()

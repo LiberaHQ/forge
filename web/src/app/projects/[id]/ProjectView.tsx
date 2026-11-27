@@ -116,7 +116,7 @@ function Runs({ projectId }: { projectId: string }) {
       <Card title="New run">
         <form onSubmit={create} className="space-y-3">
           <p className="text-sm text-zinc-500">
-            The run is queued. Launching it on a GPU arrives with the worker in Phase 2.4.
+            The run is queued; the worker (uv run python -m forge_worker) starts it on your GPU machine.
           </p>
           <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as Run["kind"])}>
             <option value="sft">SFT (supervised fine-tuning)</option>
@@ -327,6 +327,7 @@ function Deployments({ projectId }: { projectId: string }) {
       ) : deps.map((d) => (
         <Card key={d.id} title={<span className="font-mono normal-case text-zinc-900 dark:text-zinc-100">{d.model}</span>}
           actions={<div className="flex items-center gap-3"><Badge status={d.status} />
+            {d.status === "ready" && <Link href={`/playground?model=${encodeURIComponent(d.model)}`} className="text-sm font-medium hover:underline">Try it</Link>}
             <Button variant="danger" onClick={async () => { if (confirm(`Take ${d.model} down?`)) { await del(`/v1/deployments/${d.id}`); reload(); } }}>
               Delete</Button></div>}>
           {d.error && <ErrorNote error={d.error} />}
