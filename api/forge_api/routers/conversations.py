@@ -186,6 +186,10 @@ class FromConversations(BaseModel):
     deployment: str | None = None
     min_score: float | None = None
     limit: int = Field(default=1000, ge=1, le=100_000)
+    # Training data for a classifier router: {"input": the user's last message, "label": the deployment that
+    # answered it}. Use with min_score so each request is labeled with a deployment that handled it well.
+    as_decision: bool = False
+    deployments: list[str] | None = None
 
 
 @router.post("/projects/{project_id}/datasets/from-conversations", status_code=201)
@@ -207,6 +211,10 @@ def dataset_from_conversations(
         q = q.where(
             Conversation.deployment_id.in_([i for i, n in deps.items() if n == body.deployment] or [uuid.uuid4()])
         )
+    if body.deployments:
+        q = q.where(
+            Conversation.deployment_id.in_([i for i, n in deps.items() if n in body.deployments] or [uuid.uuid4()])
+        )
     if body.min_score is not None:
         q = q.where(Conversation.score >= body.min_score)
     rows = db.scalars(q.order_by(Conversation.created_at).limit(body.limit)).all()
@@ -226,6 +234,10 @@ def dataset_from_conversations(
         with f.open("w", encoding="utf-8") as out:
             for c in rows:
                 msgs = [{"role": m.get("role", "user"), "content": _text(m.get("content"))} for m in c.messages]
+                if body.as_decision:
+                    last = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+                    out.write(json.dumps({"input": last, "label": deps[c.deployment_id]}, ensure_ascii=False) + "\n")
+                    continue
                 out.write(
                     json.dumps({"messages": [*msgs, {"role": "assistant", "content": c.response}]}, ensure_ascii=False)
                     + "\n"

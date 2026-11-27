@@ -48,6 +48,8 @@ def trainer_spec_fields() -> dict[str, frozenset[str]]:
     return {
         "sft": frozenset(f.name for f in fields(mod.SFTSpec)),
         "grpo": frozenset(f.name for f in fields(mod.GRPOSpec)),
+        "opsd": frozenset(f.name for f in fields(mod.OPSDSpec)),
+        "decision": frozenset(f.name for f in fields(mod.DecisionSpec)),
     }
 
 
@@ -74,7 +76,7 @@ def claim_next() -> uuid.UUID | None:
 PLATFORM_KEYS = {
     "dataset", "datasets", "mixture", "eval_dataset", "output_dir", "eval", "bundle", "project_dir", "teacher",
     "distilled_from", "from_checkpoint", "from_hf", "secrets", "workflow_id", "eval_checkpoints", "continued_from",
-    "hinter", "labels", "tags", "collection",
+    "tags", "collection",
 }
 
 
@@ -197,9 +199,8 @@ class Runner:
             with SessionLocal() as db:
                 run = db.get(Run, rid)
                 kind = run.kind
-                spec, warnings = build_spec(
-                    run.spec, rid, trainer_spec_fields()["grpo" if kind == RunKind.grpo else "sft"]
-                )
+                fields_for = {RunKind.grpo: "grpo", RunKind.opsd: "opsd", RunKind.decision: "decision"}.get(kind, "sft")
+                spec, warnings = build_spec(run.spec, rid, trainer_spec_fields()[fields_for])
                 bundle = run.spec.get("bundle")
                 if kind == RunKind.grpo and not (bundle and get_storage().exists(bundle)):
                     raise RunFailed("GRPO needs your code bundle (env and grader); run forge train run again")
@@ -264,7 +265,11 @@ class Runner:
                 run = db.get(Run, rid)
                 if run.status == RunStatus.cancelled:
                     return RunStatus.cancelled
-                module = "forge_trainer.grpo" if kind == RunKind.grpo else "forge_trainer.sft"
+                module = {
+                    RunKind.grpo: "forge_trainer.grpo",
+                    RunKind.opsd: "forge_trainer.opsd",
+                    RunKind.decision: "forge_trainer.decision",
+                }.get(kind, "forge_trainer.sft")
                 pid = self.p.start(module, ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
                 run.gpu_pid = pid  # so a stop reaches the GPU even if this worker dies
                 db.commit()
@@ -546,7 +551,7 @@ class Runner:
                 pass
 
 
-TRAINING = (RunKind.sft, RunKind.grpo, RunKind.distill)
+TRAINING = (RunKind.sft, RunKind.grpo, RunKind.distill, RunKind.opsd, RunKind.decision)
 
 
 def orphaned_runs() -> list[uuid.UUID]:

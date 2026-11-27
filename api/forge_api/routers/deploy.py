@@ -314,6 +314,63 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
     }
 
 
+async def _decide(node_url: str, body: dict) -> dict:
+    async with httpx.AsyncClient(timeout=60) as c:
+        r = await c.post(f"{node_url}/v1/decide", json=body)
+    if r.status_code >= 400:
+        raise HTTPException(r.status_code if r.status_code < 500 else 502, r.text[:300])
+    return r.json()
+
+
+async def _decide_label(db: Session, dm: Deployment, messages: list[dict]) -> str | None:
+    """The decision model's label for a chat request (routers with policy "decision")."""
+    node = _node(db)
+    if node is None:
+        return None
+    try:
+        out = await _decide(node.url, {"model": adapter_name(dm.id, dm.live_version or dm.version), "messages": messages})
+    except (HTTPException, httpx.HTTPError, ValueError):
+        return None
+    record_usage(dm.id, out.get("usage", {}).get("prompt_tokens", 0), 0)
+    return out.get("label")
+
+
+@router.post("/decide")
+async def gateway_decide(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Ask a decision model: {"model": "<project>/<deployment>", "input": "..." | "messages": [...],
+    "labels"?: [...]} -> {"label", "probs"}."""
+    try:
+        body: dict[str, Any] = await request.json()
+    except ValueError:
+        return oai_error(400, "body must be JSON")
+    proj_name, _, dep_name = str(body.get("model", "")).partition("/")
+    project = db.scalar(select(Project).where(Project.org_id == user.org_id, Project.name == proj_name))
+    row = (
+        db.scalar(select(Deployment).where(Deployment.project_id == project.id, Deployment.name == dep_name))
+        if project
+        else None
+    )
+    if row is None:
+        return oai_error(404, f"deployment '{body.get('model')}' not found")
+    if row.status != DeploymentStatus.ready:
+        return oai_error(503, f"deployment is {row.status.value}", 30)
+    node = _node(db)
+    if node is None:
+        return oai_error(503, "no healthy serving machine right now", 30)
+    public = body["model"]
+    body["model"] = adapter_name(row.id, row.live_version or row.version)
+    try:
+        out = await _decide(node.url, body)
+    except HTTPException as e:
+        record_usage(row.id, 0, 0, error=True)
+        return oai_error(e.status_code, str(e.detail))
+    except httpx.HTTPError as e:
+        record_usage(row.id, 0, 0, error=True)
+        return oai_error(502, f"serving machine error: {e}")
+    record_usage(row.id, out.get("usage", {}).get("prompt_tokens", 0), 0)
+    return {**out, "model": public}
+
+
 @router.post("/chat/completions")
 async def gateway_chat(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """OpenAI-compatible chat completions for model "<project>/<name>"."""
@@ -338,7 +395,13 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
                     return oai_error(429, f"rate limit of {rt.rate_limit_rpm} requests/minute reached", wait)
             deps = {d.name: d for d in db.scalars(select(Deployment).where(Deployment.project_id == project.id))}
             ready = {n for n, d in deps.items() if d.status == DeploymentStatus.ready}
-            routed_to = pick(rt.targets, ready)
+            routed_to = None
+            if rt.policy == "decision" and rt.decision_model in ready:
+                label = await _decide_label(db, deps[rt.decision_model], body.get("messages") or [])
+                target = (rt.label_targets or {}).get(label or "")
+                if target in ready:
+                    routed_to = target
+            routed_to = routed_to or pick(rt.targets, ready)  # weighted pick if the decision didn't settle it
             if routed_to is None:
                 return oai_error(503, f"no deployment behind router '{rt.name}' is ready", 30)
             row = deps[routed_to]

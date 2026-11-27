@@ -38,6 +38,15 @@ def upstream():
             if self.path == "/v1/unload_lora_adapter":
                 state["loaded"].discard(body["lora_name"])
                 return self._send(200, {"status": "ok"})
+            if self.path == "/v1/decide":
+                text = body.get("input") or " ".join(m.get("content", "") for m in body.get("messages") or [])
+                if body["model"] not in state["loaded"]:
+                    return self._send(404, {"detail": "not loaded"})
+                label = "hard" if "hard" in text else "easy"
+                labels = body.get("labels") or ["easy", "hard"]
+                state.setdefault("decided", []).append(label)
+                return self._send(200, {"label": label, "probs": {lbl: float(lbl == label) for lbl in labels},
+                                        "usage": {"prompt_tokens": 3}})
             state["asked"].append(body["model"])
             state["bodies"].append(body)
             if body["model"] not in state["loaded"]:

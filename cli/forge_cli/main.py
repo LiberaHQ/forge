@@ -351,12 +351,15 @@ def train_run(
     ] = None,
     tensorboard: Annotated[bool, typer.Option("--tensorboard", help="Also write TensorBoard logs")] = False,
     secret: Annotated[list[str] | None, typer.Option("--secret", help="Project secret for the trainer, e.g. HF_TOKEN")] = None,
+    hinter: Annotated[str | None, typer.Option(help="opsd: hinter from forge.yaml (else each row's 'hint')")] = None,
+    opsd_mode: Annotated[str, typer.Option(help="opsd: online or offline")] = "online",
+    labels: Annotated[str | None, typer.Option(help="decision: comma-separated labels, e.g. yes,no")] = None,
     project: ProjectOpt = None,
 ) -> None:
-    """Queue a training run (sft, grpo or distill). With --eval-dataset and --agent/--env/--grader, the final
+    """Queue a training run (sft, grpo, distill, opsd or decision). With --eval-dataset and --agent/--env/--grader, the final
     checkpoint is evaluated."""
-    if method not in ("sft", "grpo", "distill"):
-        raise fail("--method must be sft, grpo or distill")
+    if method not in ("sft", "grpo", "distill", "opsd", "decision"):
+        raise fail("--method must be sft, grpo, distill, opsd or decision")
     p = resolve_project(project)
     names = {d["name"] for d in client.get(f"/v1/projects/{p['id']}/datasets")}
     for ds in filter(None, (train_dataset, eval_dataset)):
@@ -389,6 +392,23 @@ def train_run(
             spec["eval"] = eval_spec(p, project_file, agent, env, grader, None, eval_dataset)
         elif agent or env or grader:
             raise fail("give all of --agent, --env and --grader to evaluate the trained model")
+    if method == "opsd":
+        spec["mode"] = opsd_mode
+        if hinter or (grader and opsd_mode == "offline"):
+            try:
+                proj = ForgeProject(project_file)
+                if hinter:
+                    proj.get("hinters", hinter)
+                if grader:
+                    proj.get("graders", grader)
+            except ProjectError as e:
+                raise fail(str(e)) from e
+            spec.update(bundle=upload_bundle(p, project_file), project_file=project_file.name)
+            spec.update({k: v for k, v in (("hinter", hinter), ("grader", grader)) if v})
+    if method == "decision":
+        if not labels:
+            raise fail("decision models need --labels, e.g. --labels yes,no")
+        spec["labels"] = [x.strip() for x in labels.split(",") if x.strip()]
     if mix:
         parts = [{"name": train_dataset}]
         for m in mix:
@@ -572,6 +592,9 @@ def eval_run(
     sets: Annotated[
         Path | None, typer.Option(help="YAML/JSON list of extra eval sets [{name, agent, env, grader, dataset}]")
     ] = None,
+    hinter: Annotated[
+        str | None, typer.Option(help="Evaluate a hint: run the tasks without and with this hinter's hint")
+    ] = None,
     project: ProjectOpt = None,
 ) -> None:
     """Queue an eval on the GPU: the model is served there and your code scores every task."""
@@ -597,6 +620,12 @@ def eval_run(
             raise fail("--sets must be a list of {name, agent, env, grader, dataset}")
         first = {"harness": harness} if harness else {"agent": agent, "env": env, "grader": grader}
         spec["sets"] = [{"name": "main", **first, "dataset": dataset}, *extra]
+    if hinter:
+        try:
+            ForgeProject(project_file).get("hinters", hinter)
+        except ProjectError as e:
+            raise fail(str(e)) from e
+        spec["sets"] = [*(spec.get("sets") or [{"name": "no_hint"}]), {"name": "with_hint", "hinter": hinter}]
     if limit:
         spec["limit"] = limit
     if model:
@@ -1045,6 +1074,10 @@ def datasets_from_conversations(
     ] = None,
     kind: Annotated[str, typer.Option()] = "train",
     limit: Annotated[int, typer.Option()] = 1000,
+    as_decision: Annotated[
+        bool, typer.Option("--as-decision", help="Rows {input, label=deployment}: data for a classifier router")
+    ] = False,
+    deployments: Annotated[str | None, typer.Option(help="Comma-separated deployments to include")] = None,
     project: ProjectOpt = None,
 ) -> None:
     """Turn production conversations into a training (or eval) dataset."""
@@ -1053,6 +1086,8 @@ def datasets_from_conversations(
         "name": name,
         "kind": kind,
         "limit": limit,
+        "as_decision": as_decision,
+        **({"deployments": [d.strip() for d in deployments.split(",")]} if deployments else {}),
         **({"deployment": deployment} if deployment else {}),
         **({"min_score": min_score} if min_score is not None else {}),
     }
@@ -1101,13 +1136,24 @@ def routers_create(
     shadow: ShadowOpt = None,
     shadow_fraction: FractionOpt = 0.0,
     rate_limit: LimitOpt = None,
+    decision_model: Annotated[
+        str | None, typer.Option(help="A decision-model deployment that picks the target for each request")
+    ] = None,
+    label_target: Annotated[
+        list[str] | None, typer.Option("--label-target", help="label=deployment, e.g. hard=big-model (repeatable)")
+    ] = None,
     project: ProjectOpt = None,
 ) -> None:
-    """Create a router, e.g. --target v1=90 --target v2=10. Clients call it as <project>/<name>."""
+    """Create a router, e.g. --target v1=90 --target v2=10. Clients call it as <project>/<name>.
+    With --decision-model and --label-target, a decision model routes each request (weights are the fallback)."""
     p = resolve_project(project)
-    _show_router(
-        client.post(f"/v1/projects/{p['id']}/routers", _router_body(name, target, shadow, shadow_fraction, rate_limit))
-    )
+    body = _router_body(name, target, shadow, shadow_fraction, rate_limit)
+    if decision_model:
+        pairs = [x.split("=", 1) for x in label_target or []]
+        if not pairs or any(len(x) != 2 for x in pairs):
+            raise fail("give --label-target label=deployment for each label of the decision model")
+        body.update(policy="decision", decision_model=decision_model, label_targets=dict(pairs))
+    _show_router(client.post(f"/v1/projects/{p['id']}/routers", body))
 
 
 @routers_app.command("update")
@@ -1301,9 +1347,10 @@ if __name__ == "__main__":  # python -m forge_cli.main: use the imported module 
 
     _app()
 else:
-    from .more import blobs_app, judge_app, traces_app, workflow_app  # noqa: E402  (adds more commands too)
+    from .more import blobs_app, hints_app, judge_app, traces_app, workflow_app  # noqa: E402  (adds more commands)
 
     app.add_typer(workflow_app, name="workflow")
     app.add_typer(blobs_app, name="blobs")
     app.add_typer(judge_app, name="judge")
     app.add_typer(traces_app, name="traces")
+    app.add_typer(hints_app, name="hints")

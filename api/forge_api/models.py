@@ -314,6 +314,11 @@ class Router(Base):
     shadow: Mapped[str | None] = mapped_column(String(100))  # deployment name that gets copies
     shadow_fraction: Mapped[float] = mapped_column(Float, default=0.0)
     rate_limit_rpm: Mapped[int | None] = mapped_column(Integer)  # requests per minute per API key
+    # policy "weighted" (targets by weight) or "decision": a decision model (a deployment) reads each request
+    # and its label picks the target via label_targets {"easy": "small-model", "hard": "big-model"}.
+    policy: Mapped[str] = mapped_column(String(20), default="weighted", server_default="weighted")
+    decision_model: Mapped[str | None] = mapped_column(String(100))
+    label_targets: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

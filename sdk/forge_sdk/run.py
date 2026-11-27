@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--grader")
     ap.add_argument("--user")
     ap.add_argument("--orchestrator")
+    ap.add_argument("--hinter", help="evaluate a hint: the first observation gets this hinter's hint appended")
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--model", required=True)
@@ -53,6 +54,22 @@ def main(argv: list[str] | None = None) -> int:
         agent, env, grader = proj.get("agents", a.agent), proj.get("environments", a.env), proj.get("graders", a.grader)
         user = proj.get("users", a.user) if a.user else None
         orch = proj.get("orchestrators", a.orchestrator) if a.orchestrator else None
+        if a.hinter:
+            hinter = proj.get("hinters", a.hinter).make()
+            base_env = env
+
+            class _Hinted:  # same environment, the first observation carries the hint
+                def make(self, *args, **kw):
+                    e = base_env.make(*args, **kw)
+                    reset = e.reset
+
+                    def hinted_reset(task):
+                        return f"{reset(task)}\n\nHint: {hinter.hint(task)}"
+
+                    e.reset = hinted_reset
+                    return e
+
+            env = _Hinted()
     except ProjectError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

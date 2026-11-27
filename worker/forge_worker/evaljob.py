@@ -65,7 +65,7 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
 
 
 SET_KEYS = (
-    "harness", "orchestrator", "agent", "env", "grader", "user", "dataset", "limit", "concurrency", "max_tokens", "temperature",
+    "harness", "orchestrator", "hinter", "agent", "env", "grader", "user", "dataset", "limit", "concurrency", "max_tokens", "temperature",
     "pass_threshold", "episode_timeout", "num_samples", "max_retries", "on_error",
 )
 
@@ -182,6 +182,7 @@ class EvalJob:
                         *(["--harness", es["harness"]] if es.get("harness") else []),
                         *[x for k in ("agent", "env", "grader") if es.get(k) for x in (f"--{k}", es[k])],
                         *(["--orchestrator", es["orchestrator"]] if es.get("orchestrator") else []),
+                        *(["--hinter", es["hinter"]] if es.get("hinter") else []),
                         "--dataset",
                         str(data),
                         "--base-url",
@@ -362,6 +363,7 @@ class EvalJob:
             "tokenizer_config.json",
             "chat_template.jinja",
             "special_tokens_map.json",
+            "decision.json",
         ):
             key = f"{prefix}/{name}"
             if st.exists(key):

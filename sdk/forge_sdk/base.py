@@ -55,6 +55,16 @@ class Grader(ABC):
     # def grade_group(self, traces: list[Trace], params: dict, grades: list[Grade]) -> list[Grade]: ...
 
 
+class Hinter(ABC):
+    """Guidance only a teacher sees (OPSD): a reference answer, a rule, a plan. hint(task) -> text."""
+
+    def __init__(self, **config: Any):
+        self.config = config
+
+    @abstractmethod
+    def hint(self, task: dict[str, Any]) -> str: ...
+
+
 class Judge(ABC):
     """Structured annotations for a trace (labels, not a single score), e.g.
     {"hallucinated": "no", "tone": "friendly", "followed_policy": "yes"}. Used by forge judge run."""

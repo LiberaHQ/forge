@@ -59,7 +59,17 @@ def check_row(row: object, n: int, kind: str = "train") -> None:
         return
     if isinstance(row.get("prompt"), str) and isinstance(row.get("completion", row.get("answer")), str | int | float):
         return
-    raise BadLine(n, "needs 'messages', or 'prompt' with 'completion' or 'answer'")
+    if isinstance(row.get("prompt"), str) and isinstance(row.get("hint"), str):
+        return  # OPSD: the model learns to answer as if it had the hint
+    if isinstance(row.get("input", row.get("prompt")), str) and (
+        isinstance(row.get("label"), str) or isinstance(row.get("probs"), dict)
+    ):
+        if isinstance(row.get("probs"), dict) and not all(isinstance(v, int | float) for v in row["probs"].values()):
+            raise BadLine(n, "'probs' must map labels to numbers")
+        return  # decision model: a hard label, or target probabilities per label
+    raise BadLine(
+        n, "needs 'messages', 'prompt' with 'completion'/'answer'/'hint', or 'input' with 'label'/'probs'"
+    )
 
 
 def validate_lines(lines: Iterable[str | bytes], kind: str = "train") -> int:

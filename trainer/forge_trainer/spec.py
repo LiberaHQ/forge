@@ -165,3 +165,83 @@ def load_grpo_spec(path: str | None, overrides: list[str] | None = None) -> GRPO
     if spec.loss_type not in ("grpo", "dr_grpo", "bnpo", "dapo"):
         raise ValueError("loss_type must be grpo, dr_grpo, bnpo or dapo")
     return spec
+
+
+@dataclass
+class OPSDSpec(SFTSpec):
+    """On-policy self-distillation. The same model, shown a hint (a reference answer, a rule, a plan), is the
+    teacher; the model without the hint is the student and learns to answer as if it had the hint.
+
+    mode "online": each step the student writes answers, the hinted teacher scores those exact tokens, and the
+    student moves toward the teacher (reverse KL on the student's own samples). "offline": the hinted model
+    writes answers once (optionally kept only if the grader passes them), then ordinary fine-tuning on the
+    prompts without hints."""
+
+    output_dir: str = "outputs/opsd-qwen3-0.6b"
+    load_in_4bit: bool = False
+    mode: str = "online"  # online or offline
+    project_dir: str = ""
+    project_file: str = "forge.yaml"
+    hinter: str = ""  # a hinter from forge.yaml; otherwise each row's "hint" field
+    grader: str = ""  # offline: keep only hinted answers this grader passes
+    pass_threshold: float = 1.0
+    samples_per_prompt: int = 2  # offline: hinted answers tried per prompt
+    hint_template: str = "{prompt}\n\n(Hint, which the final answer must not mention: {hint})"
+    max_completion_length: int = 256
+    temperature: float = 1.0
+    learning_rate: float = 1e-5
+    per_device_batch_size: int = 2
+    grad_accum_steps: int = 4
+    logging_steps: int = 1
+
+
+def load_opsd_spec(path: str | None, overrides: list[str] | None = None) -> OPSDSpec:
+    data: dict = json.loads(Path(path).read_text()) if path else {}
+    known = {f.name for f in fields(OPSDSpec)}
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Unknown spec keys: {sorted(unknown)}")
+    for item in overrides or []:
+        key, _, raw = item.partition("=")
+        try:
+            data[key] = json.loads(raw)
+        except json.JSONDecodeError:
+            data[key] = raw
+    spec = OPSDSpec(**data)
+    if spec.mode not in ("online", "offline"):
+        raise ValueError("mode must be online or offline")
+    return spec
+
+
+@dataclass
+class DecisionSpec(SFTSpec):
+    """A small classifier on a chat model: rows {"input": text, "label": "yes"} or {"input": text, "probs":
+    {"yes": 0.8, "no": 0.2}}. Trained on the first token of each label, so serving returns a probability per label."""
+
+    output_dir: str = "outputs/decision-qwen3-0.6b"
+    load_in_4bit: bool = False
+    labels: list = field(default_factory=lambda: ["yes", "no"])
+    instructions: str = ""
+    learning_rate: float = 1e-4
+    per_device_batch_size: int = 8
+    grad_accum_steps: int = 1
+    max_seq_length: int = 512
+    logging_steps: int = 5
+
+
+def load_decision_spec(path: str | None, overrides: list[str] | None = None) -> DecisionSpec:
+    data: dict = json.loads(Path(path).read_text()) if path else {}
+    known = {f.name for f in fields(DecisionSpec)}
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Unknown spec keys: {sorted(unknown)}")
+    for item in overrides or []:
+        key, _, raw = item.partition("=")
+        try:
+            data[key] = json.loads(raw)
+        except json.JSONDecodeError:
+            data[key] = raw
+    spec = DecisionSpec(**data)
+    if len(spec.labels) < 2:
+        raise ValueError("a decision model needs at least two labels")
+    return spec

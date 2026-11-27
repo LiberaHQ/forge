@@ -25,6 +25,7 @@ ADAPTER_FILES = (
     "tokenizer_config.json",
     "chat_template.jinja",
     "special_tokens_map.json",
+    "decision.json",
 )
 
 

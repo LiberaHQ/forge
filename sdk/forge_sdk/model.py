@@ -75,3 +75,17 @@ class ChatModel:
             call.seconds = round(time.time() - t0, 3)
             if trace is not None:
                 trace.model_calls.append(call)
+
+
+    def decide(self, text: str | None = None, labels: list[str] | None = None, messages: list | None = None) -> dict:
+        """Call a decision model (POST /decide): returns {"label", "probs"}."""
+        body = {"model": self.model, **({"input": text} if text is not None else {"messages": messages or []})}
+        if labels:
+            body["labels"] = labels
+        try:
+            r = self._http.post(f"{self.base_url}/decide", json=body)
+        except httpx.HTTPError as e:
+            raise ModelError(f"decision call failed: {e}") from e
+        if r.status_code >= 400:
+            raise ModelError(f"HTTP {r.status_code}: {r.text[:300]}")
+        return r.json()

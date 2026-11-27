@@ -33,7 +33,7 @@ from peft import PeftModel
 from pydantic import BaseModel
 from transformers import TextIteratorStreamer
 
-from .models import chat_prompt, load_base, load_tokenizer
+from .models import chat_prompt, decision_messages, label_token_ids, load_base, load_tokenizer
 
 
 class ChatRequest(BaseModel):
@@ -105,6 +105,14 @@ def _text(content: Any) -> str:
     if isinstance(content, list):
         return "".join(p.get("text", "") for p in content if isinstance(p, dict))
     return str(content or "")
+
+
+class DecideIn(BaseModel):
+    model: str
+    input: str | None = None
+    messages: list[dict[str, Any]] | None = None  # decide about a conversation (rendered as text)
+    labels: list[str] | None = None  # default: the labels the decision model was trained with
+    instructions: str | None = None
 
 
 class LoraIn(BaseModel):
@@ -182,6 +190,48 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
                     m.set_adapter(next(n for n in m.peft_config if n != body.lora_name))
                 m.delete_adapter(body.lora_name)
         return {"status": "ok", "models": served()}
+
+    @app.post("/v1/decide")
+    def decide(req: DecideIn, authorization: str | None = Header(None)):
+        """Probability of each label (the decision model's first-token logits); label = the most likely."""
+        check_auth(authorization)
+        if req.model not in served():
+            raise HTTPException(404, f"model '{req.model}' not found; have {served()}")
+        meta = {}
+        path = adapters.get(req.model)
+        if path and os.path.exists(os.path.join(path, "decision.json")):
+            meta = json.load(open(os.path.join(path, "decision.json")))
+        labels = req.labels or meta.get("labels")
+        if not labels or len(labels) < 2:
+            raise HTTPException(422, "give at least two labels")
+        text = req.input
+        if text is None and req.messages:
+            text = "\n".join(f"{m.get('role', 'user').upper()}: {_text(m.get('content'))}" for m in req.messages)
+        if not text:
+            raise HTTPException(422, "give input or messages")
+        try:
+            ids = label_token_ids(tokenizer, labels)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        msgs = decision_messages(text, labels, req.instructions if req.instructions is not None else meta.get("instructions", ""))
+        enc = tokenizer(chat_prompt(tokenizer, msgs), return_tensors="pt", add_special_tokens=False).to(state["model"].device)
+        model = state["model"]
+        with lock:
+            ctx = nullcontext()
+            if req.model in adapters:
+                model.set_adapter(req.model)
+            elif state["peft"]:
+                ctx = model.disable_adapter()
+            with ctx, torch.inference_mode():
+                logits = model(**enc).logits[0, -1, ids].float()
+        probs = torch.softmax(logits, -1).tolist()
+        best = max(range(len(labels)), key=lambda k: probs[k])
+        return {
+            "model": req.model,
+            "label": labels[best],
+            "probs": {lbl: round(p, 6) for lbl, p in zip(labels, probs, strict=True)},
+            "usage": {"prompt_tokens": int(enc["input_ids"].shape[1]), "completion_tokens": 0},
+        }
 
     @app.post("/v1/chat/completions")
     def chat(req: ChatRequest, authorization: str | None = Header(None)):

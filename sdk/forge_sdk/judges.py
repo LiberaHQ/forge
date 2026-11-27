@@ -246,3 +246,31 @@ class LLMAnnotator(Judge):
                     v = None
             out[q["key"]] = v
         return out
+
+
+class DecisionGrader(Grader):
+    """Grades with a decision model (a deployment trained with forge train run --method decision): each
+    question is asked about the conversation; the score is the average probability of the pass label.
+    config: base_url (your forge gateway /v1), model (<project>/<deployment>), api_key_env, questions
+    (["Did the assistant answer the question?", ...]), pass_label ("yes"), labels (["yes", "no"])."""
+
+    def __init__(self, **config: Any):
+        super().__init__(**config)
+        key = os.environ.get(config.get("api_key_env", ""), "") if config.get("api_key_env") else None
+        self.model = ChatModel(config["base_url"], config["model"], api_key=key or None)
+        self.questions = config.get("questions") or ["Did the assistant answer well?"]
+        self.labels = config.get("labels") or ["yes", "no"]
+        self.pass_label = config.get("pass_label", self.labels[0])
+
+    def grade(self, trace: Trace, params: dict[str, Any]) -> Grade:
+        convo = "\n".join(f"{m['role'].upper()}: {m.get('content') or ''}" for m in trace.messages if m.get("role") != "system")
+        probs, notes = [], []
+        for q in self.questions:
+            try:
+                r = self.model.decide(f"{convo}\n\nQUESTION: {q}", self.labels)
+            except ModelError as e:
+                raise RuntimeError(f"decision model call failed: {e}") from e
+            p = float(r["probs"].get(self.pass_label, 0.0))
+            probs.append(p)
+            notes.append(f"{q[:40]}: {r['label']} ({p:.2f})")
+        return Grade(sum(probs) / len(probs), "; ".join(notes))

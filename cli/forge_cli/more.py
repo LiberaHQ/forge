@@ -365,3 +365,60 @@ def traces_download(
             if offset >= page["total"]:
                 break
     rprint(f"Saved {n} traces to {out}")
+
+
+# --- hints --------------------------------------------------------------------------------
+
+hints_app = typer.Typer(help="Hints for OPSD: write a hinter's hints into a dataset.", no_args_is_help=True)
+
+
+@hints_app.command("materialize")
+def hints_materialize(
+    hinter: Annotated[str, typer.Option(help="Hinter from forge.yaml")],
+    dataset: Annotated[str, typer.Option(help="Source dataset")],
+    name: Annotated[str, typer.Option(help="New dataset with a 'hint' on every row")],
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    project: ProjectOpt = None,
+) -> None:
+    """Run the hinter here over every row and upload the result, so OPSD runs need no code."""
+    import json as _json
+
+    import httpx
+
+    from forge_sdk import ForgeProject, ProjectError
+
+    try:
+        h = ForgeProject(project_file).get("hinters", hinter).make()
+    except ProjectError as e:
+        raise fail(str(e)) from e
+    p = resolve_project(project)
+    src = next((d for d in client.get(f"/v1/projects/{p['id']}/datasets") if d["name"] == dataset), None)
+    if src is None:
+        raise fail(f"dataset '{dataset}' not found")
+    url = client.get(f"/v1/datasets/{src['id']}/download")["url"]
+    rows = [_json.loads(ln) for ln in httpx.get(url, timeout=300).text.splitlines() if ln.strip()]
+    for r in rows:
+        r["hint"] = h.hint(r)
+    body = "".join(_json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode()
+    d = client.post(f"/v1/projects/{p['id']}/datasets", {"name": name, "kind": src["kind"]})
+    link = client.post(f"/v1/datasets/{d['id']}/upload")["url"]
+    import tempfile as _tmp
+
+    with _tmp.NamedTemporaryFile(suffix=".jsonl") as f:
+        f.write(body)
+        f.flush()
+        client.upload_file(link, f.name, len(body))
+    d = client.post(f"/v1/datasets/{d['id']}/finalize")
+    rprint(f"Dataset [bold]{name}[/bold]: {d.get('row_count')} rows with hints ({d['status']}).")
+
+
+@inference_app.command("decide")
+def inference_decide(
+    model: Annotated[str, typer.Argument(help="<project>/<deployment> of a decision model")],
+    text: str,
+    labels: Annotated[str | None, typer.Option(help="Comma-separated labels (default: the trained ones)")] = None,
+) -> None:
+    """Ask a decision model: prints the label and each label's probability."""
+    body = {"model": model, "input": text, **({"labels": [x.strip() for x in labels.split(",")]} if labels else {})}
+    r = client.post("/v1/decide", body)
+    rprint(f"[bold]{r['label']}[/bold]  " + "  ".join(f"{k} {v:.3f}" for k, v in r["probs"].items()))

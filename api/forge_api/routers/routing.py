@@ -37,6 +37,9 @@ class RouterIn(BaseModel):
     shadow: str | None = None
     shadow_fraction: float = Field(default=0.0, ge=0.0, le=1.0)
     rate_limit_rpm: int | None = Field(default=None, ge=1)
+    policy: str = Field(default="weighted", pattern=r"^(weighted|decision)$")
+    decision_model: str | None = None  # a deployment that is a decision model
+    label_targets: dict[str, str] | None = None  # decision label -> deployment name
 
     @field_validator("targets")
     @classmethod
@@ -55,6 +58,9 @@ class RouterOut(BaseModel):
     shadow: str | None
     shadow_fraction: float
     rate_limit_rpm: int | None
+    policy: str = "weighted"
+    decision_model: str | None = None
+    label_targets: dict[str, str] | None = None
     created_at: datetime
 
 
@@ -68,6 +74,9 @@ def _out(r: Router, project_name: str) -> RouterOut:
         shadow=r.shadow,
         shadow_fraction=r.shadow_fraction,
         rate_limit_rpm=r.rate_limit_rpm,
+        policy=r.policy or "weighted",
+        decision_model=r.decision_model,
+        label_targets=r.label_targets,
         created_at=r.created_at,
     )
 
@@ -79,6 +88,12 @@ def _check(db: Session, project_id: uuid.UUID, body: RouterIn, router_id: uuid.U
             raise HTTPException(422, f"deployment '{t}' not found in this project")
     if body.name in names:
         raise HTTPException(409, f"'{body.name}' is already a deployment name in this project")
+    if body.policy == "decision":
+        if not body.decision_model or not body.label_targets:
+            raise HTTPException(422, "a decision router needs decision_model and label_targets {label: deployment}")
+        for t in [body.decision_model, *body.label_targets.values()]:
+            if t not in names:
+                raise HTTPException(422, f"deployment '{t}' not found in this project")
 
 
 def router_for(db: Session, user: User, router_id: uuid.UUID) -> tuple[Router, str]:
@@ -101,6 +116,9 @@ def create_router(
         shadow=body.shadow,
         shadow_fraction=body.shadow_fraction,
         rate_limit_rpm=body.rate_limit_rpm,
+        policy=body.policy,
+        decision_model=body.decision_model,
+        label_targets=body.label_targets,
     )
     db.add(r)
     try:
@@ -132,6 +150,7 @@ def update_router(
     _check(db, r.project_id, body, router_id)
     r.name, r.targets, r.shadow = body.name, [t.model_dump() for t in body.targets], body.shadow
     r.shadow_fraction, r.rate_limit_rpm = body.shadow_fraction, body.rate_limit_rpm
+    r.policy, r.decision_model, r.label_targets = body.policy, body.decision_model, body.label_targets
     db.commit()
     db.refresh(r)
     return _out(r, pname)

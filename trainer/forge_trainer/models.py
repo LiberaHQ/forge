@@ -57,3 +57,17 @@ def chat_prompt(tokenizer, messages: list[dict], enable_thinking: bool = False, 
 
 def gpu_mem_gb() -> float:
     return torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
+
+
+def decision_messages(text: str, labels: list[str], instructions: str = "") -> list[dict]:
+    """The prompt a decision model is trained and served with: answer with exactly one label."""
+    system = (instructions + "\n" if instructions else "") + "Answer with exactly one of: " + ", ".join(labels) + "."
+    return [{"role": "system", "content": system}, {"role": "user", "content": text}]
+
+
+def label_token_ids(tokenizer, labels: list[str]) -> list[int]:
+    """First token of each label (with and without a leading space we take the bare form); must differ."""
+    ids = [tokenizer(lbl, add_special_tokens=False)["input_ids"][0] for lbl in labels]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"labels must start with different tokens: {labels}")
+    return ids
