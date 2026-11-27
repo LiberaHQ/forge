@@ -13,14 +13,15 @@ interface Side { model: string; messages: Msg[]; pending: string; busy: boolean;
 const blank = (model = ""): Side => ({ model, messages: [], pending: "", busy: false, error: null, stats: null });
 
 /** One call to the forge gateway with the browser's API key; streams when asked. */
-async function callModel(model: string, messages: Msg[], opts: { temperature: number; maxTokens: number; stream: boolean },
+async function callModel(model: string, messages: Msg[], opts: { temperature: number; maxTokens: number; stream: boolean; repetitionPenalty: number },
   onDelta: (t: string) => void): Promise<Stats> {
   const { url, key } = getCreds();
   const t0 = performance.now();
   const res = await fetch(`${url}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model, messages, temperature: opts.temperature, max_tokens: opts.maxTokens, stream: opts.stream }),
+    body: JSON.stringify({ model, messages, temperature: opts.temperature, max_tokens: opts.maxTokens, stream: opts.stream,
+      repetition_penalty: opts.repetitionPenalty }),
   });
   const base = { routedTo: res.headers.get("x-forge-routed-to"), traceId: res.headers.get("x-forge-trace-id") };
   if (!res.ok) {
@@ -66,6 +67,7 @@ export default function PlaygroundView() {
   const [input, setInput] = useState("");
   const [temperature, setTemperature] = useState(0.7);
   const [maxTokens, setMaxTokens] = useState(256);
+  const [repetition, setRepetition] = useState(1.15);
   const [stream, setStream] = useState(true);
   const [codeTab, setCodeTab] = useState<"curl" | "python">("python");
   const list = models?.data ?? [];
@@ -79,7 +81,7 @@ export default function PlaygroundView() {
     set((s) => ({ ...s, messages: [...s.messages, { role: "user", content: text }], pending: "", busy: true, error: null }));
     try {
       let out = "";
-      const stats = await callModel(side.model, msgs, { temperature, maxTokens, stream }, (d) => {
+      const stats = await callModel(side.model, msgs, { temperature, maxTokens, stream, repetitionPenalty: repetition }, (d) => {
         out += d;
         set((s) => ({ ...s, pending: out }));
       });
@@ -129,6 +131,10 @@ export default function PlaygroundView() {
           </label>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-6 text-sm">
+          <label className="flex items-center gap-2" title="1.0 = off. Higher discourages the model from repeating itself.">
+            Repetition penalty {repetition.toFixed(2)}
+            <input type="range" min={1} max={1.5} step={0.05} value={repetition} onChange={(e) => setRepetition(Number(e.target.value))} />
+          </label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={stream} onChange={(e) => setStream(e.target.checked)} /> Stream</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={compare}
             onChange={(e) => { setCompare(e.target.checked); setB(blank(list.find((m) => m.id !== sideA.model)?.id ?? "")); }} /> Compare with a second model</label>
@@ -159,8 +165,8 @@ export default function PlaygroundView() {
           <button key={t} onClick={() => setCodeTab(t)}
             className={`rounded px-2 py-0.5 ${codeTab === t ? "bg-zinc-200 dark:bg-zinc-800" : "text-zinc-500"}`}>{t}</button>))}
         </div>}>
-        <CodeBlock text={codeTab === "python" ? pythonSnippet(sideA.model, lastMsgs, temperature, maxTokens)
-          : curlSnippet(sideA.model, lastMsgs, temperature, maxTokens)} />
+        <CodeBlock text={codeTab === "python" ? pythonSnippet(sideA.model, lastMsgs, temperature, maxTokens, repetition)
+          : curlSnippet(sideA.model, lastMsgs, temperature, maxTokens, repetition)} />
         <p className="mt-2 text-xs text-zinc-500">Uses <code>$FORGE_API_KEY</code> from your environment; the key itself is never put in the snippet.</p>
       </Card>
     </div>
@@ -226,7 +232,7 @@ function CodeBlock({ text }: { text: string }) {
   );
 }
 
-function pythonSnippet(model: string, messages: Msg[], temperature: number, maxTokens: number): string {
+function pythonSnippet(model: string, messages: Msg[], temperature: number, maxTokens: number, rep: number): string {
   const msgs = messages.length ? messages : [{ role: "user", content: "Hello" }];
   return `import os
 from openai import OpenAI
@@ -237,13 +243,14 @@ reply = client.chat.completions.create(
     messages=${JSON.stringify(msgs, null, 4).replace(/\n/g, "\n    ")},
     temperature=${temperature},
     max_tokens=${maxTokens},
+    extra_body={"repetition_penalty": ${rep}},
 )
 print(reply.choices[0].message.content)`;
 }
 
-function curlSnippet(model: string, messages: Msg[], temperature: number, maxTokens: number): string {
+function curlSnippet(model: string, messages: Msg[], temperature: number, maxTokens: number, rep: number): string {
   const msgs = messages.length ? messages : [{ role: "user", content: "Hello" }];
-  const body = JSON.stringify({ model, messages: msgs, temperature, max_tokens: maxTokens }).replace(/'/g, "'\\''");
+  const body = JSON.stringify({ model, messages: msgs, temperature, max_tokens: maxTokens, repetition_penalty: rep }).replace(/'/g, "'\\''");
   return `curl ${getCreds().url}/v1/chat/completions \\
   -H "Authorization: Bearer $FORGE_API_KEY" \\
   -H "Content-Type: application/json" \\

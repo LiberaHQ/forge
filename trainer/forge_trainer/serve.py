@@ -43,6 +43,11 @@ class ChatRequest(BaseModel):
     temperature: float = 0.7
     top_p: float = 0.8
     stream: bool = False
+    # Repetition control. repetition_penalty is the vLLM/transformers knob (1.0 = off, ~1.1-1.3 = discourage
+    # repeats). OpenAI's frequency_penalty / presence_penalty (0..2) are mapped onto it when it isn't given.
+    repetition_penalty: float | None = None
+    frequency_penalty: float = 0.0
+    presence_penalty: float = 0.0
     # vLLM-style extra: {"enable_thinking": true} turns Qwen3 reasoning back on
     chat_template_kwargs: dict[str, Any] | None = None
 
@@ -151,6 +156,8 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
             temperature=req.temperature if sample else None,
             top_p=req.top_p if sample else None,
             top_k=None if not sample else 20,
+            repetition_penalty=req.repetition_penalty
+            or 1.0 + 0.15 * max(req.frequency_penalty, req.presence_penalty, 0.0),
             pad_token_id=tokenizer.pad_token_id,
         )
         rid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
