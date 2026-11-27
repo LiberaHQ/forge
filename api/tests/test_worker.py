@@ -48,7 +48,7 @@ class FakeGPU:
     def is_alive(self, pid):
         if self.on_poll:
             self.on_poll(self.n)
-        if self.killed:
+        if self.killed or getattr(self, "done", False):
             return False
         self.n += 1
         with (self.out / "metrics.jsonl").open("a") as f:
@@ -56,6 +56,7 @@ class FakeGPU:
         (self.out / "trainer_state" / f"checkpoint-{self.n * 2}").mkdir()
         if self.n < self.polls:
             return True
+        self.done = True
         if self.fail:
             self.log.write_text("Traceback...\ntorch.OutOfMemoryError: CUDA out of memory\n")
         else:
@@ -68,6 +69,11 @@ class FakeGPU:
 
     def kill(self, pid):
         self.killed = True
+
+    def kill_if(self, pid, marker):
+        self.killed_marked = (pid, marker)
+        self.killed = True
+        return True
 
     def read_lines(self, rel, start):
         p = self._p(rel)
@@ -270,3 +276,50 @@ def test_half_written_metrics_line_is_read_later(client, queued_run, tmp_path):
             return lines
 
     assert Runner(Partial(tmp_path), SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded
+
+
+def test_success_clears_gpu_pid(client, queued_run, tmp_path):
+    run, h = queued_run
+    rid = claim_next()
+    Runner(FakeGPU(tmp_path), SETTINGS, sleep=lambda s: None).execute(rid)
+    with db.SessionLocal() as s:
+        assert s.get(Run, rid).gpu_pid is None
+
+
+def test_stop_from_console_reaches_the_gpu_even_without_a_watcher(client, queued_run, tmp_path):
+    """The console's Stop only changes the status; the reaper kills the GPU process (checked by run id)."""
+    from forge_worker.runner import reap
+
+    run, h = queued_run
+    with db.SessionLocal() as s:
+        r = s.get(Run, run["id"])
+        r.status, r.gpu_pid = RunStatus.running, 777  # a worker started it, then crashed
+        s.commit()
+    assert client.post(f"/v1/runs/{run['id']}/cancel", headers=h).json()["status"] == "cancelled"
+    gpu = FakeGPU(tmp_path)
+    assert [str(x) for x in reap(gpu)] == [run["id"]]
+    assert gpu.killed_marked == (777, run["id"])
+    with db.SessionLocal() as s:
+        assert s.get(Run, run["id"]).gpu_pid is None
+    assert any("stopped the sft process on the GPU" in m for m in events(client, h, run["id"]))
+    assert reap(gpu) == []  # nothing left to do
+
+
+def test_restarted_worker_reattaches_to_running_training(client, queued_run, tmp_path):
+    from forge_worker.runner import orphaned_runs
+
+    run, h = queued_run
+    rid = claim_next()
+    gpu = FakeGPU(tmp_path)
+    spec = {"output_dir": f"outputs/run-{rid}"}
+    (tmp_path / f"runs/{rid}").mkdir(parents=True)
+    (tmp_path / f"runs/{rid}/spec.json").write_text(json.dumps(spec))
+    pid = gpu.start("forge_trainer.sft", ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
+    with db.SessionLocal() as s:
+        r = s.get(Run, rid)
+        r.status, r.gpu_pid = RunStatus.running, pid
+        s.commit()
+    assert orphaned_runs() == [rid]
+    assert Runner(gpu, SETTINGS, sleep=lambda s: None).resume(rid) == RunStatus.succeeded
+    msgs = events(client, h, rid)
+    assert any("watching this run again" in m for m in msgs) and any("adapter saved" in m for m in msgs)

@@ -19,7 +19,7 @@ from forge_api.db import SessionLocal
 from forge_api.models import Run, ServingNode
 
 from .provider import ProviderError, SSHProvider
-from .runner import Runner, claim_next
+from .runner import Runner, claim_next, orphaned_runs, reap
 from .serving import ServingManager
 from .settings import get_worker_settings
 
@@ -49,7 +49,20 @@ def main() -> None:
         + ("" if args.no_serving else " and the serving switch")
     )
     try:
+        for rid in orphaned_runs():  # runs a crashed or restarted worker was watching
+            print(f"run {rid}: re-attaching")
+            print(f"run {rid}: {runner.resume(rid).value}")
+        last_reap_error = ""
         while True:
+            try:
+                for rid in reap(provider):  # a stop in the console always reaches the GPU
+                    print(f"run {rid}: stopped its GPU process")
+            except ProviderError as e:
+                if str(e) != last_reap_error:  # say it once, not every few seconds
+                    print(f"could not check GPU processes (GPU machine unreachable?): {e}")
+                last_reap_error = str(e)
+            else:
+                last_reap_error = ""
             if not args.no_serving:
                 want, base = serving_switch()
                 if want:

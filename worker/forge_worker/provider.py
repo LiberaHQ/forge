@@ -30,6 +30,7 @@ class Provider(Protocol):
     def close_tunnel(self, handle: Any) -> None: ...
     def is_alive(self, pid: int) -> bool: ...
     def kill(self, pid: int) -> None: ...
+    def kill_if(self, pid: int, marker: str) -> bool: ...
     def read_lines(self, remote_rel: str, start: int) -> list[str]: ...
     def read_text(self, remote_rel: str) -> str | None: ...
     def list_dir(self, remote_rel: str) -> list[str]: ...
@@ -187,6 +188,21 @@ class SSHProvider:
 
     def kill(self, pid: int) -> None:
         self.sh(f"kill {pid} 2>/dev/null; sleep 3; kill -9 {pid} 2>/dev/null; true", check=False)
+
+    def kill_if(self, pid: int, marker: str) -> bool:
+        """Kill pid only if its command line mentions marker (pids get reused). True if it is gone now."""
+        m = shlex.quote(marker)
+        out = self.sh(
+            f"if [ -e /proc/{pid} ] && grep -qa {m} /proc/{pid}/cmdline; then kill {pid}; sleep 3; "
+            f"kill -9 {pid} 2>/dev/null; fi; if [ -e /proc/{pid} ] && grep -qa {m} /proc/{pid}/cmdline; "
+            f"then echo STILL; else echo GONE; fi",
+            check=False,
+        )
+        if "GONE" in out:
+            return True
+        if "STILL" in out:
+            return False
+        raise ProviderError("could not check the process")
 
     def read_lines(self, remote_rel: str, start: int) -> list[str]:
         out = self.sh(f"tail -n +{start + 1} {shlex.quote(remote_rel)} 2>/dev/null", check=False)

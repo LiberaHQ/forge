@@ -171,6 +171,9 @@ class Run(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Outcome numbers, e.g. an eval's {"mean_score", "pass_rate", "tasks", "errors"}
     result: Mapped[dict | None] = mapped_column(JSON)
+    # The training process on the GPU machine while it may be alive, so a stop always reaches the GPU,
+    # even if the worker that started it crashed. Cleared once the process is known to be gone.
+    gpu_pid: Mapped[int | None] = mapped_column(Integer)
 
 
 class EvalScore(Base):

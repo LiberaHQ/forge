@@ -173,6 +173,8 @@ class Runner:
                     return RunStatus.cancelled
                 module = "forge_trainer.grpo" if kind == RunKind.grpo else "forge_trainer.sft"
                 pid = self.p.start(module, ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
+                run.gpu_pid = pid  # so a stop reaches the GPU even if this worker dies
+                db.commit()
                 log(db, run, f"training started (pid {pid}, {ds.row_count:,} examples of {ds.name})")
                 transition(db, run, RunStatus.running)
 
@@ -183,6 +185,8 @@ class Runner:
             return self._fail(rid, pid, f"worker error: {e.__class__.__name__}: {e}")
         finally:
             self._cleanup(rid, out_rel)
+            if pid is not None:
+                self._forget_pid_if_gone(rid, pid)
 
     def _watch(self, rid: uuid.UUID, pid: int, out_rel: str, key: str = "loss") -> RunStatus:
         started = time.monotonic()
@@ -351,6 +355,35 @@ class Runner:
                 transition(db, run, RunStatus.failed, msg)
             return run.status
 
+    def _forget_pid_if_gone(self, rid: uuid.UUID, pid: int) -> None:
+        """Keep gpu_pid while the process may still run (the reaper finishes the job), clear it once gone."""
+        try:
+            gone = not self.p.is_alive(pid)
+        except ProviderError:
+            return
+        if gone:
+            with SessionLocal() as db:
+                run = db.get(Run, rid)
+                run.gpu_pid = None
+                db.commit()
+
+    def resume(self, rid: uuid.UUID) -> RunStatus:
+        """Re-attach to a training run a previous worker started (it crashed or was restarted)."""
+        with SessionLocal() as db:
+            run = db.get(Run, rid)
+            pid, kind = run.gpu_pid, run.kind
+            log(db, run, "worker restarted: watching this run again")
+        out_rel = f"outputs/run-{rid}"
+        try:
+            return self._watch(rid, pid, out_rel, "reward" if kind == RunKind.grpo else "loss")
+        except (RunFailed, ProviderError, OSError) as e:
+            return self._fail(rid, pid, str(e))
+        except Exception as e:  # noqa: BLE001
+            return self._fail(rid, pid, f"worker error: {e.__class__.__name__}: {e}")
+        finally:
+            self._cleanup(rid, out_rel)
+            self._forget_pid_if_gone(rid, pid)
+
     def _cleanup(self, rid: uuid.UUID, out_rel: str) -> None:
         """Free the machine's small disk: drop resume checkpoints and the copied dataset."""
         for path in (f"{out_rel}/trainer_state", f"runs/{rid}/train.jsonl"):
@@ -358,3 +391,39 @@ class Runner:
                 self.p.remove(path)
             except ProviderError:
                 pass
+
+
+TRAINING = (RunKind.sft, RunKind.grpo)
+
+
+def orphaned_runs() -> list[uuid.UUID]:
+    """Training runs marked running with a GPU process: a previous worker was watching them."""
+    with SessionLocal() as db:
+        return list(
+            db.scalars(
+                select(Run.id).where(Run.status == RunStatus.running, Run.gpu_pid.is_not(None), Run.kind.in_(TRAINING))
+            )
+        )
+
+
+def reap(provider: Provider) -> list[uuid.UUID]:
+    """Stop GPU processes of runs that are already over (cancelled from the console, failed, ...).
+    Returns the runs whose process was stopped."""
+    stopped = []
+    with SessionLocal() as db:
+        rows = db.scalars(
+            select(Run).where(
+                Run.gpu_pid.is_not(None), Run.status.in_([RunStatus.cancelled, RunStatus.failed, RunStatus.succeeded])
+            )
+        ).all()
+        for run in rows:
+            try:
+                gone = provider.kill_if(run.gpu_pid, str(run.id))
+            except ProviderError:
+                continue  # try again on the next pass
+            if gone:
+                log(db, run, f"stopped the {run.kind.value} process on the GPU (pid {run.gpu_pid})")
+                run.gpu_pid = None
+                db.commit()
+                stopped.append(run.id)
+    return stopped
