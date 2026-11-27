@@ -58,13 +58,13 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
         {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Run one with forge eval run." : "No training runs yet."}</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
-              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th></tr>
+              <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th><th /></tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {runs.map((r) => (
                 <tr key={r.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
                   <td className="py-2 font-mono">
-                    <Link href={`/runs/${r.id}`} className="underline-offset-2 hover:underline">{r.id.slice(0, 8)}</Link>
+                    <Link href={`/runs/${r.id}`} className="text-ember-500 underline-offset-2 hover:underline">{r.id.slice(0, 8)}</Link>
                   </td>
                   <td>{r.kind}</td>
                   <td className="text-zinc-600 dark:text-zinc-400">
@@ -74,6 +74,18 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
                   {isEval && <td className="font-mono">{evalResult(r)?.mean_score.toFixed(3) ?? "—"}</td>}
                   <td>{duration(r.started_at, r.finished_at)}</td>
                   <td className="text-zinc-500">{ago(r.created_at)}</td>
+                  <td className="text-right">
+                    {["queued", "provisioning", "running"].includes(r.status) && (
+                      <button className="rounded-md border border-red-200 px-2 py-0.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        onClick={async () => {
+                          if (!confirm(`Stop ${r.kind} run ${r.id.slice(0, 8)}? The worker stops it on the GPU; progress since the last checkpoint is lost.`)) return;
+                          try { await post(`/v1/runs/${r.id}/cancel`); reload(); }
+                          catch (err) { alert(err instanceof Error ? err.message : String(err)); }
+                        }}>
+                        Stop
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
