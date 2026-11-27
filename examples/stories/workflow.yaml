@@ -1,0 +1,27 @@
+# Train a story model, check it beats the base model, ask a person, then ship it.
+#   cd examples/stories && forge workflow run workflow.yaml -f
+name: story-release
+steps:
+  - name: train
+    type: sft
+    spec: {model: Qwen/Qwen3-0.6B, dataset: wp, max_steps: 125}
+  - name: baseline
+    type: eval
+    spec: {agent: story-rp, env: story, grader: repetition, dataset: story-prompts, model: Qwen/Qwen3-0.6B,
+           max_tokens: 200, pass_threshold: 0.8}
+  - name: eval
+    type: eval
+    spec: {agent: story-rp, env: story, grader: repetition, dataset: story-prompts,
+           checkpoint_id: "{{steps.train.checkpoint_id}}", max_tokens: 200, pass_threshold: 0.8}
+    gate: {metric: mean_score, min: 0.8}
+  - name: ship-it
+    type: approval
+    message: "Eval passed. Deploy the new story model?"
+  - name: promote
+    type: promote
+    checkpoint_id: "{{steps.train.checkpoint_id}}"
+  - name: deploy
+    type: deploy
+    deployment: story-model-v2          # existing name: becomes a new version, no downtime
+    checkpoint_id: "{{steps.train.checkpoint_id}}"
+    defaults: {repetition_penalty: 1.3}

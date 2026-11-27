@@ -1,0 +1,189 @@
+"""CLI commands for workflows and deployment versions (more commands live in main.py)."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Annotated
+
+import typer
+import yaml
+from rich import print as rprint
+from rich.table import Table
+
+from . import client
+from .client import fail
+from .main import ProjectOpt, ago, console, inference_app, resolve_deployment, resolve_project, status, upload_bundle
+
+workflow_app = typer.Typer(help="Workflows: train → eval → gate → approve → deploy, as one command.", no_args_is_help=True)
+
+NEEDS_BUNDLE = {"eval", "grade", "grpo", "opsd", "pipeline"}
+WF_ACTIVE = {"running", "waiting"}
+
+
+def resolve_workflow(wid: str, project: str | None) -> dict:
+    if len(wid) == 36:
+        return client.get(f"/v1/workflows/{wid}")
+    p = resolve_project(project)
+    found = [w for w in client.get(f"/v1/projects/{p['id']}/workflows") if w["id"].startswith(wid)]
+    if len(found) != 1:
+        raise fail(f"{'no' if not found else 'more than one'} workflow starts with '{wid}'")
+    return found[0]
+
+
+def load_spec(path: Path) -> dict:
+    try:
+        spec = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError) as e:
+        raise fail(f"can't read {path}: {e}") from e
+    if not isinstance(spec, dict):
+        raise fail(f"{path} must be a mapping with a 'steps' list")
+    return spec
+
+
+def show(w: dict) -> None:
+    rprint(f"[bold]{w['name']}[/bold] {status(w['status'])}  [dim]{w['id']}[/dim]")
+    for i, st in enumerate(w["steps"]):
+        s = w["state"].get(st["name"], {})
+        mark = {"succeeded": "[green]✓[/]", "failed": "[red]✗[/]", "running": "[blue]…[/]", "waiting": "[yellow]?[/]"}
+        line = f"  {mark.get(s.get('status'), '[dim]○[/]')} {st['name']} [dim]({st['type']})[/dim]"
+        if s.get("run_id"):
+            line += f" run {s['run_id'][:8]}"
+        if s.get("message"):
+            line += f" — {s['message']}"
+        rprint(line)
+    if w["status"] == "waiting":
+        rprint(f"[yellow]Waiting for approval:[/] forge workflow approve {w['id'][:8]}  (or reject)")
+    if w.get("error"):
+        rprint(f"[red]{w['error']}[/red]")
+
+
+@workflow_app.command("run")
+def workflow_run(
+    file: Annotated[Path, typer.Argument(help="workflow YAML")],
+    project_file: Annotated[Path, typer.Option(help="forge.yaml whose code eval/GRPO steps use")] = Path("forge.yaml"),
+    name: Annotated[str | None, typer.Option()] = None,
+    follow: Annotated[bool, typer.Option("--follow", "-f")] = False,
+    project: ProjectOpt = None,
+) -> None:
+    """Start a workflow from a YAML file. Steps that run your code get the bundle next to forge.yaml."""
+    p = resolve_project(project)
+    spec = load_spec(file)
+    need = [s for s in spec.get("steps", []) if s.get("type") in NEEDS_BUNDLE and not (s.get("spec") or {}).get("bundle")]
+    if need:
+        pf = project_file if project_file.exists() else file.parent / "forge.yaml"
+        if not pf.exists():
+            raise fail(f"steps {', '.join(s['name'] for s in need)} run your code: pass --project-file forge.yaml")
+        key = upload_bundle(p, pf)
+        for s in need:
+            s["spec"] = {**s["spec"], "bundle": key, "project_file": pf.name}
+    w = client.post(f"/v1/projects/{p['id']}/workflows", {"spec": spec, "name": name})
+    rprint(f"Started workflow [bold]{w['name']}[/bold] ({w['id'][:8]}), {len(w['steps'])} steps.")
+    if follow:
+        workflow_status(w["id"], follow=True, project=project)
+
+
+@workflow_app.command("list")
+def workflow_list(project: ProjectOpt = None) -> None:
+    p = resolve_project(project)
+    t = Table("ID", "NAME", "STATUS", "STEP", "STARTED")
+    for w in client.get(f"/v1/projects/{p['id']}/workflows"):
+        cur = w["steps"][w["step_index"]]["name"] if w["step_index"] < len(w["steps"]) else "done"
+        t.add_row(w["id"][:8], w["name"], status(w["status"]), cur, ago(w["created_at"]))
+    console.print(t)
+
+
+@workflow_app.command("status")
+def workflow_status(
+    workflow_id: str, follow: Annotated[bool, typer.Option("--follow", "-f")] = False, project: ProjectOpt = None
+) -> None:
+    """Show each step; -f keeps watching until the workflow ends or waits for you."""
+    w = resolve_workflow(workflow_id, project)
+    last = None
+    while True:
+        snap = (w["status"], w["step_index"], str(w["state"]))
+        if snap != last:
+            show(w)
+            last = snap
+        if not follow or w["status"] not in WF_ACTIVE or w["status"] == "waiting":
+            return
+        time.sleep(5)
+        w = client.get(f"/v1/workflows/{w['id']}")
+
+
+@workflow_app.command("approve")
+def workflow_approve(workflow_id: str, note: str | None = None, project: ProjectOpt = None) -> None:
+    w = resolve_workflow(workflow_id, project)
+    show(client.post(f"/v1/workflows/{w['id']}/approve", {"note": note}))
+
+
+@workflow_app.command("reject")
+def workflow_reject(workflow_id: str, note: str | None = None, project: ProjectOpt = None) -> None:
+    w = resolve_workflow(workflow_id, project)
+    show(client.post(f"/v1/workflows/{w['id']}/reject", {"note": note}))
+
+
+@workflow_app.command("cancel")
+def workflow_cancel(workflow_id: str, project: ProjectOpt = None) -> None:
+    """Stop the workflow and any run it started."""
+    w = resolve_workflow(workflow_id, project)
+    show(client.post(f"/v1/workflows/{w['id']}/cancel"))
+
+
+@workflow_app.command("retry")
+def workflow_retry(workflow_id: str, project: ProjectOpt = None) -> None:
+    """Run a finished or failed workflow again, keeping the steps that already succeeded."""
+    w = resolve_workflow(workflow_id, project)
+    show(client.post(f"/v1/workflows/{w['id']}/retry"))
+
+
+@workflow_app.command("check")
+def workflow_check(file: Path, project: ProjectOpt = None) -> None:
+    """Validate a workflow file without starting it."""
+    p = resolve_project(project)
+    r = client.post(f"/v1/projects/{p['id']}/workflows/validate", {"spec": load_spec(file)})
+    rprint(f"[green]ok[/green]: {' → '.join(r['steps'])}")
+
+
+# --- deployment versions ---------------------------------------------------------------
+
+
+@inference_app.command("update")
+def inference_update(
+    name: str,
+    checkpoint_id: Annotated[str | None, typer.Option(help="Promoted checkpoint to serve")] = None,
+    run: Annotated[str | None, typer.Option(help="Serve this run's final checkpoint")] = None,
+    rollback: Annotated[int | None, typer.Option(help="Serve an earlier version again")] = None,
+    rename: Annotated[str | None, typer.Option(help="New deployment name")] = None,
+    note: str = "",
+    project: ProjectOpt = None,
+) -> None:
+    """New version of a deployment (no downtime: the old one serves until the new one is loaded)."""
+    d = resolve_deployment(name, project)
+    if rename:
+        d = client.call("PATCH", f"/v1/deployments/{d['id']}/meta", json={"name": rename})
+        rprint(f"Renamed to {d['model']}.")
+    if run and not checkpoint_id:
+        from .main import resolve_run
+
+        r = resolve_run(run, project)
+        cks = [c for c in client.get(f"/v1/runs/{r['id']}/checkpoints") if c["r2_prefix"].startswith("runs/")]
+        if not cks:
+            raise fail("that run has no stored final checkpoint")
+        checkpoint_id = cks[-1]["id"]
+    if checkpoint_id or rollback is not None:
+        body = {"rollback_to": rollback} if rollback is not None else {"checkpoint_id": checkpoint_id, "note": note}
+        d = client.post(f"/v1/deployments/{d['id']}/versions", body)
+        rprint(f"{d['model']} is now on version {d['version']} (live: v{d['live_version'] or d['version']}).")
+    elif not rename:
+        raise fail("give --checkpoint-id, --run, --rollback or --rename")
+
+
+@inference_app.command("versions")
+def inference_versions(name: str, project: ProjectOpt = None) -> None:
+    d = resolve_deployment(name, project)
+    t = Table("VERSION", "CHECKPOINT", "NOTE", "CREATED", "")
+    for v in client.get(f"/v1/deployments/{d['id']}/versions"):
+        flag = "live" if v["live"] else ("loading" if v["current"] else "")
+        t.add_row(f"v{v['version']}", v["checkpoint_id"][:8], v["note"], ago(v["created_at"]), flag)
+    console.print(t)

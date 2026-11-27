@@ -19,6 +19,8 @@ from forge_api.db import SessionLocal
 from forge_api.models import Run, ServingNode
 
 from .online import score_conversations
+from forge_api.workflows import advance as advance_workflows
+
 from .provider import ProviderError, SSHProvider
 from .runner import Runner, claim_next, orphaned_runs, reap, reap_job_servers
 from .serving import ServingManager
@@ -87,6 +89,13 @@ def main() -> None:
                     mgr._set_node(healthy=False, message="stopped")
                     mgr = None
                     print("serving: stopped")
+
+            try:
+                with SessionLocal() as db:
+                    if n := advance_workflows(db):
+                        print(f"workflows: {n} step change(s)")
+            except Exception as e:  # noqa: BLE001 - a bad workflow must never stop the worker
+                print(f"workflow problem: {e}")
 
             try:
                 if n := score_conversations():

@@ -51,6 +51,9 @@ class RunKind(enum.StrEnum):
     promote = "promote"  # test-load a checkpoint before it can be deployed
     grade = "grade"  # rescore an eval's saved traces with a (new) grader, no model calls
     distill = "distill"  # a teacher model writes the answers, then the student is fine-tuned on them
+    opsd = "opsd"  # on-policy self-distillation: the model learns to do without a hinter's hints
+    decision = "decision"  # a small yes/no (or label) model, for graders and routers
+    pipeline = "pipeline"  # a Python data pipeline that writes a dataset
 
 
 class PromotionStatus(enum.StrEnum):
@@ -236,6 +239,10 @@ class Deployment(Base):
     online_eval: Mapped[dict | None] = mapped_column(JSON)
     # Sampling defaults the gateway fills in when a request leaves them out (see SAMPLING_KEYS).
     defaults: Mapped[dict | None] = mapped_column(JSON)
+    # Versions: a new checkpoint loads next to the old one; traffic moves once it is loaded (no downtime).
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    live_version: Mapped[int | None] = mapped_column(Integer)
+    tags: Mapped[list | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -309,3 +316,45 @@ class Router(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class WorkflowStatus(enum.StrEnum):
+    running = "running"
+    waiting = "waiting"  # an approval step is waiting for a person
+    succeeded = "succeeded"
+    failed = "failed"
+    cancelled = "cancelled"
+
+
+class Workflow(Base):
+    """Steps run in order (train -> eval -> gate -> promote -> deploy ...); the worker advances them."""
+
+    __tablename__ = "workflows"
+    id: Mapped[uuid.UUID] = _uuid()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    spec: Mapped[dict] = mapped_column(JSON)  # {"steps": [...], "hooks": {...}}
+    status: Mapped[WorkflowStatus] = mapped_column(_enum(WorkflowStatus), default=WorkflowStatus.running, index=True)
+    step_index: Mapped[int] = mapped_column(Integer, default=0)
+    # per step name: {"status", "run_id", "checkpoint_id", "result", "message", ...}
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = _created()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def adapter_name(deployment_id: uuid.UUID | str, version: int) -> str:
+    """Name of a deployment version's adapter on the model server."""
+    return str(deployment_id) if version <= 1 else f"{deployment_id}-v{version}"
+
+
+class DeploymentVersion(Base):
+    __tablename__ = "deployment_versions"
+    __table_args__ = (UniqueConstraint("deployment_id", "version"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    deployment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("deployments.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id", ondelete="RESTRICT"))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = _created()

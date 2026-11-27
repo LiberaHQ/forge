@@ -60,6 +60,7 @@ class Client:
         self.runs = _Runs(self)
         self.checkpoints = _Checkpoints(self)
         self.inference = _Inference(self)
+        self.workflows = _Workflows(self)
 
     def request(self, method: str, path: str, **kw: Any) -> Any:
         r = self._http.request(method, path, headers=self._auth, **kw)
@@ -284,7 +285,58 @@ class _Inference(_Part):
         r = self.c.request("POST", "/v1/chat/completions", json={"model": model, "messages": messages, **params})
         return r["choices"][0]["message"]["content"]
 
+    def update(self, deployment_id: str, checkpoint_id: str | None = None, rollback_to: int | None = None) -> dict:
+        """New version (no downtime) on another checkpoint, or roll back to an earlier version."""
+        body = {"rollback_to": rollback_to} if rollback_to is not None else {"checkpoint_id": checkpoint_id}
+        return self.c.request("POST", f"/v1/deployments/{deployment_id}/versions", json=body)
+
+    def versions(self, deployment_id: str) -> list[dict]:
+        return self.c.request("GET", f"/v1/deployments/{deployment_id}/versions")
+
+    def set_defaults(self, deployment_id: str, **defaults: float) -> dict:
+        return self.c.request("PATCH", f"/v1/deployments/{deployment_id}", json={"defaults": defaults})
+
     def conversations(self, project: str, **filters: Any) -> list[dict]:
         return self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/conversations", params=filters)[
             "items"
         ]
+
+
+class _Workflows(_Part):
+    """Steps run in order: training, evals with gates, approvals, promote, deploy (see forge_api.workflows)."""
+
+    def run(self, project: str, spec: dict | str | Path, project_file: str | Path = "forge.yaml") -> dict:
+        if not isinstance(spec, dict):
+            import yaml
+
+            spec = yaml.safe_load(Path(spec).read_text())
+        steps = spec.get("steps", [])
+        if any(s.get("type") in ("eval", "grade", "grpo", "opsd", "pipeline") for s in steps):
+            b = self.c.upload_bundle(project, project_file)
+            for s in steps:
+                if s.get("type") in ("eval", "grade", "grpo", "opsd", "pipeline") and "bundle" not in s["spec"]:
+                    s["spec"] = {**s["spec"], **b}
+        return self.c.request("POST", f"/v1/projects/{self.c.project_id(project)}/workflows", json={"spec": spec})
+
+    def get(self, workflow_id: str) -> dict:
+        return self.c.request("GET", f"/v1/workflows/{workflow_id}")
+
+    def list(self, project: str) -> list[dict]:
+        return self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/workflows")
+
+    def approve(self, workflow_id: str, note: str | None = None) -> dict:
+        return self.c.request("POST", f"/v1/workflows/{workflow_id}/approve", json={"note": note})
+
+    def reject(self, workflow_id: str, note: str | None = None) -> dict:
+        return self.c.request("POST", f"/v1/workflows/{workflow_id}/reject", json={"note": note})
+
+    def cancel(self, workflow_id: str) -> dict:
+        return self.c.request("POST", f"/v1/workflows/{workflow_id}/cancel")
+
+    def wait(self, workflow_id: str, poll: float = 5.0) -> dict:
+        """Until it ends or waits for an approval."""
+        while True:
+            w = self.get(workflow_id)
+            if w["status"] != "running":
+                return w
+            time.sleep(poll)

@@ -1226,5 +1226,9 @@ def inference_chat(
     console.print(f"[dim]{model} · {' · '.join(parts)}[/dim]")
 
 
+from .more import workflow_app  # noqa: E402  (registers more inference commands too)
+
+app.add_typer(workflow_app, name="workflow")
+
 if __name__ == "__main__":
     app()

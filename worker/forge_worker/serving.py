@@ -22,7 +22,7 @@ import httpx
 from sqlalchemy import select
 
 from forge_api.db import SessionLocal
-from forge_api.models import Checkpoint, Deployment, DeploymentStatus, ServingNode
+from forge_api.models import Checkpoint, Deployment, DeploymentStatus, DeploymentVersion, ServingNode, adapter_name
 
 from .promote import copy_prefix
 from .provider import Provider, ProviderError, SSHProvider
@@ -113,6 +113,7 @@ class ServingManager:
                 .where(Deployment.status != DeploymentStatus.failed)
             ).all()
             wanted: dict[str, str] = {}
+            keep: set[str] = set()  # the live version keeps serving while a new one loads
             for d, ck in rows:
                 if d.base_model != self.base:
                     d.status, d.error = (
@@ -122,13 +123,12 @@ class ServingManager:
                 elif not ck.promoted_prefix:
                     d.status, d.error = DeploymentStatus.failed, "checkpoint is not promoted"
                 else:
-                    wanted[str(d.id)] = ck.promoted_prefix
+                    wanted[adapter_name(d.id, d.version)] = ck.promoted_prefix
+                    if d.live_version and d.live_version != d.version:
+                        keep.add(adapter_name(d.id, d.live_version))
             db.commit()
 
-        for name in sorted(self.loaded - set(wanted)):  # deleted deployments
-            self._post("/v1/unload_lora_adapter", {"lora_name": name})
-            self.p.remove(f"serving/adapters/{name}")
-            self.loaded.discard(name)
+        self._unload(self.loaded - set(wanted) - keep)  # deleted deployments
 
         for name, prefix in wanted.items():
             if name in self.loaded:
@@ -143,15 +143,37 @@ class ServingManager:
             except (ProviderError, OSError, httpx.HTTPError, Exception) as e:  # noqa: BLE001
                 ok, err = False, str(e)[:500]
             with SessionLocal() as db:
-                d = db.get(Deployment, uuid.UUID(name))
+                d = db.get(Deployment, uuid.UUID(name[:36]))
                 if d is None:
                     continue
                 if ok:
                     self.loaded.add(name)
-                    d.status, d.error = DeploymentStatus.ready, None
+                    d.status, d.error, d.live_version = DeploymentStatus.ready, None, d.version
+                elif d.live_version and d.live_version != d.version and adapter_name(d.id, d.live_version) in self.loaded:
+                    # the new version failed: keep serving the old one and go back to it
+                    old = db.scalar(
+                        select(DeploymentVersion).where(
+                            DeploymentVersion.deployment_id == d.id, DeploymentVersion.version == d.live_version
+                        )
+                    )
+                    d.error = f"version {d.version} could not load, still serving v{d.live_version}: {err}"
+                    d.version = d.live_version
+                    if old is not None:
+                        d.checkpoint_id = old.checkpoint_id
                 else:
                     d.status, d.error = DeploymentStatus.failed, f"could not load adapter: {err}"
                 db.commit()
+        # once a new version is loaded, the version it replaced can go
+        self._unload(self.loaded - set(wanted) - {k for k in keep if not self._replaced(k, wanted)})
+
+    def _replaced(self, old_name: str, wanted: dict[str, str]) -> bool:
+        return any(n[:36] == old_name[:36] and n in self.loaded for n in wanted)
+
+    def _unload(self, names: set[str]) -> None:
+        for name in sorted(names):
+            self._post("/v1/unload_lora_adapter", {"lora_name": name})
+            self.p.remove(f"serving/adapters/{name}")
+            self.loaded.discard(name)
 
     def _post(self, path: str, body: dict) -> httpx.Response:
         return httpx.post(f"{self.url}{path}", json=body, timeout=300)

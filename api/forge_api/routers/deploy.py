@@ -35,6 +35,7 @@ from ..models import (
     RunKind,
     ServingNode,
     User,
+    adapter_name,
 )
 from ..schemas import CheckpointOut, RunOut
 from ..security import current_user
@@ -99,6 +100,9 @@ class DeploymentOut(BaseModel):
     zdr: bool = False
     online_eval: dict | None = None
     defaults: dict | None = None
+    version: int = 1
+    live_version: int | None = None
+    tags: list | None = None
     created_at: datetime
 
 
@@ -116,6 +120,9 @@ def _out(db: Session, d: Deployment) -> DeploymentOut:
         zdr=d.zdr,
         online_eval=d.online_eval,
         defaults=d.defaults,
+        version=d.version or 1,
+        live_version=d.live_version,
+        tags=d.tags,
         created_at=d.created_at,
     )
 
@@ -314,7 +321,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
     for k, v in (row.defaults or {}).items():  # the deployment's sampling defaults; the request wins
         if body.get(k) is None:
             body[k] = v
-    body["model"] = str(dep_id)
+    body["model"] = adapter_name(dep_id, row.live_version or row.version)
     trace_id = request.headers.get("x-forge-trace-id") or uuid.uuid4().hex
     headers = {"X-Forge-Trace-Id": trace_id}
     if routed_to:
@@ -324,7 +331,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         BackgroundTask(
             _shadow,
             f"{node.url}/v1/chat/completions",
-            {**body, "model": str(shadow_to.id), "stream": False},
+            {**body, "model": adapter_name(shadow_to.id, shadow_to.live_version or shadow_to.version), "stream": False},
             shadow_to.id,
         )
         if shadow_to is not None
