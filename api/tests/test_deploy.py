@@ -182,3 +182,86 @@ def test_stale_heartbeat_means_503(client, queued_run, tmp_path, upstream):  # n
     assert r.status_code == 503 and "no healthy serving machine" in r.json()["error"]["message"]
     with db.SessionLocal() as s:
         assert s.query(Deployment).count() == 1 and s.query(DeploymentUsage).count() == 0
+
+
+def _two_ready_deployments(client, qr, tmp_path, port):
+    ck, h, pid = trained_checkpoint(client, qr, tmp_path)
+    with db.SessionLocal() as s:
+        c = s.get(Checkpoint, ck["id"])
+        c.promotion_status, c.promoted_prefix = "available", c.r2_prefix
+        s.commit()
+    ids = {}
+    for name in ("v1", "v2"):
+        ids[name] = client.post(
+            f"/v1/projects/{pid}/deployments", json={"name": name, "checkpoint_id": ck["id"]}, headers=h
+        ).json()["id"]
+    ServingManager(ServeGPU(tmp_path / "gpu", port), "Qwen/Qwen3-0.6B").tick()
+    return h, pid, ids
+
+
+def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upstream):  # noqa: F811
+    from forge_api.routers.routing import _redis
+
+    for k in _redis().scan_iter("forge:rl:*"):  # only this app's rate-limit counters, in the test db
+        _redis().delete(k)
+    port, state = upstream
+    h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
+    bad = client.post(
+        f"/v1/projects/{pid}/routers", json={"name": "v1", "targets": [{"deployment": "v1", "weight": 1}]}, headers=h
+    )
+    assert bad.status_code == 409  # a router can't take a deployment's name
+    r = client.post(
+        f"/v1/projects/{pid}/routers",
+        json={
+            "name": "chat",
+            "targets": [{"deployment": "v1", "weight": 1}],
+            "shadow": "v2",
+            "shadow_fraction": 1.0,
+            "rate_limit_rpm": 3,
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    router = r.json()
+    assert "p/chat" in [m["id"] for m in client.get("/v1/models", headers=h).json()["data"]]
+
+    body = {"model": "p/chat", "messages": [{"role": "user", "content": "hi"}]}
+    state["asked"].clear()
+    first = client.post("/v1/chat/completions", json=body, headers=h)
+    assert first.status_code == 200 and first.headers["x-forge-routed-to"] == "v1"
+    assert first.json()["model"] == "p/chat"
+    assert state["asked"] == [ids["v1"], ids["v2"]]  # served by v1, copied to the shadow v2
+    for _ in range(2):
+        assert client.post("/v1/chat/completions", json=body, headers=h).status_code == 200
+    limited = client.post("/v1/chat/completions", json=body, headers=h)
+    assert limited.status_code == 429 and 1 <= int(limited.headers["retry-after"]) <= 60
+
+    # gradual rollout: move the traffic to v2, no limit
+    upd = client.put(
+        f"/v1/routers/{router['id']}",
+        json={"name": "chat", "targets": [{"deployment": "v1", "weight": 1}, {"deployment": "v2", "weight": 1000}]},
+        headers=h,
+    ).json()
+    assert upd["rate_limit_rpm"] is None and upd["shadow"] is None
+    with db.SessionLocal() as s:  # v1 goes down: the router skips it
+        s.get(Deployment, ids["v1"]).status = "failed"
+        s.commit()
+    seen = {client.post("/v1/chat/completions", json=body, headers=h).headers["x-forge-routed-to"] for _ in range(5)}
+    assert seen == {"v2"}
+    with db.SessionLocal() as s:
+        s.get(Deployment, ids["v2"]).status = "failed"
+        s.commit()
+    assert client.post("/v1/chat/completions", json=body, headers=h).status_code == 503
+
+
+def test_pick_respects_weights():
+    import random
+
+    from forge_api.routers.routing import pick
+
+    rng = random.Random(0)
+    picks = [
+        pick([{"deployment": "a", "weight": 9}, {"deployment": "b", "weight": 1}], {"a", "b"}, rng) for _ in range(2000)
+    ]
+    assert 0.85 < picks.count("a") / 2000 < 0.95
+    assert pick([{"deployment": "a", "weight": 1}], set()) is None

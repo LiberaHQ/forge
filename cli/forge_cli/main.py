@@ -35,6 +35,10 @@ checkpoints_app = typer.Typer(help="Promote checkpoints so they can be deployed.
 inference_app = typer.Typer(help="Deploy checkpoints behind an OpenAI-compatible endpoint.", no_args_is_help=True)
 app.add_typer(checkpoints_app, name="checkpoints")
 app.add_typer(inference_app, name="inference")
+routers_app = typer.Typer(
+    help="Split traffic between deployments, shadow test, and rate-limit keys.", no_args_is_help=True
+)
+app.add_typer(routers_app, name="routers")
 
 console = Console()
 ACTIVE = {"queued", "provisioning", "running"}
@@ -722,3 +726,93 @@ def inference_delete(name: str, project: ProjectOpt = None) -> None:
     d = resolve_deployment(name, project)
     client.delete(f"/v1/deployments/{d['id']}")
     rprint(f"Deleted {d['model']}. The serving manager unloads it on its next pass.")
+
+
+# --- routers ------------------------------------------------------------------------
+
+
+def _router_body(
+    name: str, target: list[str], shadow: str | None, shadow_fraction: float, rate_limit: int | None
+) -> dict:
+    targets = []
+    for t in target:
+        dep, sep, w = t.partition("=")
+        if not sep or not w.isdigit():
+            raise fail(f"--target expects deployment=weight, got '{t}'")
+        targets.append({"deployment": dep, "weight": int(w)})
+    return {
+        "name": name,
+        "targets": targets,
+        "shadow": shadow,
+        "shadow_fraction": shadow_fraction,
+        "rate_limit_rpm": rate_limit,
+    }
+
+
+TargetOpt = Annotated[list[str], typer.Option("--target", help="deployment=weight, repeat for each")]
+ShadowOpt = Annotated[str | None, typer.Option(help="Deployment that gets copies of requests (answers discarded)")]
+FractionOpt = Annotated[float, typer.Option(help="Share of requests copied to --shadow, 0..1")]
+LimitOpt = Annotated[int | None, typer.Option("--rate-limit", help="Requests per minute per API key")]
+
+
+def _show_router(r: dict) -> None:
+    split = ", ".join(f"{t['deployment']} {t['weight']}" for t in r["targets"])
+    extra = f"; shadow {r['shadow']} at {r['shadow_fraction']:.0%}" if r["shadow"] else ""
+    limit = f"; {r['rate_limit_rpm']} req/min per key" if r["rate_limit_rpm"] else ""
+    rprint(f"[bold]{r['model']}[/bold] → {split}{extra}{limit}")
+
+
+@routers_app.command("create")
+def routers_create(
+    name: Annotated[str, typer.Option()],
+    target: TargetOpt,
+    shadow: ShadowOpt = None,
+    shadow_fraction: FractionOpt = 0.0,
+    rate_limit: LimitOpt = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Create a router, e.g. --target v1=90 --target v2=10. Clients call it as <project>/<name>."""
+    p = resolve_project(project)
+    _show_router(
+        client.post(f"/v1/projects/{p['id']}/routers", _router_body(name, target, shadow, shadow_fraction, rate_limit))
+    )
+
+
+@routers_app.command("update")
+def routers_update(
+    name: str,
+    target: TargetOpt,
+    shadow: ShadowOpt = None,
+    shadow_fraction: FractionOpt = 0.0,
+    rate_limit: LimitOpt = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Replace a router's split, shadow and limit (gradual rollout: 90/10, then 50/50, then 0/100)."""
+    p = resolve_project(project)
+    r = next((x for x in client.get(f"/v1/projects/{p['id']}/routers") if x["name"] == name), None)
+    if r is None:
+        raise fail(f"no router '{name}'")
+    _show_router(
+        client.call(
+            "PUT", f"/v1/routers/{r['id']}", json=_router_body(name, target, shadow, shadow_fraction, rate_limit)
+        )
+    )
+
+
+@routers_app.command("list")
+def routers_list(project: ProjectOpt = None) -> None:
+    """List routers."""
+    p = resolve_project(project)
+    for r in client.get(f"/v1/projects/{p['id']}/routers"):
+        _show_router(r)
+
+
+@routers_app.command("delete")
+def routers_delete(name: str, project: ProjectOpt = None) -> None:
+    """Delete a router."""
+    p = resolve_project(project)
+    r = next((x for x in client.get(f"/v1/projects/{p['id']}/routers") if x["name"] == name), None)
+    if r is None:
+        raise fail(f"no router '{name}'")
+    client.delete(f"/v1/routers/{r['id']}")
+    rprint(f"Deleted router {r['model']}.")

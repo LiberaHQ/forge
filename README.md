@@ -175,9 +175,13 @@ Call it like any OpenAI model, with your forge API key, as `<project>/<deploymen
 
 ```python
 from openai import OpenAI
+
 client = OpenAI(base_url="http://localhost:8800/v1", api_key="<FORGE_API_KEY>")
-print(client.chat.completions.create(model="writing/story-model",
-      messages=[{"role": "user", "content": "Hello"}]).choices[0].message.content)
+print(
+    client.chat.completions.create(model="writing/story-model", messages=[{"role": "user", "content": "Hello"}])
+    .choices[0]
+    .message.content
+)
 ```
 
 Requests before a deployment is ready get HTTP 503 with `Retry-After`. Usage (requests, tokens in and out, errors) is

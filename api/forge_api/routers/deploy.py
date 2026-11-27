@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import time
 import uuid
 from datetime import UTC, date, datetime
@@ -16,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from ..db import SessionLocal, get_db
 from ..models import (
@@ -25,6 +27,7 @@ from ..models import (
     DeploymentUsage,
     Project,
     PromotionStatus,
+    Router,
     Run,
     RunEvent,
     RunKind,
@@ -34,6 +37,7 @@ from ..models import (
 from ..schemas import CheckpointOut, RunOut
 from ..security import current_user
 from .deps import project_for, run_for
+from .routing import pick, rate_limited
 
 router = APIRouter(prefix="/v1", tags=["deploy"])
 NAME = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$"
@@ -207,6 +211,16 @@ def record_usage(deployment_id: uuid.UUID, prompt: int, completion: int, error: 
         db.commit()
 
 
+async def _shadow(url: str, body: dict, dep_id: uuid.UUID) -> None:
+    try:
+        async with httpx.AsyncClient(timeout=600) as c:
+            r = await c.post(url, json=body)
+        u = (r.json().get("usage") or {}) if r.status_code < 400 else {}
+        record_usage(dep_id, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), error=r.status_code >= 400)
+    except (httpx.HTTPError, ValueError):
+        record_usage(dep_id, 0, 0, error=True)
+
+
 def _node(db: Session) -> ServingNode | None:
     n = db.get(ServingNode, "default")
     if n is None or not n.healthy or not n.url or n.heartbeat_at is None:
@@ -224,6 +238,18 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
         .join(Project, Project.id == Deployment.project_id)
         .where(Project.org_id == user.org_id, Deployment.status == DeploymentStatus.ready)
     ).all()
+    routers = db.execute(
+        select(Router, Project).join(Project, Project.id == Router.project_id).where(Project.org_id == user.org_id)
+    ).all()
+    data_routers = [
+        {
+            "id": f"{p.name}/{r.name}",
+            "object": "model",
+            "created": int(r.created_at.timestamp()),
+            "owned_by": "forge-router",
+        }
+        for r, p in routers
+    ]
     return {
         "object": "list",
         "data": [
@@ -234,7 +260,8 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
                 "owned_by": "forge",
             }
             for d, p in rows
-        ],
+        ]
+        + data_routers,
     }
 
 
@@ -247,13 +274,28 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         return oai_error(400, "body must be JSON")
     public = str(body.get("model", ""))
     proj_name, _, dep_name = public.partition("/")
-    row = db.execute(
-        select(Deployment)
-        .join(Project, Project.id == Deployment.project_id)
-        .where(Project.org_id == user.org_id, Project.name == proj_name, Deployment.name == dep_name)
-    ).scalar_one_or_none()
+    project = db.scalar(select(Project).where(Project.org_id == user.org_id, Project.name == proj_name))
+    row = None
+    routed_to = None
+    shadow_to = None
+    if project is not None:
+        row = db.scalar(select(Deployment).where(Deployment.project_id == project.id, Deployment.name == dep_name))
+        rt = None if row else db.scalar(select(Router).where(Router.project_id == project.id, Router.name == dep_name))
+        if rt is not None:
+            if rt.rate_limit_rpm:
+                wait = rate_limited(rt.id, request.headers.get("authorization", ""), rt.rate_limit_rpm)
+                if wait:
+                    return oai_error(429, f"rate limit of {rt.rate_limit_rpm} requests/minute reached", wait)
+            deps = {d.name: d for d in db.scalars(select(Deployment).where(Deployment.project_id == project.id))}
+            ready = {n for n, d in deps.items() if d.status == DeploymentStatus.ready}
+            routed_to = pick(rt.targets, ready)
+            if routed_to is None:
+                return oai_error(503, f"no deployment behind router '{rt.name}' is ready", 30)
+            row = deps[routed_to]
+            if rt.shadow and rt.shadow in ready and random.random() < rt.shadow_fraction:
+                shadow_to = deps[rt.shadow]
     if row is None:
-        return oai_error(404, f"model '{public}' not found; use '<project>/<deployment>' (see GET /v1/models)")
+        return oai_error(404, f"model '{public}' not found; use '<project>/<deployment or router>' (GET /v1/models)")
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}" + (f": {row.error}" if row.error else ""), 30)
     node = _node(db)
@@ -263,6 +305,19 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
     body["model"] = str(dep_id)
     trace_id = request.headers.get("x-forge-trace-id") or uuid.uuid4().hex
     headers = {"X-Forge-Trace-Id": trace_id}
+    if routed_to:
+        headers["X-Forge-Routed-To"] = routed_to
+    # a copy of the request goes to the shadow deployment after the answer is sent; its reply is discarded
+    shadow = (
+        BackgroundTask(
+            _shadow,
+            f"{node.url}/v1/chat/completions",
+            {**body, "model": str(shadow_to.id), "stream": False},
+            shadow_to.id,
+        )
+        if shadow_to is not None
+        else None
+    )
     client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10))
 
     if not body.get("stream"):
@@ -280,7 +335,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         data["model"] = public
         u = data.get("usage") or {}
         record_usage(dep_id, u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
-        return JSONResponse(data, headers=headers)
+        return JSONResponse(data, headers=headers, background=shadow)
 
     async def relay():
         pieces = 0
@@ -304,7 +359,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
             # Streaming responses carry no usage block: count streamed pieces (about one token each).
             record_usage(dep_id, 0, max(0, pieces - 2), error=not ok)
 
-    return StreamingResponse(relay(), media_type="text/event-stream", headers=headers)
+    return StreamingResponse(relay(), media_type="text/event-stream", headers=headers, background=shadow)
 
 
 def heartbeat_ok(n: ServingNode) -> bool:

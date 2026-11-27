@@ -18,6 +18,7 @@ TEST_URL = os.environ.get("FORGE_TEST_DATABASE_URL", "postgresql+psycopg://local
 os.environ["FORGE_DATABASE_URL"] = TEST_URL
 os.environ["FORGE_MASTER_KEY"] = Fernet.generate_key().decode()
 os.environ["FORGE_PUBLIC_URL"] = "http://testserver"
+os.environ["FORGE_REDIS_URL"] = os.environ.get("FORGE_TEST_REDIS_URL", "redis://localhost:6379/15")  # not your db 0
 os.environ["FORGE_STORAGE_BACKEND"] = "local"
 os.environ["FORGE_STORAGE_DIR"] = tempfile.mkdtemp(prefix="forge-test-storage-")
 
@@ -28,8 +29,8 @@ from forge_api.settings import get_settings  # noqa: E402
 from forge_api.storage import get_storage  # noqa: E402
 
 TABLES = (
-    "deployment_usage, deployments, serving_nodes, eval_scores, run_events, checkpoints, runs, datasets, secrets, "
-    "projects, api_keys, users, orgs"
+    "routers, deployment_usage, deployments, serving_nodes, eval_scores, run_events, checkpoints, runs, "
+    "datasets, secrets, projects, api_keys, users, orgs"
 )
 
 

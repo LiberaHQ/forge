@@ -253,3 +253,22 @@ class ServingNode(Base):
     base_model: Mapped[str] = mapped_column(String(200))
     healthy: Mapped[bool] = mapped_column(Boolean, default=False)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Router(Base):
+    """A stable model name ("<project>/<name>") that spreads traffic over deployments by weight,
+    can copy a share of traffic to a shadow deployment, and rate-limits each API key."""
+
+    __tablename__ = "routers"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    targets: Mapped[list] = mapped_column(JSON)  # [{"deployment": "<name>", "weight": 90}, ...]
+    shadow: Mapped[str | None] = mapped_column(String(100))  # deployment name that gets copies
+    shadow_fraction: Mapped[float] = mapped_column(Float, default=0.0)
+    rate_limit_rpm: Mapped[int | None] = mapped_column(Integer)  # requests per minute per API key
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
