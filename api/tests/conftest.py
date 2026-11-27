@@ -29,7 +29,7 @@ from forge_api.settings import get_settings  # noqa: E402
 from forge_api.storage import get_storage  # noqa: E402
 
 TABLES = (
-    "hosted_harnesses, org_secrets, project_versions, collections, workflows, deployment_versions, routers, "
+    "invites, hosted_harnesses, org_secrets, project_versions, collections, workflows, deployment_versions, routers, "
     "deployment_usage, "
     "deployments, serving_nodes, eval_scores, run_events, checkpoints, runs, "
     "datasets, secrets, projects, api_keys, users, orgs"
@@ -76,13 +76,13 @@ def client():
 def make_user():
     """make_user(email) -> headers with a fresh API key for a user in a new org."""
 
-    def _make(email: str = "me@example.com", org: str = "personal") -> dict:
+    def _make(email: str = "me@example.com", org: str = "personal", role: str = "owner") -> dict:
         key, prefix, key_hash = new_api_key()
         with db.SessionLocal() as s:
             o = Org(name=org)
             s.add(o)
             s.flush()
-            u = User(org_id=o.id, email=email)
+            u = User(org_id=o.id, email=email, role=role)
             s.add(u)
             s.flush()
             s.add(ApiKey(user_id=u.id, prefix=prefix, key_hash=key_hash))

@@ -19,6 +19,7 @@ from .routers import (
     projects,
     routing,
     runs,
+    scim,
     serving,
     storage,
     workflows,
@@ -55,6 +56,7 @@ app.include_router(conversations.router)
 app.include_router(workflows.router)
 app.include_router(org.router)
 app.include_router(harnesses.router)
+app.include_router(scim.router)
 
 
 @app.get("/health")

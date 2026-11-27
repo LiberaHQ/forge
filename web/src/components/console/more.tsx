@@ -471,3 +471,91 @@ export function DeployBaseModel() {
     </Card>
   );
 }
+
+// --- organization: members, invites, roles, settings, personal keys -----------------------------
+
+interface Member { id: string; email: string; name: string; role: string; active: boolean; created_at: string }
+interface KeyRow { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null; expires_at: string | null }
+
+export function OrgPage() {
+  const { data: settings, reload: reloadSettings } = useApi<{ name: string; zdr_default: boolean; your_role: string }>("/v1/org/settings");
+  const { data: members, reload } = useApi<Member[]>("/v1/org/members");
+  const { data: invites, reload: reloadInvites } = useApi<{ email: string; role: string; invited_by: string }[]>("/v1/org/invites");
+  const { data: keys, reload: reloadKeys } = useApi<KeyRow[]>("/v1/keys");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("member");
+  const [keyName, setKeyName] = useState("");
+  const [newKey, setNewKey] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const admin = settings?.your_role === "owner" || settings?.your_role === "admin";
+  async function act(f: () => Promise<unknown>) { try { setErr(null); await f(); } catch (e) { setErr(msg(e)); } }
+  return (
+    <>
+      <PageHeader title="Organization" sub={`${settings?.name ?? ""} · you are ${settings?.your_role ?? "…"}. Owners and admins manage members; viewers can look but not change anything.`} />
+      <div className="space-y-6">
+        <ErrorNote error={err} />
+        <Card title="Members">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Email</th><th>Role</th><th>Status</th><th>Joined</th><th /></tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {(members ?? []).map((m) => (
+                <tr key={m.id}>
+                  <td className="py-2">{m.email}</td>
+                  <td>{admin ? (
+                    <select value={m.role} className={`${inputCls} w-28`} onChange={(e) => act(async () => { await api(`/v1/org/members/${m.id}`, { method: "PATCH", body: JSON.stringify({ role: e.target.value }) }); reload(); })}>
+                      {["owner", "admin", "member", "viewer"].map((r) => <option key={r}>{r}</option>)}
+                    </select>) : m.role}</td>
+                  <td>{m.active ? "active" : <span className="text-zinc-400">deactivated</span>}</td>
+                  <td className="text-zinc-500">{ago(m.created_at)}</td>
+                  <td className="text-right">{admin && (
+                    <button className="text-xs text-zinc-500 hover:underline" onClick={() => act(async () => {
+                      await api(`/v1/org/members/${m.id}`, { method: "PATCH", body: JSON.stringify({ active: !m.active }) }); reload();
+                    })}>{m.active ? "Deactivate" : "Reactivate"}</button>)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+        {admin && (
+          <Card title="Invite someone">
+            <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => { await post("/v1/org/invites", { email, role }); setEmail(""); reloadInvites(); }); }}>
+              <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" className={`${inputCls} max-w-xs`} />
+              <select value={role} onChange={(e) => setRole(e.target.value)} className={`${inputCls} w-32`}>{["admin", "member", "viewer"].map((r) => <option key={r}>{r}</option>)}</select>
+              <Button type="submit" disabled={!email}>Invite</Button>
+            </form>
+            <p className="mt-2 text-sm text-zinc-500">They sign in with Google or SSO and land in this org with that role.</p>
+            {(invites ?? []).map((i) => (
+              <div key={i.email} className="mt-2 flex items-center justify-between border-t border-zinc-100 pt-2 text-sm">
+                <span>{i.email} · {i.role} <span className="text-zinc-400">(invited by {i.invited_by})</span></span>
+                <button className="text-xs text-red-600 hover:underline" onClick={() => act(async () => { await del(`/v1/org/invites/${encodeURIComponent(i.email)}`); reloadInvites(); })}>Cancel</button>
+              </div>
+            ))}
+          </Card>
+        )}
+        <Card title="Settings">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" disabled={!admin} checked={Boolean(settings?.zdr_default)} onChange={(e) => act(async () => {
+              await api("/v1/org/settings", { method: "PATCH", body: JSON.stringify({ zdr_default: e.target.checked }) }); reloadSettings();
+            })} />
+            New deployments start with zero data retention (only timing and token counts are kept)
+          </label>
+        </Card>
+        <Card title="Your API keys">
+          <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => {
+            const k = await post<{ key: string }>("/v1/keys", { name: keyName }); setNewKey(k.key); setKeyName(""); reloadKeys();
+          }); }}>
+            <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="key name, e.g. laptop" className={`${inputCls} max-w-xs`} />
+            <Button type="submit" disabled={!keyName}>Create key</Button>
+          </form>
+          {newKey && <p className="mb-3 rounded-md bg-amber-50 p-2 text-sm">Copy it now, it won&apos;t be shown again: <code className="break-all">{newKey}</code></p>}
+          {(keys ?? []).map((k) => (
+            <div key={k.id} className="flex items-center justify-between border-t border-zinc-100 py-2 text-sm">
+              <span><span className="font-mono">{k.prefix}…</span> {k.name} <span className="text-zinc-400">· used {ago(k.last_used_at)}{k.expires_at ? ` · expires ${new Date(k.expires_at).toLocaleDateString()}` : ""}</span></span>
+              <button className="text-xs text-red-600 hover:underline" onClick={() => act(async () => { await del(`/v1/keys/${k.id}`); reloadKeys(); })}>Revoke</button>
+            </div>
+          ))}
+        </Card>
+      </div>
+    </>
+  );
+}

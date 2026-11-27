@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     default_org: str = "personal"
     console_url: str = "http://localhost:3000"
     session_days: int = 7
+    # Single sign-on with any OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, Google Workspace...)
+    oidc_issuer: str = ""  # e.g. https://dev-123.okta.com
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_name: str = "SSO"  # the login button says "Continue with <name>"
+    # SCIM provisioning: the identity provider adds, updates and deactivates users with this bearer token
+    scim_token: str = ""
     # Spend limit per calendar month (run cost estimates). 0 = no limit. Queued runs fail once it's reached.
     monthly_budget_usd: float = 0.0
 

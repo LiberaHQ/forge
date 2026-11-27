@@ -111,6 +111,10 @@ class User(Base):
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
     email: Mapped[str] = mapped_column(String(320), unique=True)
     name: Mapped[str] = mapped_column(String(200), default="")
+    # owner/admin: members, invites, org settings and secrets; member: everything else; viewer: read-only
+    role: Mapped[str] = mapped_column(String(20), default="member", server_default="member")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")  # SCIM can switch it off
+    external_id: Mapped[str | None] = mapped_column(String(200))  # the identity provider's id (SCIM)
     created_at: Mapped[datetime] = _created()
     org: Mapped[Org] = relationship()
 
@@ -435,4 +439,18 @@ class HostedHarness(Base):
     internal_key_encrypted: Mapped[bytes] = mapped_column(LargeBinary)  # the worker's server checks it
     error: Mapped[str | None] = mapped_column(Text)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+class Invite(Base):
+    """Lets an email join the org with a role on first sign-in (Google or SSO)."""
+
+    __tablename__ = "invites"
+    __table_args__ = (UniqueConstraint("org_id", "email"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="member")
+    invited_by: Mapped[str] = mapped_column(String(320), default="")
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()

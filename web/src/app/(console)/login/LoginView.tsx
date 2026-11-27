@@ -9,6 +9,7 @@ export default function LoginView() {
   const router = useRouter();
   const params = useSearchParams();
   const [google, setGoogle] = useState<boolean | null>(null);
+  const [sso, setSso] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [key, setKey] = useState("");
   const [url, setUrl] = useState(DEFAULT_API_URL);
@@ -26,7 +27,8 @@ export default function LoginView() {
       router.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/projects");
       return;
     }
-    fetch(`${DEFAULT_API_URL}/v1/auth/config`).then((r) => r.json()).then((c) => setGoogle(Boolean(c.google)))
+    fetch(`${DEFAULT_API_URL}/v1/auth/config`).then((r) => r.json())
+      .then((c) => { setGoogle(Boolean(c.google)); setSso(c.sso ? String(c.sso_name || "SSO") : null); })
       .catch(() => setGoogle(false));
   }, [router]);
 
@@ -73,7 +75,13 @@ export default function LoginView() {
             Continue with Google
           </button>
         )}
-        {google === false && !showKey && <p className="text-sm text-zinc-500">Google sign-in isn&apos;t set up on this server.</p>}
+        {sso && (
+          <button onClick={() => window.location.assign(new URL(`/v1/auth/oidc/start?next=${encodeURIComponent("/projects")}`, DEFAULT_API_URL))}
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-[15px] font-medium hover:bg-zinc-50">
+            Continue with {sso}
+          </button>
+        )}
+        {google === false && !sso && !showKey && <p className="text-sm text-zinc-500">Google sign-in isn&apos;t set up on this server.</p>}
         {!showKey ? (
           <button className="w-full text-center text-sm text-zinc-500 hover:text-zinc-900" onClick={() => setShowKey(true)}>
             Use an API key instead

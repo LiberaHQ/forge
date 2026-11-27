@@ -27,7 +27,7 @@ from ..models import (
     Workflow,
 )
 from ..schemas import NAME, SecretIn
-from ..security import current_user, encrypt
+from ..security import current_user, encrypt, new_api_key, require_admin
 from ..settings import get_settings
 from ..storage import get_storage
 from .deps import project_for
@@ -219,7 +219,7 @@ def list_org_secrets(user: User = Depends(current_user), db: Session = Depends(g
 
 
 @router.put("/org/secrets/{key}")
-def put_org_secret(key: str, body: SecretIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def put_org_secret(key: str, body: SecretIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     import re
 
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", key):
@@ -235,7 +235,7 @@ def put_org_secret(key: str, body: SecretIn, user: User = Depends(current_user),
 
 
 @router.delete("/org/secrets/{key}", status_code=204)
-def delete_org_secret(key: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def delete_org_secret(key: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     row = db.scalar(select(OrgSecret).where(OrgSecret.org_id == user.org_id, OrgSecret.key == key))
     if row is None:
         raise HTTPException(404, "secret not found")
@@ -330,14 +330,156 @@ class OrgSettingsIn(BaseModel):
 
 @router.get("/org/settings")
 def org_settings(user: User = Depends(current_user)) -> dict:
-    return {"name": user.org.name, "zdr_default": bool(user.org.zdr_default)}
+    return {"name": user.org.name, "zdr_default": bool(user.org.zdr_default), "your_role": user.role}
 
 
 @router.patch("/org/settings")
-def update_org_settings(body: OrgSettingsIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def update_org_settings(
+    body: OrgSettingsIn, user: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> dict:
     """zdr_default: new deployments start with zero data retention (existing ones keep their setting)."""
     org = db.get(type(user.org), user.org_id)
     if body.zdr_default is not None:
         org.zdr_default = body.zdr_default
     db.commit()
     return {"name": org.name, "zdr_default": org.zdr_default}
+
+
+# --- members, invites, personal API keys ----------------------------------------------------
+
+
+def _member(u: User) -> dict:
+    return {
+        "id": str(u.id),
+        "email": u.email,
+        "name": u.name,
+        "role": u.role,
+        "active": u.active,
+        "created_at": u.created_at,
+    }
+
+
+@router.get("/org/members")
+def members(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    return [_member(u) for u in db.scalars(select(User).where(User.org_id == user.org_id).order_by(User.created_at))]
+
+
+class MemberPatch(BaseModel):
+    role: str | None = Field(default=None, pattern=r"^(owner|admin|member|viewer)$")
+    active: bool | None = None
+
+
+def _owners(db: Session, org_id: uuid.UUID) -> int:
+    return len(db.scalars(select(User).where(User.org_id == org_id, User.role == "owner", User.active.is_(True))).all())
+
+
+@router.patch("/org/members/{member_id}")
+def update_member(
+    member_id: uuid.UUID, body: MemberPatch, user: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> dict:
+    """Change a member's role, or deactivate them (their keys stop working). Only owners make owners."""
+    m = db.get(User, member_id)
+    if m is None or m.org_id != user.org_id:
+        raise HTTPException(404, "member not found")
+    if (body.role == "owner" or m.role == "owner") and user.role != "owner":
+        raise HTTPException(403, "only an owner can change owners")
+    losing_owner = m.role == "owner" and ((body.role and body.role != "owner") or body.active is False)
+    if losing_owner and _owners(db, user.org_id) <= 1:
+        raise HTTPException(409, "the org needs at least one active owner")
+    if body.role:
+        m.role = body.role
+    if body.active is not None:
+        m.active = body.active
+    db.commit()
+    return _member(m)
+
+
+class InviteIn(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    role: str = Field(default="member", pattern=r"^(admin|member|viewer)$")
+
+
+@router.post("/org/invites", status_code=201)
+def invite(body: InviteIn, user: User = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    """The email can sign in (Google or SSO) and joins this org with the role."""
+    from ..models import Invite
+
+    email = body.email.lower()
+    if db.scalar(select(User).where(User.email == email)) is not None:
+        raise HTTPException(409, "that email already has an account")
+    inv = db.scalar(select(Invite).where(Invite.org_id == user.org_id, Invite.email == email))
+    if inv is None:
+        inv = Invite(org_id=user.org_id, email=email)
+        db.add(inv)
+    inv.role, inv.invited_by, inv.accepted_at = body.role, user.email, None
+    db.commit()
+    return {"email": inv.email, "role": inv.role, "invited_by": inv.invited_by}
+
+
+@router.get("/org/invites")
+def invites(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    from ..models import Invite
+
+    rows = db.scalars(select(Invite).where(Invite.org_id == user.org_id, Invite.accepted_at.is_(None)))
+    return [{"email": i.email, "role": i.role, "invited_by": i.invited_by, "created_at": i.created_at} for i in rows]
+
+
+@router.delete("/org/invites/{email}", status_code=204)
+def cancel_invite(email: str, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from ..models import Invite
+
+    inv = db.scalar(select(Invite).where(Invite.org_id == user.org_id, Invite.email == email.lower()))
+    if inv is None:
+        raise HTTPException(404, "invite not found")
+    db.delete(inv)
+    db.commit()
+    return Response(status_code=204)
+
+
+class KeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    days: int | None = Field(default=None, ge=1, le=3650)
+
+
+@router.get("/keys")
+def my_keys(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    """Your API keys (never the keys themselves): name, prefix, last used, expiry."""
+    from ..models import ApiKey
+
+    rows = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None)))
+    return [
+        {
+            "id": str(k.id),
+            "name": k.name,
+            "prefix": k.prefix,
+            "created_at": k.created_at,
+            "last_used_at": k.last_used_at,
+            "expires_at": k.expires_at,
+        }
+        for k in rows
+        if not (k.expires_at and k.expires_at < datetime.now(UTC))
+    ]
+
+
+@router.post("/keys", status_code=201)
+def create_key(body: KeyIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """A new personal API key. The key is shown once."""
+    from ..models import ApiKey
+
+    key, prefix, key_hash = new_api_key()
+    exp = datetime.now(UTC) + timedelta(days=body.days) if body.days else None
+    db.add(ApiKey(user_id=user.id, name=body.name, prefix=prefix, key_hash=key_hash, expires_at=exp))
+    db.commit()
+    return {"key": key, "prefix": prefix, "name": body.name, "expires_at": exp}
+
+
+@router.delete("/keys/{key_id}", status_code=204)
+def revoke_key(key_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..models import ApiKey
+
+    k = db.get(ApiKey, key_id)
+    if k is None or k.user_id != user.id:
+        raise HTTPException(404, "key not found")
+    k.revoked_at = datetime.now(UTC)
+    db.commit()
+    return Response(status_code=204)

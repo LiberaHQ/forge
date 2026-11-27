@@ -37,7 +37,7 @@ def _fragment(r):
 
 
 def test_config_reports_google(client, google):
-    assert client.get("/v1/auth/config").json() == {"google": True}
+    assert client.get("/v1/auth/config").json()["google"] is True
 
 
 def test_full_sign_in_creates_session_in_default_org(client, google):

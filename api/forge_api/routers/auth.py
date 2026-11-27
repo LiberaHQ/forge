@@ -82,7 +82,11 @@ def _to_console(fragment: dict | None = None, error: str | None = None) -> Redir
 def config() -> dict:
     """What the login page should offer."""
     s = get_settings()
-    return {"google": bool(s.google_client_id and s.google_client_secret)}
+    return {
+        "google": bool(s.google_client_id and s.google_client_secret),
+        "sso": bool(s.oidc_issuer and s.oidc_client_id and s.oidc_client_secret),
+        "sso_name": s.oidc_name,
+    }
 
 
 @router.get("/google/start")
@@ -148,34 +152,146 @@ def google_callback(
         claims = verify_id_token(exchange_code(code)["id_token"])
     except (httpx.HTTPError, KeyError, ValueError) as e:
         return _to_console(error=f"Google sign-in failed: {e.__class__.__name__}")
-    email = str(claims.get("email", "")).lower()
-    allowed = {e.strip().lower() for e in get_settings().allowed_emails.split(",") if e.strip()}
-    if not claims.get("email_verified") or email not in allowed:
-        return _to_console(error=f"{email or 'This account'} is not allowed to sign in to this forge")
+    if not claims.get("email_verified"):
+        return _to_console(error="Google says this email is not verified")
+    return sign_in(db, str(claims.get("email", "")), str(claims.get("name", "")), "google", data["next"])
 
+
+def sign_in(db: Session, email: str, name: str, via: str, next_path: str, sso: bool = False) -> RedirectResponse:
+    """Who may sign in: existing active members, invited emails, FORGE_ALLOWED_EMAILS, and (for SSO) anyone your
+    identity provider vouches for. New people join the invite's org (or the default org) with its role."""
+    from ..models import Invite
+
+    email = email.strip().lower()
+    allowed = {e.strip().lower() for e in get_settings().allowed_emails.split(",") if e.strip()}
     user = db.scalar(select(User).where(User.email == email))
-    if user is None:  # first sign-in: join the default org so the existing projects are there
-        org = db.scalar(select(Org).where(Org.name == get_settings().default_org)) or Org(
-            name=get_settings().default_org
-        )
-        if org.id is None:
-            db.add(org)
-            db.flush()
-        user = User(org_id=org.id, email=email, name=str(claims.get("name", "")))
+    invite = db.scalar(select(Invite).where(Invite.email == email, Invite.accepted_at.is_(None)))
+    if user is not None and not user.active:
+        return _to_console(error=f"{email}'s account is deactivated")
+    if user is None and invite is None and email not in allowed and not sso:
+        return _to_console(error=f"{email or 'This account'} is not allowed to sign in to this forge")
+    if user is None:
+        if invite is not None:
+            org_id, role = invite.org_id, invite.role
+            invite.accepted_at = datetime.now(UTC)
+        else:  # first sign-in: join the default org so the existing projects are there
+            org = db.scalar(select(Org).where(Org.name == get_settings().default_org)) or Org(
+                name=get_settings().default_org
+            )
+            if org.id is None:
+                db.add(org)
+                db.flush()
+            first = db.scalar(select(User).where(User.org_id == org.id)) is None
+            org_id, role = org.id, ("owner" if first else "member")
+        user = User(org_id=org_id, email=email, name=name, role=role)
         db.add(user)
         db.flush()
     key, prefix, key_hash = new_api_key()
     db.add(
         ApiKey(
             user_id=user.id,
-            name=f"{SESSION_PREFIX}google",
+            name=f"{SESSION_PREFIX}{via}",
             prefix=prefix,
             key_hash=key_hash,
             expires_at=datetime.now(UTC) + timedelta(days=get_settings().session_days),
         )
     )
     db.commit()
-    return _to_console({"key": key, "next": data["next"]})
+    return _to_console({"key": key, "next": next_path})
+
+
+# --- single sign-on with any OpenID Connect provider -------------------------------------------
+
+
+def oidc_discovery() -> dict:
+    s = get_settings()
+    r = httpx.get(f"{s.oidc_issuer.rstrip('/')}/.well-known/openid-configuration", timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def _oidc_callback_url() -> str:
+    return f"{get_settings().public_url.rstrip('/')}/v1/auth/oidc/callback"
+
+
+@router.get("/oidc/start")
+def oidc_start(next: str | None = None):
+    s = get_settings()
+    if not (s.oidc_issuer and s.oidc_client_id and s.oidc_client_secret):
+        return _to_console(error="SSO is not configured on the server")
+    try:
+        conf = oidc_discovery()
+    except (httpx.HTTPError, ValueError) as e:
+        return _to_console(error=f"can't reach the SSO provider ({e.__class__.__name__})")
+    nonce = secrets.token_urlsafe(24)
+    state = _sign({"n": nonce, "next": _safe_next(next), "exp": int(time.time()) + 600})
+    params = {
+        "client_id": s.oidc_client_id,
+        "redirect_uri": _oidc_callback_url(),
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "nonce": nonce,
+    }
+    r = RedirectResponse(f"{conf['authorization_endpoint']}?{urlencode(params)}", status_code=303)
+    r.set_cookie(COOKIE, nonce, max_age=600, httponly=True, samesite="lax", path="/v1/auth")
+    return r
+
+
+def oidc_claims(code: str, nonce: str) -> dict:
+    """Code -> tokens -> a verified ID token (signature from the provider's JWKS, issuer, audience, nonce)."""
+    import jwt
+
+    s = get_settings()
+    conf = oidc_discovery()
+    r = httpx.post(
+        conf["token_endpoint"],
+        data={
+            "code": code,
+            "client_id": s.oidc_client_id,
+            "client_secret": s.oidc_client_secret,
+            "redirect_uri": _oidc_callback_url(),
+            "grant_type": "authorization_code",
+        },
+        timeout=20,
+    )
+    r.raise_for_status()
+    token = r.json()["id_token"]
+    key = jwt.PyJWKClient(conf["jwks_uri"]).get_signing_key_from_jwt(token).key
+    claims = jwt.decode(
+        token,
+        key,
+        algorithms=["RS256", "ES256", "PS256"],
+        audience=s.oidc_client_id,
+        issuer=conf.get("issuer", s.oidc_issuer),
+    )
+    if claims.get("nonce") != nonce:
+        raise ValueError("nonce mismatch")
+    return claims
+
+
+@router.get("/oidc/callback")
+def oidc_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
+    if error:
+        return _to_console(error=f"SSO sign-in was cancelled ({error})")
+    data = _unsign(state or "")
+    nonce = request.cookies.get(COOKIE, "")
+    if not data or not code or not hmac.compare_digest(nonce, data.get("n", "")):
+        return _to_console(error="Sign-in expired or came from another browser. Try again.")
+    try:
+        claims = oidc_claims(code, nonce)
+    except Exception as e:  # noqa: BLE001 - any token problem is a failed sign-in
+        return _to_console(error=f"SSO sign-in failed: {e.__class__.__name__}")
+    email = str(claims.get("email") or claims.get("preferred_username") or "")
+    if "@" not in email or claims.get("email_verified") is False:
+        return _to_console(error="the SSO provider did not send a verified email")
+    return sign_in(db, email, str(claims.get("name", "")), "sso", data["next"], sso=True)
 
 
 @router.post("/logout", status_code=204)

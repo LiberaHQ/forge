@@ -7,7 +7,7 @@ import secrets
 from datetime import UTC, datetime
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,13 @@ def new_api_key() -> tuple[str, str, str]:
     return key, key[: len(KEY_PREFIX) + 4], hash_key(key)
 
 
+ROLES = ("owner", "admin", "member", "viewer")
+# Viewers may still call models: these POSTs only read.
+VIEWER_POSTS = ("/v1/chat/completions", "/v1/messages", "/v1/decide", "/v1/auth/logout")
+
+
 def current_user(
+    request: Request,
     authorization: str | None = Header(None),
     x_api_key: str | None = Header(None),  # Anthropic-style clients send the key here
     db: Session = Depends(get_db),
@@ -43,9 +49,24 @@ def current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or revoked API key")
     if row.expires_at is not None and row.expires_at < datetime.now(UTC):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session expired: sign in again")
+    if not row.user.active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "this account is deactivated")
+    if (
+        row.user.role == "viewer"
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+        and not request.url.path.startswith(VIEWER_POSTS)
+        and "/h/" not in request.url.path  # hosted harness protocol
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "viewers can look but not change anything")
     row.last_used_at = datetime.now(UTC)
     db.commit()
     return row.user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if user.role not in ("owner", "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only an org owner or admin can do this")
+    return user
 
 
 def _fernet() -> Fernet:

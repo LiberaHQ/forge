@@ -1374,6 +1374,7 @@ else:
         harnesses_app,
         hints_app,
         judge_app,
+        org_app,
         pipelines_app,
         traces_app,
         workflow_app,
@@ -1388,3 +1389,4 @@ else:
     app.add_typer(collections_app, name="collections")
     app.add_typer(billing_app, name="billing")
     app.add_typer(harnesses_app, name="harnesses")
+    app.add_typer(org_app, name="org")

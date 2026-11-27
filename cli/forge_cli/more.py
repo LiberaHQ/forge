@@ -726,3 +726,74 @@ def harnesses_delete(name: str, project: ProjectOpt = None) -> None:
     hid = _harness(name, project)["id"]
     client.call("DELETE", f"/v1/harnesses/{hid}")
     rprint(f"Deleted {name}.")
+
+
+# --- organization -------------------------------------------------------------------------------
+
+org_app = typer.Typer(help="Members, roles, invites, org settings and your API keys.", no_args_is_help=True)
+
+
+@org_app.command("members")
+def org_members() -> None:
+    t = Table("EMAIL", "ROLE", "ACTIVE")
+    for m in client.get("/v1/org/members"):
+        t.add_row(m["email"], m["role"], "yes" if m["active"] else "no")
+    console.print(t)
+
+
+@org_app.command("invite")
+def org_invite(email: str, role: Annotated[str, typer.Option(help="admin, member or viewer")] = "member") -> None:
+    """They sign in with Google or SSO and join your org with this role."""
+    i = client.post("/v1/org/invites", {"email": email, "role": role})
+    rprint(f"Invited {i['email']} as {i['role']}.")
+
+
+def _member_id(email: str) -> str:
+    m = next((x for x in client.get("/v1/org/members") if x["email"] == email.lower()), None)
+    if m is None:
+        raise fail(f"no member {email}")
+    return m["id"]
+
+
+@org_app.command("role")
+def org_role(email: str, role: Annotated[str, typer.Argument(help="owner, admin, member or viewer")]) -> None:
+    m = client.call("PATCH", f"/v1/org/members/{_member_id(email)}", json={"role": role})
+    rprint(f"{m['email']} is now {m['role']}.")
+
+
+@org_app.command("deactivate")
+def org_deactivate(email: str) -> None:
+    """Their keys and sessions stop working; their runs stay."""
+    client.call("PATCH", f"/v1/org/members/{_member_id(email)}", json={"active": False})
+    rprint(f"Deactivated {email}.")
+
+
+@org_app.command("zdr-default")
+def org_zdr_default(on: Annotated[bool, typer.Option("--on/--off")] = True) -> None:
+    """New deployments start with zero data retention."""
+    s = client.call("PATCH", "/v1/org/settings", json={"zdr_default": on})
+    rprint(f"Zero data retention for new deployments: {'on' if s['zdr_default'] else 'off'}.")
+
+
+@org_app.command("keys")
+def org_keys() -> None:
+    """Your API keys (prefix, name, last use)."""
+    t = Table("ID", "PREFIX", "NAME", "LAST USED", "EXPIRES")
+    for k in client.get("/v1/keys"):
+        t.add_row(k["id"][:8], k["prefix"], k["name"], ago(k["last_used_at"]), (k["expires_at"] or "never")[:10])
+    console.print(t)
+
+
+@org_app.command("new-key")
+def org_new_key(name: str, days: Annotated[int | None, typer.Option(help="Expire after N days")] = None) -> None:
+    k = client.post("/v1/keys", {"name": name, "days": days})
+    rprint(f"New key (shown once): [bold]{k['key']}[/bold]")
+
+
+@org_app.command("revoke-key")
+def org_revoke_key(key_id: str) -> None:
+    full = next((k["id"] for k in client.get("/v1/keys") if k["id"].startswith(key_id)), None)
+    if full is None:
+        raise fail("no such key")
+    client.call("DELETE", f"/v1/keys/{full}")
+    rprint("Revoked.")
