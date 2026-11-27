@@ -105,6 +105,37 @@ class DeploymentSettings(BaseModel):
     zdr: bool | None = None
     online_eval: dict[str, Any] | None = None
     clear_online_eval: bool = False
+    # Sampling defaults applied when a request leaves them out. {} clears them.
+    defaults: dict[str, Any] | None = None
+
+
+# key: (lowest, highest) allowed
+SAMPLING_KEYS: dict[str, tuple[float, float]] = {
+    "temperature": (0, 2),
+    "top_p": (0, 1),
+    "max_tokens": (1, 8192),
+    "repetition_penalty": (1, 2),
+    "frequency_penalty": (0, 2),
+    "presence_penalty": (0, 2),
+}
+
+
+def check_defaults(raw: dict[str, Any]) -> dict[str, float | int]:
+    out: dict[str, float | int] = {}
+    for k, v in raw.items():
+        if k not in SAMPLING_KEYS:
+            raise HTTPException(422, f"unknown default '{k}'; allowed: {', '.join(SAMPLING_KEYS)}")
+        if v is None:
+            continue
+        lo, hi = SAMPLING_KEYS[k]
+        try:
+            num = float(v)
+        except (TypeError, ValueError):
+            raise HTTPException(422, f"{k} must be a number") from None
+        if not lo <= num <= hi:
+            raise HTTPException(422, f"{k} must be between {lo:g} and {hi:g}")
+        out[k] = int(num) if k == "max_tokens" else num
+    return out
 
 
 @router.patch("/deployments/{deployment_id}")
@@ -118,6 +149,8 @@ def update_deployment(
     d = deployment_for(db, user, deployment_id)
     if body.zdr is not None:
         d.zdr = body.zdr
+    if body.defaults is not None:
+        d.defaults = check_defaults(body.defaults) or None
     if body.clear_online_eval:
         d.online_eval = None
     elif body.online_eval is not None:
@@ -143,7 +176,7 @@ def update_deployment(
             "since": datetime.now().astimezone().isoformat(),
         }
     db.commit()
-    return {"id": str(d.id), "zdr": d.zdr, "online_eval": d.online_eval}
+    return {"id": str(d.id), "zdr": d.zdr, "online_eval": d.online_eval, "defaults": d.defaults}
 
 
 class FromConversations(BaseModel):

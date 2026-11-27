@@ -898,6 +898,38 @@ def inference_zdr(
     rprint(f"Zero data retention is [bold]{'on' if on else 'off'}[/bold] for {d['model']}.")
 
 
+@inference_app.command("defaults")
+def inference_defaults(
+    name: str,
+    repetition_penalty: Annotated[float | None, typer.Option(help="1.0 = off, 1.1-1.3 stops loops")] = None,
+    temperature: Annotated[float | None, typer.Option()] = None,
+    top_p: Annotated[float | None, typer.Option()] = None,
+    max_tokens: Annotated[int | None, typer.Option()] = None,
+    clear: Annotated[bool, typer.Option("--clear", help="Remove all defaults")] = False,
+    project: ProjectOpt = None,
+) -> None:
+    """Sampling settings a deployment uses when a request leaves them out. No options: show them."""
+    d = resolve_deployment(name, project)
+    given = {
+        k: v
+        for k, v in {
+            "repetition_penalty": repetition_penalty,
+            "temperature": temperature,
+            "top_p": top_p,
+            "max_tokens": max_tokens,
+        }.items()
+        if v is not None
+    }
+    if clear or given:
+        merged = {} if clear else {**(d.get("defaults") or {}), **given}
+        d["defaults"] = client.call("PATCH", f"/v1/deployments/{d['id']}", json={"defaults": merged})["defaults"]
+    cur = d.get("defaults") or {}
+    if not cur:
+        rprint(f"{d['model']} has no defaults; requests use the server's own settings.")
+    else:
+        rprint(f"Defaults for {d['model']}: " + ", ".join(f"{k}={v}" for k, v in cur.items()))
+
+
 @inference_app.command("online-eval")
 def inference_online_eval(
     name: str,

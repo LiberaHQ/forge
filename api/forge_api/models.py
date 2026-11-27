@@ -234,6 +234,8 @@ class Deployment(Base):
     zdr: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Online eval: {"bundle", "project_file", "grader", "sample_rate", "secrets"}; the worker scores live traffic.
     online_eval: Mapped[dict | None] = mapped_column(JSON)
+    # Sampling defaults the gateway fills in when a request leaves them out (see SAMPLING_KEYS).
+    defaults: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

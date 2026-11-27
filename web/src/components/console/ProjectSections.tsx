@@ -288,6 +288,51 @@ export function Secrets({ projectId }: { projectId: string }) {
   );
 }
 
+const SAMPLING: { key: string; label: string; hint: string; step: string }[] = [
+  { key: "repetition_penalty", label: "Repetition penalty", hint: "1.0 = off, 1.1 to 1.3 stops loops", step: "0.05" },
+  { key: "temperature", label: "Temperature", hint: "0 = always the same answer", step: "0.1" },
+  { key: "top_p", label: "Top p", hint: "0 to 1", step: "0.05" },
+  { key: "max_tokens", label: "Max tokens", hint: "answer length cap", step: "1" },
+];
+
+function SamplingDefaults({ d, onSaved }: { d: Deployment; onSaved: () => void }) {
+  const saved = JSON.stringify(d.defaults ?? {});
+  const [vals, setVals] = useState<Record<string, string>>(() =>
+    Object.fromEntries(SAMPLING.map((s) => [s.key, d.defaults?.[s.key] != null ? String(d.defaults[s.key]) : ""])));
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const next = Object.fromEntries(Object.entries(vals).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, Number(v)]));
+  const changed = JSON.stringify(next) !== saved;
+
+  async function save() {
+    setBusy(true); setErr(null);
+    try {
+      await api(`/v1/deployments/${d.id}`, { method: "PATCH", body: JSON.stringify({ defaults: next }) });
+      onSaved();
+    } catch (e) { setErr(String(e instanceof Error ? e.message : e)); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div className="mb-3 rounded-md border border-zinc-200 p-3">
+      <p className="mb-2 text-sm font-medium">Sampling defaults
+        <span className="ml-2 font-normal text-zinc-500">used when a request doesn&apos;t set them</span></p>
+      <div className="flex flex-wrap items-end gap-3">
+        {SAMPLING.map((s) => (
+          <label key={s.key} className="text-xs text-zinc-500" title={s.hint}>
+            {s.label}
+            <input type="number" step={s.step} placeholder="server default" value={vals[s.key]}
+              onChange={(e) => setVals({ ...vals, [s.key]: e.target.value })}
+              className="mt-1 block w-32 rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm text-zinc-900" />
+          </label>
+        ))}
+        <Button onClick={save} disabled={!changed || busy}>{busy ? "Saving…" : "Save"}</Button>
+      </div>
+      {err && <div className="mt-2"><ErrorNote error={err} /></div>}
+    </div>
+  );
+}
+
 export function Deployments({ projectId }: { projectId: string }) {
   const { data: deps, error, reload } = useApi<Deployment[]>(`/v1/projects/${projectId}/deployments`, 5000);
   const [copied, setCopied] = useState<string | null>(null);
@@ -330,6 +375,7 @@ export function Deployments({ projectId }: { projectId: string }) {
             </span>
             <Link href={`/projects/${projectId}/conversations`} className="text-ember-500 hover:underline">Conversations →</Link>
           </div>
+          <SamplingDefaults d={d} onSaved={reload} />
           <div className="relative">
             <pre className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs text-zinc-200">{curl(d)}</pre>
             <button className="absolute right-2 top-2 rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-700"

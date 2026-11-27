@@ -98,6 +98,7 @@ class DeploymentOut(BaseModel):
     error: str | None
     zdr: bool = False
     online_eval: dict | None = None
+    defaults: dict | None = None
     created_at: datetime
 
 
@@ -114,6 +115,7 @@ def _out(db: Session, d: Deployment) -> DeploymentOut:
         error=d.error,
         zdr=d.zdr,
         online_eval=d.online_eval,
+        defaults=d.defaults,
         created_at=d.created_at,
     )
 
@@ -309,6 +311,9 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
     if node is None:
         return oai_error(503, "no healthy serving machine right now", 30)
     dep_id, upstream = row.id, f"{node.url}/v1/chat/completions"
+    for k, v in (row.defaults or {}).items():  # the deployment's sampling defaults; the request wins
+        if body.get(k) is None:
+            body[k] = v
     body["model"] = str(dep_id)
     trace_id = request.headers.get("x-forge-trace-id") or uuid.uuid4().hex
     headers = {"X-Forge-Trace-Id": trace_id}

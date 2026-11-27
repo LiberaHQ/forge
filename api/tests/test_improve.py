@@ -115,3 +115,25 @@ def test_deployment_metrics(client, queued_run, tmp_path, upstream):  # noqa: F8
     m = client.get(f"/v1/deployments/{ids['v1']}/metrics?minutes=10", headers=h).json()
     assert m["total"]["requests"] == 3 and m["total"]["errors"] == 0 and m["total"]["p50_ms"] is not None
     assert sum(b["requests"] for b in m["buckets"]) == 3
+
+
+def test_deployment_sampling_defaults(client, queued_run, tmp_path, upstream):  # noqa: F811
+    port, state = upstream
+    h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
+    url = f"/v1/deployments/{ids['v1']}"
+    assert client.patch(url, json={"defaults": {"bogus": 1}}, headers=h).status_code == 422
+    assert client.patch(url, json={"defaults": {"repetition_penalty": 5}}, headers=h).status_code == 422
+    r = client.patch(url, json={"defaults": {"repetition_penalty": 1.3, "max_tokens": "200"}}, headers=h)
+    assert r.json()["defaults"] == {"repetition_penalty": 1.3, "max_tokens": 200}
+
+    ask = {"model": "p/v1", "messages": [{"role": "user", "content": "hi"}]}
+    client.post("/v1/chat/completions", json=ask, headers=h)
+    assert state["bodies"][-1]["repetition_penalty"] == 1.3 and state["bodies"][-1]["max_tokens"] == 200
+    client.post("/v1/chat/completions", json={**ask, "max_tokens": 50}, headers=h)  # the request wins
+    assert state["bodies"][-1]["max_tokens"] == 50 and state["bodies"][-1]["repetition_penalty"] == 1.3
+    dep = next(d for d in client.get(f"/v1/projects/{pid}/deployments", headers=h).json() if d["name"] == "v1")
+    assert dep["defaults"]["repetition_penalty"] == 1.3
+
+    assert client.patch(url, json={"defaults": {}}, headers=h).json()["defaults"] is None
+    client.post("/v1/chat/completions", json=ask, headers=h)
+    assert "repetition_penalty" not in state["bodies"][-1]

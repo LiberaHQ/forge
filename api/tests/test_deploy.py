@@ -16,7 +16,7 @@ from forge_worker.serving import ServingManager
 @pytest.fixture
 def upstream():
     """Stands in for forge_trainer.serve on the GPU: LoRA load/unload + chat."""
-    state = {"loaded": set(), "asked": []}
+    state = {"loaded": set(), "asked": [], "bodies": []}
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, obj=None, raw=None, ctype="application/json"):
@@ -39,6 +39,7 @@ def upstream():
                 state["loaded"].discard(body["lora_name"])
                 return self._send(200, {"status": "ok"})
             state["asked"].append(body["model"])
+            state["bodies"].append(body)
             if body["model"] not in state["loaded"]:
                 return self._send(404, {"detail": "not loaded"})
             if body.get("stream"):
