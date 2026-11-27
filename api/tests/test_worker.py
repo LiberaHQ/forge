@@ -236,3 +236,37 @@ def test_grpo_run_ships_code_and_reports_reward(client, make_user, tmp_path):
     assert (tmp_path / f"runs/{rid}/code/forge.yaml").exists() and (tmp_path / "forge_sdk/runner.py").exists()
     msgs = events(client, h, rid)
     assert any("reward 0.100" in m for m in msgs), msgs
+
+
+def test_ssh_hiccup_does_not_end_the_run(client, queued_run, tmp_path):
+    """A dropped connection while watching must not be mistaken for the process exiting."""
+    from forge_worker.provider import ProviderError
+
+    run, h = queued_run
+    rid = claim_next()
+
+    class Flaky(FakeGPU):
+        calls = 0
+
+        def is_alive(self, pid):
+            Flaky.calls += 1
+            if Flaky.calls in (2, 3):
+                raise ProviderError("ssh connection failed")
+            return super().is_alive(pid)
+
+    assert Runner(Flaky(tmp_path), SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded
+    assert any("can't reach the GPU machine" in m for m in events(client, h, rid))
+
+
+def test_half_written_metrics_line_is_read_later(client, queued_run, tmp_path):
+    run, h = queued_run
+    rid = claim_next()
+
+    class Partial(FakeGPU):
+        def read_lines(self, rel, start):
+            lines = super().read_lines(rel, start)
+            if rel.endswith("metrics.jsonl") and lines and self.n == 1:
+                return lines[:-1] + [lines[-1][:10]]  # the trainer is mid-write
+            return lines
+
+    assert Runner(Partial(tmp_path), SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded

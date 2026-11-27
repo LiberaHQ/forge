@@ -71,6 +71,8 @@ class SSHProvider:
             )
         except subprocess.TimeoutExpired as e:
             raise ProviderError(f"ssh command timed out: {cmd[:80]}") from e
+        if p.returncode == 255:  # ssh itself failed (network, machine down): never mistake that for an answer
+            raise ProviderError(f"ssh connection failed: {p.stderr.strip()[-300:]}")
         if check and p.returncode != 0:
             raise ProviderError(f"ssh command failed ({p.returncode}): {cmd[:80]}\n{p.stderr.strip()[-500:]}")
         return p.stdout
@@ -176,7 +178,12 @@ class SSHProvider:
                 handle.kill()
 
     def is_alive(self, pid: int) -> bool:
-        return "ALIVE" in self.sh(f"kill -0 {pid} 2>/dev/null && echo ALIVE", check=False)
+        out = self.sh(f"kill -0 {pid} 2>/dev/null && echo ALIVE || echo GONE", check=False)
+        if "ALIVE" in out:
+            return True
+        if "GONE" in out:
+            return False
+        raise ProviderError("could not tell whether the process is running")
 
     def kill(self, pid: int) -> None:
         self.sh(f"kill {pid} 2>/dev/null; sleep 3; kill -9 {pid} 2>/dev/null; true", check=False)

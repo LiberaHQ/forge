@@ -179,6 +179,8 @@ class Runner:
             return self._watch(rid, pid, out_rel, "reward" if kind == RunKind.grpo else "loss")
         except (RunFailed, ProviderError, OSError) as e:
             return self._fail(rid, pid, str(e))
+        except Exception as e:  # noqa: BLE001 - a worker bug must fail the run, not leave it 'running'
+            return self._fail(rid, pid, f"worker error: {e.__class__.__name__}: {e}")
         finally:
             self._cleanup(rid, out_rel)
 
@@ -186,9 +188,27 @@ class Runner:
         started = time.monotonic()
         seen_lines, seen_ckpts, total = 0, set(), None
         loss_at: dict[int, float] = {}  # step -> loss (or reward), so each checkpoint gets its own step's value
+        hiccups = 0
         while True:
-            alive = self.p.is_alive(pid)
-            rows = [json.loads(x) for x in self.p.read_lines(f"{out_rel}/metrics.jsonl", seen_lines)]
+            try:
+                alive = self.p.is_alive(pid)
+                lines = self.p.read_lines(f"{out_rel}/metrics.jsonl", seen_lines)
+            except ProviderError as e:  # a dropped SSH connection is not the end of training
+                hiccups += 1
+                if hiccups >= 12:
+                    raise RunFailed(f"lost contact with the GPU machine: {e}") from e
+                with SessionLocal() as db:
+                    log(db, db.get(Run, rid), f"can't reach the GPU machine ({hiccups}/12), retrying", "warning")
+                self.sleep(self.s.poll_seconds)
+                continue
+            hiccups = 0
+            rows = []
+            for x in lines:
+                try:
+                    rows.append(json.loads(x))
+                except json.JSONDecodeError:
+                    break  # a line still being written; read it next time
+            lines = lines[: len(rows)]
             seen_lines += len(rows)
             ckpts = {
                 int(m.group(1))
@@ -251,7 +271,11 @@ class Runner:
 
     def _finish(self, rid: uuid.UUID, out_rel: str) -> RunStatus:
         summary = self.p.read_text(f"{out_rel}/summary.json")
-        if summary is None:
+        try:
+            info = json.loads(summary) if summary else None
+        except json.JSONDecodeError:
+            info = None
+        if info is None:
             tail = self.p.read_lines(f"runs/{rid}/train.log", 0)[-15:]
             err = next((ln for ln in reversed(tail) if "Error" in ln or "error" in ln), tail[-1] if tail else "")
             with SessionLocal() as db:
@@ -259,7 +283,6 @@ class Runner:
                 for ln in tail:
                     log(db, run, ln[:500], "error")
             raise RunFailed(f"training exited without finishing: {err.strip()[:300]}")
-        info = json.loads(summary)
         prefix = f"runs/{rid}/adapter"
         storage = get_storage()
         with tempfile.TemporaryDirectory() as tmp:
