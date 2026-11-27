@@ -61,7 +61,12 @@ def _apply(u: User, body: dict[str, Any]) -> None:
         u.email = str(body["userName"]).lower()
     if "externalId" in body:
         u.external_id = body["externalId"]
-    name = body.get("displayName") or (body.get("name") or {}).get("formatted")
+    n = body.get("name") or {}
+    name = (
+        body.get("displayName")
+        or n.get("formatted")
+        or " ".join(x for x in (n.get("givenName"), n.get("familyName")) if x)
+    )
     if name:
         u.name = name
     if "active" in body:

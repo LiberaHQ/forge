@@ -17,8 +17,9 @@ Supports streaming, `tools`/`tool_calls`, `temperature`, `top_p`, `max_tokens`, 
 import anthropic
 
 client = anthropic.Anthropic(base_url="http://localhost:8800", api_key="<your forge key>")
-msg = client.messages.create(model="stories/story-model", max_tokens=300,
-                             messages=[{"role": "user", "content": "Hello"}])
+msg = client.messages.create(
+    model="stories/story-model", max_tokens=300, messages=[{"role": "user", "content": "Hello"}]
+)
 ```
 
 `/v1/messages` accepts `system`, `tool_use`/`tool_result` blocks and `stream`, with the key in `x-api-key`.

@@ -4,6 +4,7 @@ See inside your own code during an episode.
 ```python
 from forge_sdk import tracing
 
+
 class MyAgent(Agent):
     def act(self, obs, trace):
         with tracing.span("retrieve", query=obs):

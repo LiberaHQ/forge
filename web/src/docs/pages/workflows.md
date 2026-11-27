@@ -53,7 +53,7 @@ checks:
 
 ```python
 def traffic_ok(ctx):
-    rate = error_rate()                 # ctx.params, ctx.steps, ctx.secret("NAME")
+    rate = error_rate()  # ctx.params, ctx.steps, ctx.secret("NAME")
     if rate is None:
         return {"done": False, "message": "no data yet"}
     return {"ok": rate < 0.01, "message": f"error rate {rate:.2%}"}

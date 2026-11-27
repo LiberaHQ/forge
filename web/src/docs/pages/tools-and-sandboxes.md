@@ -9,6 +9,7 @@ Mark environment methods with `@tool`; type hints become the JSON schema. `ToolA
 from forge_sdk import Environment
 from forge_sdk.tools import ToolAgent, tool
 
+
 class Shop(Environment):
     def reset(self, task):
         self.stock = task["stock"]
@@ -35,10 +36,10 @@ Tool calls and results are saved on the trace. The model server and the gateway 
 ```python
 from forge_sdk.sandbox import Sandbox
 
-box = Sandbox()                     # docker (no network) if available, else a process sandbox
+box = Sandbox()  # docker (no network) if available, else a process sandbox
 box.write_file("main.py", code)
 r = box.run("python3 main.py", timeout=30)
-box.record(trace)                   # what ran, shown in the trace view
+box.record(trace)  # what ran, shown in the trace view
 box.close()
 ```
 

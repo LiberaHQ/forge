@@ -12,6 +12,7 @@ Optionally a **simulated user** (multi-turn tasks) and an **orchestrator** (cust
 ```python
 from forge_sdk import Agent, Environment, Grade, Grader
 
+
 class Math(Environment):
     def reset(self, task):
         return task["prompt"]
@@ -19,12 +20,14 @@ class Math(Environment):
     def step(self, action, trace):
         return None, True
 
+
 class Solver(Agent):
     def act(self, observation, trace):
         trace.add_message("user", observation)
         reply = self.model.chat(trace.messages, trace)
         trace.add_message("assistant", reply)
         return reply
+
 
 class Exact(Grader):
     def grade(self, trace, params):

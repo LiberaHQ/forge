@@ -10,7 +10,7 @@ pipelines:
 
 ```python
 def make_stories(ctx):
-    for row in ctx.read("story-prompts"):          # an input dataset
+    for row in ctx.read("story-prompts"):  # an input dataset
         if len(row["prompt"]) > ctx.params.get("min_len", 10):
             yield {"prompt": row["prompt"], "completion": write_story(row["prompt"], ctx.secret("API_KEY"))}
 ```
