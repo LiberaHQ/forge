@@ -128,6 +128,64 @@ It prints the mean score, pass rate and the tasks that failed with the grader's 
 (every message, model call, score and error) to `traces.jsonl`. A grader that crashes scores 0 with its error in the
 trace; the eval keeps going.
 
+**Evals on the platform (Phase 3.3).** From the folder with your `forge.yaml`:
+
+```bash
+forge datasets upload tasks.jsonl --name math --kind eval
+```
+
+```bash
+forge eval run --agent math --env math --grader math --dataset math --model Qwen/Qwen3-0.6B
+```
+
+```bash
+forge eval run --agent math --env math --grader math --dataset math --run <training-run>
+```
+
+The CLI packs the folder (code only, no `.env*`, files over 20 MB skipped) into a tarball named by its hash and uploads
+it once. The worker serves the model (or the run's final checkpoint) on the GPU, then runs your classes in a separate
+process on your laptop that gets no `FORGE_*` settings or other secrets, with a time limit per task. Scores land in
+Postgres, traces in storage: `forge eval list`, `forge eval scores <id> --failed`, `forge eval trace <id> <task>`, or
+the run page and Compare page in the console. `forge train run ... --eval-dataset math --agent math --env math
+--grader math` queues an eval of the final checkpoint automatically.
+
+**GRPO (Phase 3.4).** `forge train run --method grpo --model Qwen/Qwen3-0.6B --train-dataset math-train --env math
+--grader math` trains with your Grader's score as the reward (single-turn: `Environment.reset(task)` is the prompt).
+Logs show reward and answer length per step. On the 6 GB card keep it small (`--set max_steps=12 --set
+max_completion_length=200`); it is meant for the 24 GB+ machine.
+
+**Deploy (Phase 4).**
+
+```bash
+forge checkpoints promote --run <training-run>
+```
+
+```bash
+forge inference deploy --name story-model --run <training-run>
+```
+
+Then keep the serving manager running next to the worker; it starts one model server on the GPU, loads each
+deployment's adapter, unloads deleted ones and restarts the server if it dies:
+
+```bash
+uv run python -m forge_worker.serving --base Qwen/Qwen3-0.6B
+```
+
+Call it like any OpenAI model, with your forge API key, as `<project>/<deployment>`:
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8800/v1", api_key="<FORGE_API_KEY>")
+print(client.chat.completions.create(model="writing/story-model",
+      messages=[{"role": "user", "content": "Hello"}]).choices[0].message.content)
+```
+
+Requests before a deployment is ready get HTTP 503 with `Retry-After`. Usage (requests, tokens in and out, errors) is
+counted per deployment per day (`forge inference get story-model`, or the console's Deployments tab). Every response
+carries an `X-Forge-Trace-Id` header. The gateway is part of the forge API instead of LiteLLM: one less service to run.
+On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
+`/v1/load_lora_adapter` endpoints the manager uses.
+
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
 (see `.env.example`); for browser uploads also add a CORS rule on the bucket allowing PUT from your console's origin.
