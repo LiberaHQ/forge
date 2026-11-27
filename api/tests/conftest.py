@@ -53,6 +53,13 @@ def migrated():
 def clean():
     yield
     with db.engine().begin() as c:
+        # a request left open by a failed test must not block the cleanup (test database only)
+        c.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()"
+            )
+        )
         c.execute(text(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE"))
 
 

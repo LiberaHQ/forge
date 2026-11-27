@@ -572,12 +572,14 @@ name = "forge-sdk"
 version = "0.1.0"
 source = { editable = "sdk" }
 dependencies = [
+    { name = "forge-common" },
     { name = "httpx" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "forge-common", editable = "common" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pyyaml", specifier = ">=6" },
 ]

@@ -13,11 +13,11 @@ from rich import print as rprint
 from rich.console import Console
 from rich.table import Table
 
+from forge_common.bundle import make_bundle
 from forge_common.jsonl import BadLine, validate
 from forge_sdk import ForgeProject, ProjectError
 
 from . import client, config
-from .bundle import make_bundle
 from .client import fail
 from .evals import eval_app
 

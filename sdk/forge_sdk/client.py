@@ -1,0 +1,290 @@
+"""Python client for the forge platform, so notebooks and scripts can drive everything the CLI can.
+
+from forge_sdk import Client
+
+fc = Client()                                   # FORGE_API_URL / FORGE_API_KEY, or ~/.forge from `forge login`
+ds = fc.datasets.create("demo", "math-eval", kind="eval")
+fc.datasets.add_tasks(ds, [{"id": "1", "prompt": "2+2?", "grader_params": {"answer": 4}}])
+run = fc.eval.run("demo", agent="math", env="math", grader="math", dataset="math-eval",
+                  model="Qwen/Qwen3-0.6B", project_file="examples/math/forge.yaml")
+print(fc.runs.wait(run["id"])["result"])
+print(fc.inference.chat("demo/math-model", "What is 17 * 3?"))
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from forge_common.bundle import make_bundle
+
+TERMINAL = {"succeeded", "failed", "cancelled"}
+
+
+class ForgeError(RuntimeError):
+    def __init__(self, status: int, message: str):
+        super().__init__(f"{message} (HTTP {status})")
+        self.status = status
+
+
+def _saved_config() -> dict:
+    p = Path(os.environ.get("FORGE_CONFIG_DIR", Path.home() / ".forge")) / "config.json"
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+class Client:
+    def __init__(self, api_url: str | None = None, api_key: str | None = None, http_client: httpx.Client | None = None):
+        """http_client: bring your own httpx.Client (tests pass FastAPI's TestClient)."""
+        cfg = _saved_config()
+        self.api_url = (
+            api_url or os.environ.get("FORGE_API_URL") or cfg.get("api_url") or "http://localhost:8800"
+        ).rstrip("/")
+        key = api_key or os.environ.get("FORGE_API_KEY") or cfg.get("api_key")
+        if not key:
+            raise ForgeError(401, "no API key: pass api_key=, set FORGE_API_KEY, or run forge login")
+        self._auth = {"Authorization": f"Bearer {key}"}
+        self._http = http_client or httpx.Client(base_url=self.api_url, timeout=60)
+        self._raw = http_client or httpx.Client(timeout=None)  # signed upload links carry their own auth
+        self.projects = _Projects(self)
+        self.datasets = _Datasets(self)
+        self.train = _Train(self)
+        self.eval = _Eval(self)
+        self.runs = _Runs(self)
+        self.checkpoints = _Checkpoints(self)
+        self.inference = _Inference(self)
+
+    def request(self, method: str, path: str, **kw: Any) -> Any:
+        r = self._http.request(method, path, headers=self._auth, **kw)
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail") or r.json().get("error", {}).get("message") or r.text
+            except ValueError:
+                detail = r.text
+            raise ForgeError(r.status_code, str(detail))
+        return None if r.status_code == 204 else r.json()
+
+    def project_id(self, project: str) -> str:
+        return self.projects.get(project)["id"]
+
+    def upload_bundle(self, project: str, project_file: str | Path = "forge.yaml") -> dict:
+        """Pack the folder holding forge.yaml (code only) and upload it once per unique content."""
+        pf = Path(project_file)
+        blob, sha, _ = make_bundle(pf.resolve().parent)
+        b = self.request("POST", f"/v1/projects/{self.project_id(project)}/bundles", json={"sha256": sha})
+        if not b["exists"]:
+            r = self._raw.put(b["upload_url"], content=blob)
+            if r.status_code >= 300:
+                raise ForgeError(r.status_code, "bundle upload failed")
+        return {"bundle": b["key"], "project_file": pf.name}
+
+
+class _Part:
+    def __init__(self, c: Client):
+        self.c = c
+
+
+class _Projects(_Part):
+    def list(self) -> list[dict]:
+        return self.c.request("GET", "/v1/projects")
+
+    def get(self, name: str) -> dict:
+        for p in self.list():
+            if p["name"] == name or p["id"] == name:
+                return p
+        raise ForgeError(404, f"project '{name}' not found")
+
+    def create(self, name: str) -> dict:
+        try:
+            return self.get(name)
+        except ForgeError:
+            return self.c.request("POST", "/v1/projects", json={"name": name})
+
+
+class _Datasets(_Part):
+    def list(self, project: str) -> list[dict]:
+        return self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/datasets")
+
+    def get(self, project: str, name: str) -> dict:
+        for d in self.list(project):
+            if d["name"] == name:
+                return d
+        raise ForgeError(404, f"dataset '{name}' not found")
+
+    def create(self, project: str, name: str, kind: str = "train") -> dict:
+        try:
+            return self.get(project, name)
+        except ForgeError:
+            return self.c.request(
+                "POST", f"/v1/projects/{self.c.project_id(project)}/datasets", json={"name": name, "kind": kind}
+            )
+
+    def add_tasks(self, dataset: dict, tasks: list[dict]) -> dict:
+        """Upload rows (chat examples, or tasks with input/env_params/grader_params) and wait until checked.
+        Replaces the dataset's current contents."""
+        body = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in tasks).encode()
+        return self._put(dataset, body)
+
+    def upload(self, dataset: dict, path: str | Path) -> dict:
+        return self._put(dataset, Path(path).read_bytes())
+
+    def _put(self, dataset: dict, body: bytes) -> dict:
+        link = self.c.request("POST", f"/v1/datasets/{dataset['id']}/upload")
+        r = self.c._raw.put(link["url"], content=body)
+        if r.status_code >= 300:
+            raise ForgeError(r.status_code, "upload failed")
+        d = self.c.request("POST", f"/v1/datasets/{dataset['id']}/finalize")
+        if d["status"] != "ready":
+            raise ForgeError(422, f"dataset rejected: {d['error']}")
+        return d
+
+    def preview(self, dataset: dict, rows: int = 5) -> list[dict]:
+        return self.c.request("GET", f"/v1/datasets/{dataset['id']}/preview", params={"limit": rows})
+
+
+class _Runs(_Part):
+    def get(self, run_id: str) -> dict:
+        return self.c.request("GET", f"/v1/runs/{run_id}")
+
+    def list(self, project: str, kind: str | None = None) -> list[dict]:
+        runs = self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/runs")
+        return [r for r in runs if not kind or r["kind"] == kind]
+
+    def logs(self, run_id: str) -> list[str]:
+        return [e["message"] for e in self.c.request("GET", f"/v1/runs/{run_id}/events")]
+
+    def checkpoints(self, run_id: str) -> list[dict]:
+        return self.c.request("GET", f"/v1/runs/{run_id}/checkpoints")
+
+    def scores(self, run_id: str) -> list[dict]:
+        return self.c.request("GET", f"/v1/runs/{run_id}/scores")
+
+    def stop(self, run_id: str) -> dict:
+        return self.c.request("POST", f"/v1/runs/{run_id}/cancel")
+
+    def wait(self, run_id: str, poll: float = 5.0, timeout: float | None = None) -> dict:
+        """Block until the run succeeds, fails or is cancelled."""
+        t0 = time.time()
+        while True:
+            r = self.get(run_id)
+            if r["status"] in TERMINAL:
+                return r
+            if timeout and time.time() - t0 > timeout:
+                raise TimeoutError(f"run {run_id} still {r['status']}")
+            time.sleep(poll)
+
+
+class _Train(_Part):
+    def run(
+        self,
+        project: str,
+        model: str,
+        dataset: str,
+        method: str = "sft",
+        spec: dict | None = None,
+        env: str | None = None,
+        grader: str | None = None,
+        project_file: str | Path = "forge.yaml",
+    ) -> dict:
+        """Queue a training run. GRPO needs env and grader (your grader's score is the reward)."""
+        body = {**(spec or {}), "model": model, "dataset": dataset}
+        if method == "grpo":
+            body.update(env=env, grader=grader, **self.c.upload_bundle(project, project_file))
+        return self.c.request(
+            "POST", f"/v1/projects/{self.c.project_id(project)}/runs", json={"kind": method, "spec": body}
+        )
+
+
+class _Eval(_Part):
+    def run(
+        self,
+        project: str,
+        agent: str,
+        env: str,
+        grader: str,
+        dataset: str,
+        model: str | None = None,
+        checkpoint_id: str | None = None,
+        project_file: str | Path = "forge.yaml",
+        secrets: list[str] | None = None,
+        **options: Any,
+    ) -> dict:
+        """Queue an eval of a base model or a checkpoint (options: limit, concurrency, max_tokens, pass_threshold)."""
+        spec = {
+            "agent": agent,
+            "env": env,
+            "grader": grader,
+            "dataset": dataset,
+            "secrets": secrets or [],
+            **self.c.upload_bundle(project, project_file),
+            **options,
+        }
+        spec.update({"checkpoint_id": checkpoint_id} if checkpoint_id else {"model": model})
+        return self.c.request(
+            "POST", f"/v1/projects/{self.c.project_id(project)}/runs", json={"kind": "eval", "spec": spec}
+        )
+
+    def regrade(
+        self,
+        project: str,
+        run_id: str,
+        grader: str,
+        project_file: str | Path = "forge.yaml",
+        secrets: list[str] | None = None,
+    ) -> dict:
+        spec = {
+            "source_run": run_id,
+            "grader": grader,
+            "secrets": secrets or [],
+            **self.c.upload_bundle(project, project_file),
+        }
+        return self.c.request(
+            "POST", f"/v1/projects/{self.c.project_id(project)}/runs", json={"kind": "grade", "spec": spec}
+        )
+
+    def resume(self, run_id: str) -> dict:
+        return self.c.request("POST", f"/v1/runs/{run_id}/resume")
+
+
+class _Checkpoints(_Part):
+    def get(self, checkpoint_id: str) -> dict:
+        return self.c.request("GET", f"/v1/checkpoints/{checkpoint_id}")
+
+    def promote(self, checkpoint_id: str, wait: bool = True, poll: float = 3.0) -> dict:
+        self.c.request("POST", f"/v1/checkpoints/{checkpoint_id}/promote")
+        while wait:
+            ck = self.get(checkpoint_id)
+            if ck["promotion_status"] in ("available", "failed"):
+                return ck
+            time.sleep(poll)
+        return self.get(checkpoint_id)
+
+
+class _Inference(_Part):
+    def list(self, project: str) -> list[dict]:
+        return self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/deployments")
+
+    def deploy(self, project: str, name: str, checkpoint_id: str) -> dict:
+        return self.c.request(
+            "POST",
+            f"/v1/projects/{self.c.project_id(project)}/deployments",
+            json={"name": name, "checkpoint_id": checkpoint_id},
+        )
+
+    def chat(self, model: str, prompt: str | list[dict], **params: Any) -> str:
+        """One chat completion through the gateway; returns the answer text."""
+        messages = [{"role": "user", "content": prompt}] if isinstance(prompt, str) else prompt
+        r = self.c.request("POST", "/v1/chat/completions", json={"model": model, "messages": messages, **params})
+        return r["choices"][0]["message"]["content"]
+
+    def conversations(self, project: str, **filters: Any) -> list[dict]:
+        return self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/conversations", params=filters)[
+            "items"
+        ]

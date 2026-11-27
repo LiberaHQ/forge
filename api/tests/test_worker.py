@@ -191,7 +191,7 @@ def test_missing_dataset_fails_fast(client, make_user, tmp_path):
 
 
 def test_grpo_run_ships_code_and_reports_reward(client, make_user, tmp_path):
-    from forge_cli.bundle import make_bundle
+    from forge_common.bundle import make_bundle
 
     math = Path(__file__).resolve().parents[2] / "examples" / "math"
     h = make_user()

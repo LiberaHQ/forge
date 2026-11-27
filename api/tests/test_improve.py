@@ -5,7 +5,7 @@ from test_worker import queued_run  # noqa: F401
 
 from forge_api import db
 from forge_api.models import Conversation
-from forge_cli.bundle import make_bundle
+from forge_common.bundle import make_bundle
 from forge_worker.online import sampled, score_conversations
 
 GRADER = """

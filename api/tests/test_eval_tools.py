@@ -11,7 +11,7 @@ from test_worker import SETTINGS, queued_run  # noqa: F401
 
 from forge_api import db
 from forge_api.models import EvalScore
-from forge_cli.bundle import make_bundle
+from forge_common.bundle import make_bundle
 from forge_common.jsonl import BadLine, validate_lines
 from forge_sdk import Trace
 from forge_sdk.judges import LLMJudge, MeanGrader, RepetitionGrader, repetition_score

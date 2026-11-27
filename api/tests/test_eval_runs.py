@@ -9,7 +9,7 @@ import pytest
 from test_worker import SETTINGS, FakeGPU, queued_run  # noqa: F401  (fixture)
 
 from forge_api.storage import get_storage
-from forge_cli.bundle import make_bundle
+from forge_common.bundle import make_bundle
 from forge_worker.runner import Runner, claim_next
 
 MATH = Path(__file__).resolve().parents[2] / "examples" / "math"
