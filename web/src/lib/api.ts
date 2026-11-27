@@ -51,7 +51,7 @@ export interface Checkpoint {
   promotion_status: "none" | "pending" | "available" | "failed"; promotion_error: string | null;
 }
 export interface Deployment {
-  id: string; project_id: string; name: string; model: string; checkpoint_id: string; base_model: string;
+  id: string; project_id: string; name: string; model: string; checkpoint_id: string | null; base_model: string;
   status: "provisioning" | "ready" | "failed"; error: string | null; created_at: string;
   zdr: boolean; online_eval: Record<string, unknown> | null;
   defaults: Record<string, number> | null;

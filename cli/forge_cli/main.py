@@ -847,12 +847,16 @@ def inference_deploy(
     name: Annotated[str, typer.Option()],
     checkpoint_id: Annotated[str | None, typer.Option("--checkpoint-id")] = None,
     run: Annotated[str | None, typer.Option("--run", help="Deploy this run's final checkpoint")] = None,
+    model: Annotated[str | None, typer.Option(help="Serve a base model as is, e.g. Qwen/Qwen3-0.6B")] = None,
     project: ProjectOpt = None,
 ) -> None:
-    """Serve a promoted checkpoint as model "<project>/<name>"."""
+    """Serve a promoted checkpoint (or, with --model, a base model) as model "<project>/<name>"."""
     p = resolve_project(project)
-    ck = pick_checkpoint(checkpoint_id, run, project)
-    d = client.post(f"/v1/projects/{p['id']}/deployments", {"name": name, "checkpoint_id": ck["id"]})
+    if model:
+        body = {"name": name, "model": model}
+    else:
+        body = {"name": name, "checkpoint_id": pick_checkpoint(checkpoint_id, run, project)["id"]}
+    d = client.post(f"/v1/projects/{p['id']}/deployments", body)
     rprint(
         f"Deployment [bold]{d['model']}[/bold] is {status(d['status'])}. It turns ready once the serving "
         "manager loads it (uv run python -m forge_worker.serving)."

@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import random
+import re
 import time
 import uuid
 from datetime import UTC, date, datetime
@@ -46,6 +47,28 @@ from .routing import pick, rate_limited
 router = APIRouter(prefix="/v1", tags=["deploy"])
 NAME = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$"
 NODE_STALE_SECONDS = 60
+
+
+def served_name(d: Deployment) -> str:
+    """What the model server calls this deployment: its live adapter, or the base model itself."""
+    if d.checkpoint_id is None:
+        return d.base_model
+    return adapter_name(d.id, d.live_version or d.version)
+
+
+TRACEPARENT = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
+
+
+def trace_id_from(hdrs: Any) -> str:
+    """X-Forge-Trace-Id, W3C traceparent, or X-Trace-Id (32 lowercase hex); a new one otherwise."""
+    for h in ("x-forge-trace-id", "x-trace-id"):
+        v = (hdrs.get(h) or "").strip()
+        if v:
+            return v[:64]
+    m = TRACEPARENT.match((hdrs.get("traceparent") or "").strip().lower())
+    if m and m.group(1) != "0" * 32:
+        return m.group(1)
+    return uuid.uuid4().hex
 
 
 def checkpoint_for(db: Session, user: User, checkpoint_id: uuid.UUID) -> tuple[Checkpoint, Run]:
@@ -121,7 +144,8 @@ def promote(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Se
 
 class DeploymentIn(BaseModel):
     name: str = Field(pattern=NAME)
-    checkpoint_id: uuid.UUID
+    checkpoint_id: uuid.UUID | None = None  # a promoted checkpoint...
+    model: str | None = None  # ...or a base model by name, e.g. Qwen/Qwen3-0.6B
 
 
 class DeploymentOut(BaseModel):
@@ -129,7 +153,7 @@ class DeploymentOut(BaseModel):
     project_id: uuid.UUID
     name: str
     model: str  # what clients send: "<project>/<name>"
-    checkpoint_id: uuid.UUID
+    checkpoint_id: uuid.UUID | None
     base_model: str
     status: DeploymentStatus
     error: str | None
@@ -176,12 +200,20 @@ def deploy(
     project_id: uuid.UUID, body: DeploymentIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     project_for(db, user, project_id)
-    ck, run = checkpoint_for(db, user, body.checkpoint_id)
-    if ck.promotion_status != PromotionStatus.available:
-        raise HTTPException(
-            409, f"checkpoint is {ck.promotion_status.value}: promote it first (forge checkpoints promote <id>)"
+    if (body.checkpoint_id is None) == (body.model is None):
+        raise HTTPException(422, "give checkpoint_id (a promoted checkpoint) or model (a base model), not both")
+    zdr = bool(user.org.zdr_default)
+    if body.model:
+        d = Deployment(project_id=project_id, name=body.name, checkpoint_id=None, base_model=body.model, zdr=zdr)
+    else:
+        ck, run = checkpoint_for(db, user, body.checkpoint_id)
+        if ck.promotion_status != PromotionStatus.available:
+            raise HTTPException(
+                409, f"checkpoint is {ck.promotion_status.value}: promote it first (forge checkpoints promote <id>)"
+            )
+        d = Deployment(
+            project_id=project_id, name=body.name, checkpoint_id=ck.id, base_model=run.spec.get("model", ""), zdr=zdr
         )
-    d = Deployment(project_id=project_id, name=body.name, checkpoint_id=ck.id, base_model=run.spec.get("model", ""))
     db.add(d)
     try:
         db.commit()
@@ -362,7 +394,7 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
     if node is None:
         return oai_error(503, "no healthy serving machine right now", 30)
     public = body["model"]
-    body["model"] = adapter_name(row.id, row.live_version or row.version)
+    body["model"] = served_name(row)
     try:
         out = await _decide(node.url, body)
     except HTTPException as e:
@@ -456,9 +488,9 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
     for k, v in (row.defaults or {}).items():  # the deployment's sampling defaults; the request wins
         if body.get(k) is None:
             body[k] = v
-    body["model"] = adapter_name(dep_id, row.live_version or row.version)
-    trace_id = hdrs.get("x-forge-trace-id") or uuid.uuid4().hex
-    headers = {"X-Forge-Trace-Id": trace_id}
+    body["model"] = served_name(row)
+    trace_id = trace_id_from(hdrs)
+    headers = {"X-Forge-Trace-Id": trace_id, "X-Trace-Id": trace_id}
     if routed_to:
         headers["X-Forge-Routed-To"] = routed_to
     # a copy of the request goes to the shadow deployment after the answer is sent; its reply is discarded
@@ -466,7 +498,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
         BackgroundTask(
             _shadow,
             f"{node.url}/v1/chat/completions",
-            {**body, "model": adapter_name(shadow_to.id, shadow_to.live_version or shadow_to.version), "stream": False},
+            {**body, "model": served_name(shadow_to), "stream": False},
             shadow_to.id,
         )
         if shadow_to is not None

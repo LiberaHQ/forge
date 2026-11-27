@@ -109,12 +109,18 @@ class ServingManager:
         with SessionLocal() as db:
             rows = db.execute(
                 select(Deployment, Checkpoint)
-                .join(Checkpoint, Checkpoint.id == Deployment.checkpoint_id)
+                .outerjoin(Checkpoint, Checkpoint.id == Deployment.checkpoint_id)
                 .where(Deployment.status != DeploymentStatus.failed)
             ).all()
             wanted: dict[str, str] = {}
             keep: set[str] = set()  # the live version keeps serving while a new one loads
             for d, ck in rows:
+                if ck is None:  # the base model itself: ready as soon as the server is
+                    if d.base_model == self.base:
+                        d.status, d.error = DeploymentStatus.ready, None
+                    else:
+                        d.status, d.error = DeploymentStatus.failed, f"this serving machine runs {self.base}"
+                    continue
                 if d.base_model != self.base:
                     d.status, d.error = (
                         DeploymentStatus.failed,

@@ -319,3 +319,25 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
             "left_usd": round(budget - spent, 4) if budget else None,
         },
     }
+
+
+# --- org settings ------------------------------------------------------------------------------
+
+
+class OrgSettingsIn(BaseModel):
+    zdr_default: bool | None = None
+
+
+@router.get("/org/settings")
+def org_settings(user: User = Depends(current_user)) -> dict:
+    return {"name": user.org.name, "zdr_default": bool(user.org.zdr_default)}
+
+
+@router.patch("/org/settings")
+def update_org_settings(body: OrgSettingsIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """zdr_default: new deployments start with zero data retention (existing ones keep their setting)."""
+    org = db.get(type(user.org), user.org_id)
+    if body.zdr_default is not None:
+        org.zdr_default = body.zdr_default
+    db.commit()
+    return {"name": org.name, "zdr_default": org.zdr_default}

@@ -359,7 +359,8 @@ export function Deployments({ projectId }: { projectId: string }) {
               Delete</Button></div>}>
           {d.error && <ErrorNote error={d.error} />}
           <p className="mb-3 text-sm text-zinc-500">
-            Checkpoint <span className="font-mono">{d.checkpoint_id.slice(0, 8)}</span> on {d.base_model} · created {ago(d.created_at)}
+            {d.checkpoint_id ? <>Checkpoint <span className="font-mono">{d.checkpoint_id.slice(0, 8)}</span> on {d.base_model}</>
+              : <>Base model <span className="font-mono">{d.base_model}</span></>} · created {ago(d.created_at)}
             {d.status === "provisioning" && " · waiting for the serving manager to load it"}
           </p>
           <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -376,7 +377,7 @@ export function Deployments({ projectId }: { projectId: string }) {
             </span>
             <Link href={`/projects/${projectId}/conversations`} className="text-ember-500 hover:underline">Conversations →</Link>
           </div>
-          <DeploymentVersions d={d} onChange={reload} />
+          {d.checkpoint_id && <DeploymentVersions d={d} onChange={reload} />}
           <SamplingDefaults d={d} onSaved={reload} />
           <div className="relative">
             <pre className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs text-zinc-200">{curl(d)}</pre>

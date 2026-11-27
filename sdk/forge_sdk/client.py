@@ -313,12 +313,10 @@ class _Inference(_Part):
     def list(self, project: str) -> list[dict]:
         return self.c.request("GET", f"/v1/projects/{self.c.project_id(project)}/deployments")
 
-    def deploy(self, project: str, name: str, checkpoint_id: str) -> dict:
-        return self.c.request(
-            "POST",
-            f"/v1/projects/{self.c.project_id(project)}/deployments",
-            json={"name": name, "checkpoint_id": checkpoint_id},
-        )
+    def deploy(self, project: str, name: str, checkpoint_id: str | None = None, model: str | None = None) -> dict:
+        """Serve a promoted checkpoint, or a base model by name (model="Qwen/Qwen3-0.6B")."""
+        body = {"name": name, **({"model": model} if model else {"checkpoint_id": checkpoint_id})}
+        return self.c.request("POST", f"/v1/projects/{self.c.project_id(project)}/deployments", json=body)
 
     def chat(self, model: str, prompt: str | list[dict], **params: Any) -> str:
         """One chat completion through the gateway; returns the answer text."""

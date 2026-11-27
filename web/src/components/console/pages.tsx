@@ -6,7 +6,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
 import { api, del, post, type Checkpoint, type Deployment, type Run } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-import { OrgSecrets } from "./more";
+import { DeployBaseModel, OrgSecrets } from "./more";
 import { Datasets, Deployments, Runs, Secrets } from "./ProjectSections";
 
 export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
@@ -77,8 +77,8 @@ export function SecretsPage() {
 export function InferencePage() {
   return (
     <>
-      <PageHeader title="Inference" sub="Promoted checkpoints served behind the OpenAI-compatible gateway." />
-      <div className="mb-6"><ServingCard /></div>
+      <PageHeader title="Inference" sub="Promoted checkpoints and base models served behind the OpenAI- and Anthropic-compatible gateway." />
+      <div className="mb-6 space-y-6"><ServingCard /><DeployBaseModel /></div>
       <Deployments projectId={usePid()} />
     </>
   );

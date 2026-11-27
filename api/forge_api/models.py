@@ -100,6 +100,8 @@ class Org(Base):
     __tablename__ = "orgs"
     id: Mapped[uuid.UUID] = _uuid()
     name: Mapped[str] = mapped_column(String(200))
+    # New deployments start with zero data retention on when this is set.
+    zdr_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = _created()
 
 
@@ -232,7 +234,8 @@ class Deployment(Base):
     id: Mapped[uuid.UUID] = _uuid()
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
-    checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id", ondelete="RESTRICT"))
+    # None: the base model itself is served (no fine-tuned adapter)
+    checkpoint_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("checkpoints.id", ondelete="RESTRICT"))
     base_model: Mapped[str] = mapped_column(String(200))
     status: Mapped[DeploymentStatus] = mapped_column(_enum(DeploymentStatus), default=DeploymentStatus.provisioning)
     error: Mapped[str | None] = mapped_column(Text)

@@ -9,6 +9,8 @@ from .models import Checkpoint, Deployment, DeploymentStatus, DeploymentVersion,
 
 
 def ensure_first_version(db: Session, d: Deployment) -> None:
+    if d.checkpoint_id is None:
+        return  # a base-model deployment has no checkpoint versions yet
     if db.scalar(select(DeploymentVersion).where(DeploymentVersion.deployment_id == d.id)) is None:
         db.add(DeploymentVersion(deployment_id=d.id, version=d.version or 1, checkpoint_id=d.checkpoint_id))
 
