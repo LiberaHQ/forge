@@ -42,7 +42,8 @@ export default function RunView() {
   const tags = Array.from(new Set([spec.agent, spec.env, spec.grader, spec.dataset,
     spec.checkpoint_id ? `ckpt ${String(spec.checkpoint_id).slice(0, 8)}` : null,
     spec.source_run && run.kind === "grade" ? `regrade of ${String(spec.source_run).slice(0, 8)}` : null,
-    spec.from_run ? `resumes ${String(spec.from_run).slice(0, 8)}` : null].filter(Boolean).map(String)));
+    spec.from_run ? `resumes ${String(spec.from_run).slice(0, 8)}` : null,
+    spec.teacher ? `teacher ${String((spec.teacher as { model?: string }).model)}` : null].filter(Boolean).map(String)));
   const followUp = (siblings ?? []).find((r) => r.kind === "eval" && r.spec.source_run === run.id);
 
   return (
@@ -74,7 +75,7 @@ export default function RunView() {
       </div>
       <ErrorNote error={cancelError ?? run.error} />
 
-      {(run.kind === "sft" || run.kind === "grpo") && <TrainingView run={run} events={events} followUp={followUp} />}
+      {(run.kind === "sft" || run.kind === "grpo" || run.kind === "distill") && <TrainingView run={run} events={events} followUp={followUp} />}
       <EvalSection run={run} />
 
       <Card title="Checkpoints">

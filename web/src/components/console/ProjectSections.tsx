@@ -102,6 +102,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as Run["kind"])}>
             <option value="sft">SFT (supervised fine-tuning)</option>
             <option value="grpo">GRPO (reinforcement learning, needs env, grader and bundle in the spec)</option>
+            <option value="distill">Distill (needs teacher: base_url, model, api_key_secret in the spec)</option>
           </select>
           <textarea className={`${inputCls} h-64 font-mono text-xs`} value={spec}
             onChange={(e) => setSpec(e.target.value)} spellCheck={false} />

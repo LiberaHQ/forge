@@ -12,7 +12,7 @@ export interface Dataset {
   error: string | null; created_at: string;
 }
 export interface Run {
-  id: string; project_id: string; kind: "sft" | "grpo" | "eval" | "promote" | "grade"; spec: Record<string, unknown>;
+  id: string; project_id: string; kind: "sft" | "grpo" | "eval" | "promote" | "grade" | "distill"; spec: Record<string, unknown>;
   status: RunStatus; cost_estimate_usd: number | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;
   result: Record<string, unknown> | null; // shape depends on kind: evals have scores, promotions a sample reply

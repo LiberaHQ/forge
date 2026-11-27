@@ -26,7 +26,7 @@ from .provider import Provider, ProviderError
 from .settings import WorkerSettings
 
 TRAINER_DIR = REPO_ROOT / "trainer"
-SUPPORTED = {RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote, RunKind.grade}
+SUPPORTED = {RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote, RunKind.grade, RunKind.distill}
 SDK_DIR = REPO_ROOT / "sdk" / "forge_sdk"
 
 
@@ -71,7 +71,7 @@ def build_spec(platform_spec: dict, run_id: uuid.UUID, allowed: set[str]) -> tup
     """Platform spec -> the trainer's spec. Returns (spec, warnings about dropped keys)."""
     out, dropped = {}, []
     for k, v in platform_spec.items():
-        if k in ("dataset", "eval_dataset", "output_dir", "eval", "bundle", "project_dir"):
+        if k in ("dataset", "eval_dataset", "output_dir", "eval", "bundle", "project_dir", "teacher", "distilled_from"):
             continue
         (out.__setitem__(k, v) if k in allowed else dropped.append(k))
     out["dataset"] = f"runs/{run_id}/train.jsonl"
@@ -120,6 +120,14 @@ class Runner:
             from .evaljob import EvalJob
 
             return EvalJob(self.p, self.s, TRAINER_DIR, self.sleep).execute(run_id)
+        if kind == RunKind.distill:
+            from .distill import teach
+
+            try:
+                teach(run_id)  # the teacher writes the answers; then it's ordinary fine-tuning
+            except Exception as e:  # noqa: BLE001
+                return self._fail(run_id, None, f"teacher step failed: {e}")
+            return self._train(run_id)
         if kind == RunKind.grade:
             from .gradejob import execute_grade
 
@@ -138,7 +146,9 @@ class Runner:
             with SessionLocal() as db:
                 run = db.get(Run, rid)
                 kind = run.kind
-                spec, warnings = build_spec(run.spec, rid, trainer_spec_fields()[kind.value])
+                spec, warnings = build_spec(
+                    run.spec, rid, trainer_spec_fields()["grpo" if kind == RunKind.grpo else "sft"]
+                )
                 bundle = run.spec.get("bundle")
                 if kind == RunKind.grpo and not (bundle and get_storage().exists(bundle)):
                     raise RunFailed("GRPO needs your code bundle (env and grader); run forge train run again")
@@ -397,7 +407,7 @@ class Runner:
                 pass
 
 
-TRAINING = (RunKind.sft, RunKind.grpo)
+TRAINING = (RunKind.sft, RunKind.grpo, RunKind.distill)
 
 
 def orphaned_runs() -> list[uuid.UUID]:

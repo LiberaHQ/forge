@@ -20,6 +20,10 @@ router = APIRouter(prefix="/v1", tags=["runs"])
 @router.post("/projects/{project_id}/runs", response_model=RunOut, status_code=201)
 def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project_for(db, user, project_id)
+    if body.kind == RunKind.distill:
+        t = body.spec.get("teacher") or {}
+        if not (body.spec.get("model") and body.spec.get("dataset") and t.get("base_url") and t.get("model")):
+            raise HTTPException(422, "distill spec needs model, dataset and teacher {base_url, model}")
     if body.kind in (RunKind.sft, RunKind.grpo) and not body.spec.get("model"):
         raise HTTPException(422, "spec.model is required for training runs")
     if body.kind == RunKind.eval:

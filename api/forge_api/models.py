@@ -50,6 +50,7 @@ class RunKind(enum.StrEnum):
     eval = "eval"
     promote = "promote"  # test-load a checkpoint before it can be deployed
     grade = "grade"  # rescore an eval's saved traces with a (new) grader, no model calls
+    distill = "distill"  # a teacher model writes the answers, then the student is fine-tuned on them
 
 
 class PromotionStatus(enum.StrEnum):

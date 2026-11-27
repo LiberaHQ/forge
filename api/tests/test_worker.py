@@ -323,3 +323,75 @@ def test_restarted_worker_reattaches_to_running_training(client, queued_run, tmp
     assert Runner(gpu, SETTINGS, sleep=lambda s: None).resume(rid) == RunStatus.succeeded
     msgs = events(client, h, rid)
     assert any("watching this run again" in m for m in msgs) and any("adapter saved" in m for m in msgs)
+
+
+def test_distill_teacher_then_student(client, make_user, tmp_path):
+    """The teacher answers each prompt (seeing a hint the student never sees); the student trains on it."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen = []
+
+    class Teacher(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.headers.get("Authorization"), body["messages"]))
+            q = body["messages"][-1]["content"]
+            out = json.dumps(
+                {"choices": [{"message": {"content": f"Teacher answer to: {q.splitlines()[0]}"}}]}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Teacher)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        h = make_user()
+        pid = client.post("/v1/projects", json={"name": "p"}, headers=h).json()["id"]
+        client.put(f"/v1/projects/{pid}/secrets/TEACHER_KEY", json={"value": "tk"}, headers=h)
+        d = client.post(f"/v1/projects/{pid}/datasets", json={"name": "prompts", "kind": "eval"}, headers=h).json()
+        rows = [{"id": "1", "prompt": "Name a red fruit.", "hint": "think of apples"}, {"id": "2", "prompt": "2+2?"}]
+        client.put(
+            client.post(f"/v1/datasets/{d['id']}/upload", headers=h).json()["url"],
+            content="\n".join(json.dumps(r) for r in rows).encode(),
+        )
+        client.post(f"/v1/datasets/{d['id']}/finalize", headers=h)
+        teacher = {
+            "base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1",
+            "model": "big",
+            "api_key_secret": "TEACHER_KEY",
+            "system_prompt": "Be concise.",
+        }
+        bad = client.post(
+            f"/v1/projects/{pid}/runs",
+            json={"kind": "distill", "spec": {"model": "m", "dataset": "prompts"}},
+            headers=h,
+        )
+        assert bad.status_code == 422
+        client.post(
+            f"/v1/projects/{pid}/runs",
+            json={"kind": "distill", "spec": {"model": "m", "dataset": "prompts", "teacher": teacher}},
+            headers=h,
+        )
+        rid = claim_next()
+        gpu = FakeGPU(tmp_path)
+        assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded
+    finally:
+        srv.shutdown()
+    assert seen[0][0] == "Bearer tk" and seen[0][1][0] == {"role": "system", "content": "Be concise."}
+    assert any("Hint for you only: think of apples" in m[1][-1]["content"] for m in seen)
+    trained = (tmp_path / gpu.spec["dataset"]).read_text() if (tmp_path / gpu.spec["dataset"]).exists() else None
+    r = client.get(f"/v1/runs/{rid}", headers=h).json()
+    assert r["spec"]["dataset"].startswith("prompts-distilled-") and r["spec"]["distilled_from"] == "prompts"
+    ds = [x for x in client.get(f"/v1/projects/{pid}/datasets", headers=h).json() if x["name"] == r["spec"]["dataset"]][
+        0
+    ]
+    first = client.get(f"/v1/datasets/{ds['id']}/preview", headers=h).json()[0]["messages"]
+    assert first[0] == {"role": "user", "content": "Name a red fruit."}  # the student never sees the hint
+    assert first[1]["content"].startswith("Teacher answer to: Name a red fruit.")
+    assert trained is None  # the copied dataset is cleaned off the GPU machine after training

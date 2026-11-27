@@ -331,11 +331,18 @@ def train_run(
     env: Annotated[str | None, typer.Option(help="With --eval-dataset: environment")] = None,
     grader: Annotated[str | None, typer.Option(help="With --eval-dataset: grader")] = None,
     project_file: Annotated[Path, typer.Option(help="forge.yaml that registers agent/env/grader")] = Path("forge.yaml"),
+    teacher_url: Annotated[str | None, typer.Option(help="distill: teacher's OpenAI-compatible base URL")] = None,
+    teacher_model: Annotated[str | None, typer.Option(help="distill: teacher model name")] = None,
+    teacher_key_secret: Annotated[
+        str | None, typer.Option(help="distill: project secret holding the teacher's API key")
+    ] = None,
+    teacher_system: Annotated[str | None, typer.Option(help="distill: guidance only the teacher sees")] = None,
     project: ProjectOpt = None,
 ) -> None:
-    """Queue a training run. With --eval-dataset and --agent/--env/--grader, the final checkpoint is evaluated."""
-    if method not in ("sft", "grpo"):
-        raise fail("--method must be sft or grpo")
+    """Queue a training run (sft, grpo or distill). With --eval-dataset and --agent/--env/--grader, the final
+    checkpoint is evaluated."""
+    if method not in ("sft", "grpo", "distill"):
+        raise fail("--method must be sft, grpo or distill")
     p = resolve_project(project)
     names = {d["name"] for d in client.get(f"/v1/projects/{p['id']}/datasets")}
     for ds in filter(None, (train_dataset, eval_dataset)):
@@ -344,6 +351,15 @@ def train_run(
     spec: dict[str, Any] = json.loads(config_file.read_text()) if config_file else {}
     spec.pop("output_dir", None)  # the platform decides where outputs go
     spec.update(model=model, dataset=train_dataset)
+    if method == "distill":
+        if not (teacher_url and teacher_model):
+            raise fail("distill needs --teacher-url and --teacher-model")
+        spec["teacher"] = {
+            "base_url": teacher_url,
+            "model": teacher_model,
+            **({"api_key_secret": teacher_key_secret} if teacher_key_secret else {}),
+            **({"system_prompt": teacher_system} if teacher_system else {}),
+        }
     if method == "grpo":
         if not (env and grader):
             raise fail("GRPO needs --env and --grader: your grader's score is the reward")

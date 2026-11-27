@@ -35,8 +35,8 @@ export function TrainingPage() {
   const pid = usePid();
   return (
     <>
-      <PageHeader title="Training" sub="Fine-tuning runs (SFT and GRPO). The worker picks queued runs up and trains them on your GPU." />
-      <Runs projectId={pid} kinds={["sft", "grpo"]} title="Training runs" />
+      <PageHeader title="Training" sub="Fine-tuning runs (SFT, GRPO and distillation). The worker picks queued runs up and trains them on your GPU." />
+      <Runs projectId={pid} kinds={["sft", "grpo", "distill"]} title="Training runs" />
     </>
   );
 }
