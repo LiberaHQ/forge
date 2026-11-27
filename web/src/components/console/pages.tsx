@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
 import { api, del, post, type Checkpoint, type Deployment, type Run } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
@@ -290,5 +290,103 @@ function RouterForm({ pid, deps, initial, onDone }: { pid: string; deps: Deploym
         <div className="flex gap-2"><Button type="submit">Save</Button><Button variant="ghost" onClick={onDone}>Cancel</Button></div>
       </form>
     </Card></div>
+  );
+}
+
+
+/* ----------------------------------------------------------- Conversations */
+
+interface Conv {
+  id: string; deployment: string; router: string | null; trace_id: string; messages: { role: string; content: unknown }[] | null;
+  response: string | null; status_code: number; stream: boolean; latency_ms: number; first_token_ms: number | null;
+  prompt_tokens: number; completion_tokens: number; score: number | null; score_explanation: string | null; created_at: string;
+}
+
+export function ConversationsPage() {
+  const pid = usePid();
+  const { data: deps } = useApi<Deployment[]>(`/v1/projects/${pid}/deployments`);
+  const [dep, setDep] = useState("");
+  const [minScore, setMinScore] = useState("");
+  const q = new URLSearchParams({ limit: "100", ...(dep ? { deployment: dep } : {}), ...(minScore ? { min_score: minScore } : {}) });
+  const { data, error } = useApi<{ total: number; items: Conv[] }>(`/v1/projects/${pid}/conversations?${q}`, 5000);
+  const [open, setOpen] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function makeDataset() {
+    const name = prompt(`Dataset name for ${picked.size || "the filtered"} conversation(s):`);
+    if (!name) return;
+    try {
+      const body = picked.size ? { name, conversation_ids: [...picked] }
+        : { name, ...(dep ? { deployment: dep } : {}), ...(minScore ? { min_score: Number(minScore) } : {}) };
+      const r = await post<{ name: string; rows: number }>(`/v1/projects/${pid}/datasets/from-conversations`, body);
+      setMsg(`Dataset ${r.name} is ready with ${r.rows} conversations. Train on it from the Training page.`);
+      setPicked(new Set());
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+  const text = (c: unknown) => typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x as { text?: string }).text ?? "").join("") : "";
+
+  return (
+    <>
+      <PageHeader title="Conversations" sub="Every request through the gateway. Score them with an online eval and turn the good ones into training data."
+        actions={<Button onClick={makeDataset}>{picked.size ? `Dataset from ${picked.size} selected` : "Dataset from filtered"}</Button>} />
+      <ErrorNote error={msg ?? error} />
+      <div className="mb-4 flex flex-wrap gap-3">
+        <select className={`${inputCls} w-56`} value={dep} onChange={(e) => setDep(e.target.value)}>
+          <option value="">All deployments</option>
+          {(deps ?? []).map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
+        </select>
+        <select className={`${inputCls} w-56`} value={minScore} onChange={(e) => setMinScore(e.target.value)}>
+          <option value="">Any score</option>
+          <option value="1">Score 1.0 only</option>
+          <option value="0.5">Score ≥ 0.5</option>
+        </select>
+        <span className="self-center text-sm text-zinc-500">{data ? `${data.total} total` : ""}</span>
+      </div>
+      <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+        <table className="w-full text-sm">
+          <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+            <tr><th className="w-8 px-4 py-3" /><th className="py-3">Time</th><th>Deployment</th><th>Asked</th><th className="text-right">ms</th>
+              <th className="text-right">Tokens</th><th className="px-4 text-right">Score</th></tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-100">
+            {!data?.items.length && <tr><td colSpan={7}><Empty>No conversations yet. Call a deployment through the gateway or the Playground.</Empty></td></tr>}
+            {data?.items.map((c) => {
+              const ask = c.messages ? text(c.messages.filter((m) => m.role === "user").at(-1)?.content) : null;
+              return (
+                <Fragment key={c.id}>
+                  <tr className="cursor-pointer hover:bg-zinc-50" onClick={() => setOpen(open === c.id ? null : c.id)}>
+                    <td className="px-4" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" checked={picked.has(c.id)} disabled={!c.messages}
+                        onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(c.id); else n.delete(c.id); return n; })} />
+                    </td>
+                    <td className="py-2.5 font-mono text-xs text-zinc-500">{new Date(c.created_at).toLocaleTimeString()}</td>
+                    <td className="font-mono text-xs">{c.deployment}{c.router && <span className="text-zinc-400"> via {c.router}</span>}</td>
+                    <td className="max-w-md truncate">{c.status_code !== 200 ? <span className="text-red-600">error {c.status_code}</span>
+                      : ask ?? <span className="italic text-zinc-400">not stored (zero retention)</span>}</td>
+                    <td className="text-right font-mono text-xs">{c.latency_ms}</td>
+                    <td className="text-right font-mono text-xs">{c.completion_tokens}</td>
+                    <td className="px-4 text-right">{c.score == null ? <span className="text-zinc-400">—</span>
+                      : <span className={`rounded-full px-2 py-0.5 font-mono text-xs ${c.score >= 1 ? "bg-green-100 text-green-800" : c.score > 0 ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-800"}`}>{c.score.toFixed(2)}</span>}</td>
+                  </tr>
+                  {open === c.id && (
+                    <tr className="bg-zinc-50"><td colSpan={7} className="space-y-2 px-6 py-4">
+                      {(c.messages ?? []).map((m, i) => (
+                        <div key={i} className="text-xs"><span className="font-semibold uppercase text-zinc-500">{m.role}</span>
+                          <div className="whitespace-pre-wrap">{text(m.content)}</div></div>
+                      ))}
+                      {c.response != null && <div className="text-xs"><span className="font-semibold uppercase text-ember-500">assistant</span>
+                        <div className="whitespace-pre-wrap">{c.response}</div></div>}
+                      <div className="font-mono text-[11px] text-zinc-500">trace {c.trace_id} · {c.stream ? "streamed" : "not streamed"}
+                        {c.first_token_ms != null && ` · first token ${c.first_token_ms} ms`}{c.score_explanation && ` · grader: ${c.score_explanation}`}</div>
+                    </td></tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+    </>
   );
 }

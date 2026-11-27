@@ -18,6 +18,7 @@ import time
 from forge_api.db import SessionLocal
 from forge_api.models import Run, ServingNode
 
+from .online import score_conversations
 from .provider import ProviderError, SSHProvider
 from .runner import Runner, claim_next, orphaned_runs, reap
 from .serving import ServingManager
@@ -81,6 +82,12 @@ def main() -> None:
                     mgr._set_node(healthy=False, message="stopped")
                     mgr = None
                     print("serving: stopped")
+
+            try:
+                if n := score_conversations():
+                    print(f"online eval: scored {n} conversation(s)")
+            except Exception as e:  # noqa: BLE001 - scoring must never stop jobs or serving
+                print(f"online eval problem: {e}")
 
             rid = claim_next()
             if rid is None:

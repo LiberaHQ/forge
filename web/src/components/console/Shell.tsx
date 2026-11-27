@@ -21,6 +21,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Deployments", items: [
     { label: "Inference", href: (p) => `/projects/${p}/inference`, icon: "inference", match: /\/inference$/ },
     { label: "Routers", href: (p) => `/projects/${p}/routers`, icon: "routers", match: /\/routers$/ },
+    { label: "Conversations", href: (p) => `/projects/${p}/conversations`, icon: "chat", match: /\/conversations$/ },
   ] },
   { group: "Analysis", items: [
     { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },

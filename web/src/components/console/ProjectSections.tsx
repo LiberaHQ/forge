@@ -313,6 +313,20 @@ export function Deployments({ projectId }: { projectId: string }) {
             Checkpoint <span className="font-mono">{d.checkpoint_id.slice(0, 8)}</span> on {d.base_model} · created {ago(d.created_at)}
             {d.status === "provisioning" && " · waiting for the serving manager to load it"}
           </p>
+          <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+            <label className="flex items-center gap-2" title="Keep only timing and token counts, never the text of requests or answers">
+              <input type="checkbox" checked={d.zdr} onChange={async (e) => {
+                await api(`/v1/deployments/${d.id}`, { method: "PATCH", body: JSON.stringify({ zdr: e.target.checked }) }); reload();
+              }} />
+              Zero data retention
+            </label>
+            <span className="text-zinc-500">
+              Online eval: {d.online_eval
+                ? <span className="font-mono text-zinc-700">{String(d.online_eval.grader)} on {Math.round(Number(d.online_eval.sample_rate) * 100)}% of requests</span>
+                : <span>off (turn on with <code className="text-xs">forge inference online-eval {d.name} --grader …</code>)</span>}
+            </span>
+            <Link href={`/projects/${projectId}/conversations`} className="text-ember-500 hover:underline">Conversations →</Link>
+          </div>
           <div className="relative">
             <pre className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs text-zinc-200">{curl(d)}</pre>
             <button className="absolute right-2 top-2 rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-700"

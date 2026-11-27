@@ -451,6 +451,7 @@ def eval_spec(
     user: str | None,
     dataset: str,
     need_agent: bool = True,
+    need_env: bool = True,
 ) -> dict:
     if not project_file.exists():
         raise fail(f"{project_file} not found. Pass --project-file path/to/forge.yaml")
@@ -458,7 +459,9 @@ def eval_spec(
         proj = ForgeProject(project_file)
         if need_agent:
             proj.get("agents", agent)
-        proj.get("environments", env), proj.get("graders", grader)
+        if need_env:
+            proj.get("environments", env)
+        proj.get("graders", grader)
         if user:
             proj.get("users", user)
     except ProjectError as e:
@@ -722,6 +725,111 @@ def inference_delete(name: str, project: ProjectOpt = None) -> None:
     d = resolve_deployment(name, project)
     client.delete(f"/v1/deployments/{d['id']}")
     rprint(f"Deleted {d['model']}. The serving manager unloads it on its next pass.")
+
+
+# --- conversations & online evals (the Improve loop) --------------------------------------
+
+
+@inference_app.command("conversations")
+def inference_conversations(
+    deployment: Annotated[str | None, typer.Option(help="Only this deployment")] = None,
+    min_score: Annotated[float | None, typer.Option()] = None,
+    limit: Annotated[int, typer.Option()] = 20,
+    project: ProjectOpt = None,
+) -> None:
+    """Recent requests through the gateway (text is hidden for zero-retention deployments)."""
+    p = resolve_project(project)
+    params = {
+        "limit": limit,
+        **({"deployment": deployment} if deployment else {}),
+        **({"min_score": min_score} if min_score is not None else {}),
+    }
+    res = client.get(f"/v1/projects/{p['id']}/conversations", params=params)
+    t = Table("time", "deployment", "status", "ms", "tok out", "score", "asked → answered")
+    for c in res["items"]:
+        ask = (c["messages"] or [{}])[-1].get("content", "") if c["messages"] else "(not stored: zero retention)"
+        ans = c["response"] or ""
+        t.add_row(
+            c["created_at"][11:19],
+            c["deployment"],
+            str(c["status_code"]),
+            str(c["latency_ms"]),
+            str(c["completion_tokens"]),
+            f"{c['score']:.2f}" if c["score"] is not None else "—",
+            f"{str(ask)[:40]} → {ans[:40]}".replace("\n", " "),
+        )
+    console.print(t)
+    rprint(f"[dim]{res['total']} conversation(s) in total[/dim]")
+
+
+@inference_app.command("zdr")
+def inference_zdr(
+    name: str, on: Annotated[bool, typer.Option("--on/--off")] = True, project: ProjectOpt = None
+) -> None:
+    """Zero data retention: stop (or resume) storing request and response text for a deployment."""
+    d = resolve_deployment(name, project)
+    client.call("PATCH", f"/v1/deployments/{d['id']}", json={"zdr": on})
+    rprint(f"Zero data retention is [bold]{'on' if on else 'off'}[/bold] for {d['model']}.")
+
+
+@inference_app.command("online-eval")
+def inference_online_eval(
+    name: str,
+    grader: Annotated[str | None, typer.Option(help="Grader from your forge.yaml")] = None,
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    sample_rate: Annotated[float, typer.Option(help="Share of requests to score, 0..1")] = 1.0,
+    secret: Annotated[list[str] | None, typer.Option("--secret", help="Project secret the grader may read")] = None,
+    off: Annotated[bool, typer.Option("--off", help="Stop scoring live traffic")] = False,
+    project: ProjectOpt = None,
+) -> None:
+    """Score live traffic of a deployment with your grader (the worker runs it, no GPU needed)."""
+    d = resolve_deployment(name, project)
+    if off:
+        client.call("PATCH", f"/v1/deployments/{d['id']}", json={"clear_online_eval": True})
+        rprint(f"Online eval is off for {d['model']}.")
+        return
+    if not grader:
+        raise fail("give --grader (or --off)")
+    p = resolve_project(project)
+    spec = eval_spec(p, project_file, "", "", grader, None, "", need_agent=False, need_env=False)
+    client.call(
+        "PATCH",
+        f"/v1/deployments/{d['id']}",
+        json={
+            "online_eval": {
+                "bundle": spec["bundle"],
+                "grader": grader,
+                "project_file": spec["project_file"],
+                "sample_rate": sample_rate,
+                "secrets": secret or [],
+            }
+        },
+    )
+    rprint(f"Online eval on for {d['model']}: grader {grader}, {sample_rate:.0%} of requests.")
+
+
+@datasets_app.command("from-conversations")
+def datasets_from_conversations(
+    name: Annotated[str, typer.Option("--name", "-n")],
+    deployment: Annotated[str | None, typer.Option()] = None,
+    min_score: Annotated[
+        float | None, typer.Option(help="Only conversations the online eval scored at least this")
+    ] = None,
+    kind: Annotated[str, typer.Option()] = "train",
+    limit: Annotated[int, typer.Option()] = 1000,
+    project: ProjectOpt = None,
+) -> None:
+    """Turn production conversations into a training (or eval) dataset."""
+    p = resolve_project(project)
+    body = {
+        "name": name,
+        "kind": kind,
+        "limit": limit,
+        **({"deployment": deployment} if deployment else {}),
+        **({"min_score": min_score} if min_score is not None else {}),
+    }
+    r = client.post(f"/v1/projects/{p['id']}/datasets/from-conversations", body)
+    rprint(f"Dataset [bold]{r['name']}[/bold] is {status(r['status'])} with {r['rows']} conversations.")
 
 
 # --- routers ------------------------------------------------------------------------

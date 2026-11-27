@@ -39,6 +39,7 @@ export interface Checkpoint {
 export interface Deployment {
   id: string; project_id: string; name: string; model: string; checkpoint_id: string; base_model: string;
   status: "provisioning" | "ready" | "failed"; error: string | null; created_at: string;
+  zdr: boolean; online_eval: Record<string, unknown> | null;
 }
 export interface Usage { day: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }
 export interface RunEvent { id: number; time: string; level: string; message: string }

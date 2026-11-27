@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import random
 import time
@@ -22,6 +23,7 @@ from starlette.background import BackgroundTask
 from ..db import SessionLocal, get_db
 from ..models import (
     Checkpoint,
+    Conversation,
     Deployment,
     DeploymentStatus,
     DeploymentUsage,
@@ -94,6 +96,8 @@ class DeploymentOut(BaseModel):
     base_model: str
     status: DeploymentStatus
     error: str | None
+    zdr: bool = False
+    online_eval: dict | None = None
     created_at: datetime
 
 
@@ -108,6 +112,8 @@ def _out(db: Session, d: Deployment) -> DeploymentOut:
         base_model=d.base_model,
         status=d.status,
         error=d.error,
+        zdr=d.zdr,
+        online_eval=d.online_eval,
         created_at=d.created_at,
     )
 
@@ -276,6 +282,7 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
     proj_name, _, dep_name = public.partition("/")
     project = db.scalar(select(Project).where(Project.org_id == user.org_id, Project.name == proj_name))
     row = None
+    rt = None
     routed_to = None
     shadow_to = None
     if project is not None:
@@ -319,26 +326,35 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
         else None
     )
     client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10))
+    t0 = time.monotonic()
+    log = functools.partial(
+        record_conversation, dep_id, rt.id if rt else None, trace_id, None if row.zdr else body.get("messages"), row.zdr
+    )
 
     if not body.get("stream"):
         try:
             r = await client.post(upstream, json=body)
         except httpx.HTTPError as e:
             record_usage(dep_id, 0, 0, error=True)
+            log(None, 502, t0)
             return oai_error(502, f"serving machine unreachable: {e.__class__.__name__}")
         finally:
             await client.aclose()
         if r.status_code >= 400:
             record_usage(dep_id, 0, 0, error=True)
+            log(None, 502, t0)
             return oai_error(502, f"serving machine error {r.status_code}: {r.text[:300]}")
         data = r.json()
         data["model"] = public
         u = data.get("usage") or {}
         record_usage(dep_id, u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
+        text = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+        log(text, 200, t0, prompt_tokens=u.get("prompt_tokens", 0), completion_tokens=u.get("completion_tokens", 0))
         return JSONResponse(data, headers=headers, background=shadow)
 
     async def relay():
-        pieces = 0
+        pieces: list[str] = []
+        first = None
         ok = False
         try:
             async with client.stream("POST", upstream, json=body) as r:
@@ -350,16 +366,65 @@ async def gateway_chat(request: Request, user: User = Depends(current_user), db:
                     if not line:
                         continue
                     if line.startswith("data: {"):
-                        pieces += 1
+                        try:
+                            delta = json.loads(line[6:])["choices"][0].get("delta", {}).get("content")
+                        except (ValueError, KeyError, IndexError):
+                            delta = None
+                        if delta:
+                            first = first or time.monotonic()
+                            pieces.append(delta)
                         line = line.replace(f'"model": "{dep_id}"', f'"model": "{public}"')
                     yield line + "\n\n"
                 ok = True
         finally:
             await client.aclose()
             # Streaming responses carry no usage block: count streamed pieces (about one token each).
-            record_usage(dep_id, 0, max(0, pieces - 2), error=not ok)
+            record_usage(dep_id, 0, len(pieces), error=not ok)
+            log(
+                "".join(pieces) if ok else None,
+                200 if ok else 502,
+                t0,
+                stream=True,
+                first_token_ms=int((first - t0) * 1000) if first else None,
+                completion_tokens=len(pieces),
+            )
 
     return StreamingResponse(relay(), media_type="text/event-stream", headers=headers, background=shadow)
+
+
+def record_conversation(
+    deployment_id: uuid.UUID,
+    router_id: uuid.UUID | None,
+    trace_id: str,
+    messages: list | None,
+    zdr: bool,
+    response: str | None,
+    status_code: int,
+    t0: float,
+    *,
+    stream: bool = False,
+    first_token_ms: int | None = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+) -> None:
+    """Every gateway request leaves a record; under zero data retention only the numbers are kept."""
+    with SessionLocal() as db:
+        db.add(
+            Conversation(
+                deployment_id=deployment_id,
+                router_id=router_id,
+                trace_id=trace_id,
+                messages=None if zdr else messages,
+                response=None if zdr else response,
+                status_code=status_code,
+                stream=stream,
+                latency_ms=int((time.monotonic() - t0) * 1000),
+                first_token_ms=first_token_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+            )
+        )
+        db.commit()
 
 
 def heartbeat_ok(n: ServingNode) -> bool:

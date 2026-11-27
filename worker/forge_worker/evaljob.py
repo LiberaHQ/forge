@@ -48,6 +48,22 @@ def clean_env(home: Path) -> dict[str, str]:
     }
 
 
+def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
+    """Only the project secrets a job asked for by name (for example an LLM judge's API key)."""
+    if not names:
+        return {}
+    from forge_api.models import Secret
+    from forge_api.security import decrypt
+
+    with SessionLocal() as db:
+        rows = db.scalars(select(Secret).where(Secret.project_id == project_id, Secret.key.in_(names))).all()
+        found = {r.key: decrypt(r.value_encrypted) for r in rows}
+    missing = [n for n in names if n not in found]
+    if missing:
+        raise EvalFailed(f"secrets not found in the project: {', '.join(missing)}")
+    return found
+
+
 class EvalJob:
     def __init__(self, provider: Provider, settings: WorkerSettings, trainer_dir: Path, sleep=time.sleep):
         self.p, self.s, self.trainer_dir, self.sleep = provider, settings, trainer_dir, sleep

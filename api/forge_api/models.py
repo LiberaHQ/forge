@@ -228,10 +228,36 @@ class Deployment(Base):
     base_model: Mapped[str] = mapped_column(String(200))
     status: Mapped[DeploymentStatus] = mapped_column(_enum(DeploymentStatus), default=DeploymentStatus.provisioning)
     error: Mapped[str | None] = mapped_column(Text)
+    # Zero data retention: keep only metadata (timing, tokens, status), never request or response text.
+    zdr: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Online eval: {"bundle", "project_file", "grader", "sample_rate", "secrets"}; the worker scores live traffic.
+    online_eval: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class Conversation(Base):
+    """One request through the gateway: what was asked, what came back, and how it went."""
+
+    __tablename__ = "conversations"
+    id: Mapped[uuid.UUID] = _uuid()
+    deployment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("deployments.id", ondelete="CASCADE"), index=True)
+    router_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("routers.id", ondelete="SET NULL"), index=True)
+    trace_id: Mapped[str] = mapped_column(String(64), index=True)
+    messages: Mapped[list | None] = mapped_column(JSON)  # None under zero data retention
+    response: Mapped[str | None] = mapped_column(Text)
+    status_code: Mapped[int] = mapped_column(Integer)
+    stream: Mapped[bool] = mapped_column(Boolean, default=False)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    first_token_ms: Mapped[int | None] = mapped_column(Integer)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    score: Mapped[float | None] = mapped_column(Float)  # from the deployment's online eval
+    score_explanation: Mapped[str | None] = mapped_column(Text)
+    scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
 class DeploymentUsage(Base):
