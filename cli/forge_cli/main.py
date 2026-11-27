@@ -814,6 +814,42 @@ def routers_delete(name: str, project: ProjectOpt = None) -> None:
     rprint(f"Deleted router {r['model']}.")
 
 
+# --- serving switch ---------------------------------------------------------------------
+
+serving_app = typer.Typer(
+    help="Switch the GPU model server on or off (the worker does the work).", no_args_is_help=True
+)
+app.add_typer(serving_app, name="serving")
+
+
+def _show_serving(st: dict) -> None:
+    color = {"serving": "green", "starting": "yellow", "paused": "yellow", "off": "dim"}[st["state"]]
+    rprint(
+        f"Serving is [{color}]{st['state']}[/]  ({st['base_model']})"
+        + (f": {st['message']}" if st.get("message") else "")
+    )
+    if st.get("gpu_busy_with"):
+        rprint(f"The GPU is busy with {st['gpu_busy_with']['kind']} run {st['gpu_busy_with']['id'][:8]}.")
+
+
+@serving_app.command("start")
+def serving_start(base: Annotated[str | None, typer.Option(help="Base model to serve")] = None) -> None:
+    """Keep your deployments served. Pauses while a job uses the GPU and resumes after."""
+    _show_serving(client.post("/v1/serving/start", {"base_model": base} if base else {}))
+
+
+@serving_app.command("stop")
+def serving_stop() -> None:
+    """Stop serving (deployments answer 503 until you start it again)."""
+    _show_serving(client.post("/v1/serving/stop"))
+
+
+@serving_app.command("status")
+def serving_status() -> None:
+    """Show whether models are being served."""
+    _show_serving(client.get("/v1/serving"))
+
+
 # --- MCP ------------------------------------------------------------------------------
 
 mcp_app = typer.Typer(help="Read-only MCP server for coding agents.", invoke_without_command=True)

@@ -253,6 +253,9 @@ class ServingNode(Base):
     base_model: Mapped[str] = mapped_column(String(200))
     healthy: Mapped[bool] = mapped_column(Boolean, default=False)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the user asked for (the console's Start/Stop) and what the worker is doing about it.
+    desired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    message: Mapped[str | None] = mapped_column(Text)
 
 
 class Router(Base):

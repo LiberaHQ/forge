@@ -1,41 +1,100 @@
-"""The forge worker: takes queued runs one at a time and trains them on the GPU machine.
+"""The forge worker: runs queued jobs on the GPU machine and, when serving is switched on
+(console Inference page, or `forge serving start`), keeps your deployments served there too.
 
-uv run python -m forge_worker          # keep running, check for work every few seconds
-uv run python -m forge_worker --once   # run at most one job, then exit
+    uv run python -m forge_worker              # jobs + serving switch
+    uv run python -m forge_worker --once       # run at most one job, then exit
+    uv run python -m forge_worker --no-serving # jobs only (serving handled elsewhere)
+
+One small GPU can't train and serve at once, so serving pauses while a job runs and resumes
+right after; deployments answer 503 with Retry-After in between.
 """
 
 from __future__ import annotations
 
 import argparse
+import signal
 import time
 
-from .provider import SSHProvider
+from forge_api.db import SessionLocal
+from forge_api.models import Run, ServingNode
+
+from .provider import ProviderError, SSHProvider
 from .runner import Runner, claim_next
+from .serving import ServingManager
 from .settings import get_worker_settings
+
+NODE = "default"
+
+
+def serving_switch() -> tuple[bool, str]:
+    with SessionLocal() as db:
+        n = db.get(ServingNode, NODE)
+        return (bool(n and n.desired), (n.base_model if n else None) or "Qwen/Qwen3-0.6B")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--once", action="store_true", help="handle at most one run, then exit")
+    ap.add_argument("--no-serving", action="store_true", help="ignore the serving switch")
     ap.add_argument("--idle-seconds", type=float, default=5.0)
     args = ap.parse_args()
 
     s = get_worker_settings()
-    runner = Runner(SSHProvider(s), s)
-    print(f"forge worker: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, waiting for queued runs")
-    while True:
-        rid = claim_next()
-        if rid is None:
+    provider = SSHProvider(s)
+    runner = Runner(provider, s)
+    mgr: ServingManager | None = None
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    print(
+        f"forge worker: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, waiting for jobs"
+        + ("" if args.no_serving else " and the serving switch")
+    )
+    try:
+        while True:
+            if not args.no_serving:
+                want, base = serving_switch()
+                if want:
+                    if mgr is None or mgr.base != base:
+                        if mgr is not None:
+                            mgr.stop_server()
+                        mgr = ServingManager(provider, base)
+                        print(f"serving: starting {base}")
+                    try:
+                        mgr.tick()
+                    except ProviderError as e:
+                        print(f"serving problem, retrying: {e}")
+                        mgr._set_node(healthy=False, message=f"problem, retrying: {str(e)[:200]}")
+                elif mgr is not None:
+                    mgr.stop_server()
+                    mgr._set_node(healthy=False, message="stopped")
+                    mgr = None
+                    print("serving: stopped")
+
+            rid = claim_next()
+            if rid is None:
+                if args.once:
+                    print("no queued runs")
+                    return
+                time.sleep(args.idle_seconds)
+                continue
+            if mgr is not None and mgr.pid is not None:
+                with SessionLocal() as db:
+                    kind = db.get(Run, rid).kind.value
+                mgr.pause(f"paused: {kind} run {str(rid)[:8]} is using the GPU; resumes when it ends")
+                print(f"serving: paused for run {rid}")
+            print(f"run {rid}: starting")
+            status = runner.execute(rid)
+            print(f"run {rid}: {status.value}")
             if args.once:
-                print("no queued runs")
                 return
-            time.sleep(args.idle_seconds)
-            continue
-        print(f"run {rid}: starting")
-        status = runner.execute(rid)
-        print(f"run {rid}: {status.value}")
-        if args.once:
-            return
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if mgr is not None:
+            mgr.stop_server()
+            mgr._set_node(healthy=False, message="worker stopped")
+        print("worker stopped")
 
 
 if __name__ == "__main__":

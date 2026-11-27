@@ -164,12 +164,12 @@ forge checkpoints promote --run <training-run>
 forge inference deploy --name story-model --run <training-run>
 ```
 
-Then keep the serving manager running next to the worker; it starts one model server on the GPU, loads each
-deployment's adapter, unloads deleted ones and restarts the server if it dies:
-
-```bash
-uv run python -m forge_worker.serving --base Qwen/Qwen3-0.6B
-```
+Then switch serving on from the console (**Inference → Start serving**) or with `forge serving start`. The worker
+then keeps one model server on the GPU, loads each deployment's adapter, unloads deleted ones and restarts the server
+if it dies. Because one small GPU can't train and serve at once, serving pauses by itself while a training, eval or
+promote job runs and resumes when it ends (deployments answer 503 with `Retry-After` meanwhile). `forge serving stop`
+or **Stop serving** turns it off. (`uv run python -m forge_worker.serving` still runs the manager on its own, for
+machines where a separate process makes sense; don't run both.)
 
 Call it like any OpenAI model, with your forge API key, as `<project>/<deployment>`:
 

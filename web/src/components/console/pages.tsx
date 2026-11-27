@@ -60,7 +60,67 @@ export function SecretsPage() {
 }
 
 export function InferencePage() {
-  return (<><PageHeader title="Inference" sub="Promoted checkpoints served behind the OpenAI-compatible gateway." /><Deployments projectId={usePid()} /></>);
+  return (
+    <>
+      <PageHeader title="Inference" sub="Promoted checkpoints served behind the OpenAI-compatible gateway." />
+      <div className="mb-6"><ServingCard /></div>
+      <Deployments projectId={usePid()} />
+    </>
+  );
+}
+
+interface ServingStatus {
+  state: "serving" | "starting" | "paused" | "off"; desired: boolean; base_model: string; healthy: boolean;
+  heartbeat_seconds_ago: number | null; message: string | null; gpu_busy_with: { id: string; kind: string } | null;
+}
+
+/** The serving switch: the worker starts or stops the model server on the GPU machine. */
+export function ServingCard() {
+  const { data: st, error, reload } = useApi<ServingStatus>("/v1/serving", 4000);
+  const [busy, setBusy] = useState(false);
+  const [base, setBase] = useState("");
+  async function flip(on: boolean) {
+    setBusy(true);
+    try { await post(on ? "/v1/serving/start" : "/v1/serving/stop", on && base ? { base_model: base } : {}); await reload(); }
+    finally { setBusy(false); }
+  }
+  const dot = { serving: "bg-green-500", starting: "bg-amber-400 animate-pulse", paused: "bg-amber-400", off: "bg-zinc-300" };
+  const words = {
+    serving: "Serving. Deployments answer requests.",
+    starting: "Starting: the worker is loading the model on the GPU (about a minute).",
+    paused: "Paused while a job uses the GPU. It resumes by itself when the job ends.",
+    off: "Off. Deployments answer 503 until you start serving.",
+  };
+  return (
+    <Card title="Serving machine" actions={st && (
+      st.desired
+        ? <Button variant="danger" disabled={busy} onClick={() => flip(false)}>Stop serving</Button>
+        : <Button disabled={busy} onClick={() => flip(true)}>Start serving</Button>
+    )}>
+      <ErrorNote error={error} />
+      {!st ? <Empty>Loading…</Empty> : (
+        <div className="space-y-2 text-sm">
+          <div className="flex items-center gap-2.5">
+            <span className={`h-2.5 w-2.5 rounded-full ${dot[st.state]}`} />
+            <span className="font-medium capitalize">{st.state}</span>
+            <span className="text-zinc-500">· {words[st.state]}</span>
+          </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-zinc-500">
+            <span>Base model <span className="font-mono text-zinc-700">{st.base_model}</span></span>
+            {st.heartbeat_seconds_ago != null && <span>last heartbeat {Math.round(st.heartbeat_seconds_ago)}s ago</span>}
+            {st.gpu_busy_with && <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">
+              GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>}
+          </div>
+          {st.message && <p className="font-mono text-xs text-zinc-500">{st.message}</p>}
+          {!st.desired && (
+            <input className={`${inputCls} mt-2 max-w-sm`} value={base} onChange={(e) => setBase(e.target.value)}
+              placeholder={`base model (default ${st.base_model})`} />
+          )}
+          <p className="pt-1 text-xs text-zinc-500">The worker (uv run python -m forge_worker) does the work, so it must be running.</p>
+        </div>
+      )}
+    </Card>
+  );
 }
 
 /* ------------------------------------------------------------------ Models */

@@ -81,13 +81,28 @@ class ServingManager:
         self.p.close_tunnel(self.tunnel)
         self.tunnel, self.url = None, None
 
-    def _set_node(self, healthy: bool) -> None:
+    def _set_node(self, healthy: bool, message: str | None = None) -> None:
+        """Report state for the gateway and the console; never touches the user's on/off switch."""
         with SessionLocal() as db:
-            n = db.get(ServingNode, self.node_id) or ServingNode(id=self.node_id, base_model=self.base)
-            n.url, n.base_model, n.healthy = self.url, self.base, healthy
+            n = db.get(ServingNode, self.node_id)
+            if n is None:
+                n = ServingNode(id=self.node_id, base_model=self.base, desired=False)
+                db.add(n)
+            n.url, n.healthy = (self.url if healthy else None), healthy
             n.heartbeat_at = datetime.now(UTC)
-            db.merge(n)
+            if message is not None:
+                n.message = message
             db.commit()
+
+    def pause(self, why: str) -> None:
+        """Free the GPU for a job: stop the server and mark live deployments as provisioning."""
+        self.stop_server()
+        self.loaded.clear()
+        with SessionLocal() as db:
+            for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
+                d.status = DeploymentStatus.provisioning
+            db.commit()
+        self._set_node(healthy=False, message=why)
 
     # -- adapters ---------------------------------------------------------------------------
     def reconcile(self) -> None:
@@ -144,7 +159,8 @@ class ServingManager:
     def tick(self) -> None:
         self.ensure_server()
         self.reconcile()
-        self._set_node(healthy=True)
+        live = len(self.loaded)
+        self._set_node(healthy=True, message=f"serving {live} deployment{'s' if live != 1 else ''} on {self.base}")
 
 
 def main() -> None:

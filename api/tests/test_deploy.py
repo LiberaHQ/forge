@@ -268,3 +268,29 @@ def test_pick_respects_weights():
     ]
     assert 0.85 < picks.count("a") / 2000 < 0.95
     assert pick([{"deployment": "a", "weight": 1}], set()) is None
+
+
+def test_serving_switch_and_pause(client, queued_run, tmp_path, upstream):  # noqa: F811
+    port, state = upstream
+    h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
+    st = client.get("/v1/serving", headers=h).json()
+    assert st["state"] == "serving" and st["desired"] is False  # the manager in the helper ran without the switch
+    on = client.post("/v1/serving/start", json={"base_model": "Qwen/Qwen3-0.6B"}, headers=h).json()
+    assert on["desired"] is True and on["base_model"] == "Qwen/Qwen3-0.6B"
+
+    mgr = ServingManager(ServeGPU(tmp_path / "gpu2", port), "Qwen/Qwen3-0.6B")
+    mgr.tick()
+    body = {"model": "p/v1", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=body, headers=h).status_code == 200
+    assert "serving 2 deployments" in client.get("/v1/serving", headers=h).json()["message"]
+
+    mgr.pause("paused: sft run abc is using the GPU")
+    st = client.get("/v1/serving", headers=h).json()
+    assert st["healthy"] is False and st["message"].startswith("paused")
+    r = client.post("/v1/chat/completions", json=body, headers=h)
+    assert r.status_code == 503 and r.headers["retry-after"] == "30"
+    assert client.get(f"/v1/deployments/{ids['v1']}", headers=h).json()["status"] == "provisioning"
+
+    mgr.tick()  # the job finished: serving resumes and reloads every adapter
+    assert client.post("/v1/chat/completions", json=body, headers=h).status_code == 200
+    assert client.post("/v1/serving/stop", headers=h).json()["desired"] is False
