@@ -337,6 +337,19 @@ def train_run(
         str | None, typer.Option(help="distill: project secret holding the teacher's API key")
     ] = None,
     teacher_system: Annotated[str | None, typer.Option(help="distill: guidance only the teacher sees")] = None,
+    mix: Annotated[
+        list[str] | None, typer.Option("--mix", help="Add another dataset, name or name:N rows (repeatable)")
+    ] = None,
+    in_order: Annotated[bool, typer.Option("--in-order", help="Keep dataset order (a curriculum)")] = False,
+    from_checkpoint: Annotated[str | None, typer.Option(help="Warm start from this checkpoint's adapter")] = None,
+    from_hf: Annotated[str | None, typer.Option(help="Warm start from a Hugging Face LoRA adapter, repo[@rev]")] = None,
+    lr_schedule: Annotated[str | None, typer.Option(help="cosine, linear, constant or inverse_sqrt")] = None,
+    eval_every: Annotated[int | None, typer.Option(help="Held-out loss every N steps")] = None,
+    keep_checkpoints: Annotated[
+        int | None, typer.Option(help="Keep N step checkpoints (each is stored and, with an eval, evaluated)")
+    ] = None,
+    tensorboard: Annotated[bool, typer.Option("--tensorboard", help="Also write TensorBoard logs")] = False,
+    secret: Annotated[list[str] | None, typer.Option("--secret", help="Project secret for the trainer, e.g. HF_TOKEN")] = None,
     project: ProjectOpt = None,
 ) -> None:
     """Queue a training run (sft, grpo or distill). With --eval-dataset and --agent/--env/--grader, the final
@@ -371,6 +384,25 @@ def train_run(
             spec["eval"] = eval_spec(p, project_file, agent, env, grader, None, eval_dataset)
         elif agent or env or grader:
             raise fail("give all of --agent, --env and --grader to evaluate the trained model")
+    if mix:
+        parts = [{"name": train_dataset}]
+        for m in mix:
+            name, _, n = m.partition(":")
+            if name not in names:
+                raise fail(f"dataset '{name}' is not in project '{p['name']}'")
+            parts.append({"name": name, **({"num_tasks": int(n)} if n else {})})
+        spec["datasets"] = parts
+    extra = {
+        "shuffle": False if in_order else None,
+        "from_checkpoint": from_checkpoint,
+        "from_hf": from_hf,
+        "lr_scheduler": lr_schedule,
+        "eval_every": eval_every,
+        "keep_checkpoints": keep_checkpoints,
+        "tensorboard": True if tensorboard else None,
+        "secrets": secret,
+    }
+    spec.update({k: v for k, v in extra.items() if v is not None})
     spec.update(_parse_set(set_ or []))
     run = client.post(f"/v1/projects/{p['id']}/runs", {"kind": method, "spec": spec})
     rprint(f"Queued {method} run [bold]{run['id'][:8]}[/bold] on {model} with dataset {train_dataset}.")
@@ -513,6 +545,13 @@ def eval_run(
     secret: Annotated[
         list[str] | None, typer.Option("--secret", help="Project secret your code may read (e.g. a judge key)")
     ] = None,
+    num_samples: Annotated[int, typer.Option(help="Answers per task (reports pass@k)")] = 1,
+    temperature: Annotated[float | None, typer.Option(help="Sampling temperature (default 0, or 0.7 with samples)")] = None,
+    max_retries: Annotated[int, typer.Option(help="Rerun an episode that errored, up to N times")] = 2,
+    on_error: Annotated[str, typer.Option(help="record (keep going) or raise (stop at the first error)")] = "record",
+    sets: Annotated[
+        Path | None, typer.Option(help="YAML/JSON list of extra eval sets [{name, agent, env, grader, dataset}]")
+    ] = None,
     project: ProjectOpt = None,
 ) -> None:
     """Queue an eval on the GPU: the model is served there and your code scores every task."""
@@ -527,6 +566,16 @@ def eval_run(
         checkpoint = stored[-1]["id"]
     spec = eval_spec(p, project_file, agent, env, grader, user, dataset)
     spec.update(concurrency=concurrency, max_tokens=max_tokens, pass_threshold=pass_threshold, secrets=secret or [])
+    spec.update(num_samples=num_samples, max_retries=max_retries, on_error=on_error)
+    if temperature is not None:
+        spec["temperature"] = temperature
+    if sets:
+        import yaml
+
+        extra = yaml.safe_load(sets.read_text())
+        if not isinstance(extra, list):
+            raise fail("--sets must be a list of {name, agent, env, grader, dataset}")
+        spec["sets"] = [{"name": "main", "agent": agent, "env": env, "grader": grader, "dataset": dataset}, *extra]
     if limit:
         spec["limit"] = limit
     if model:

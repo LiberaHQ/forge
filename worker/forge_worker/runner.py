@@ -67,11 +67,55 @@ def claim_next() -> uuid.UUID | None:
         return run.id
 
 
+# Keys the platform uses itself; never passed to the trainer.
+PLATFORM_KEYS = {
+    "dataset", "datasets", "mixture", "eval_dataset", "output_dir", "eval", "bundle", "project_dir", "teacher",
+    "distilled_from", "from_checkpoint", "from_hf", "secrets", "workflow_id", "eval_checkpoints", "continued_from",
+    "hinter", "labels", "tags", "collection",
+}
+
+
+def mixture_rows(project_id: uuid.UUID, spec: dict, seed: int = 42) -> tuple[list[bytes], str]:
+    """The training rows: one dataset, or spec["datasets"] mixed.
+
+    datasets: [{name, weight?, num_tasks?}]; mixture "configured" (default) takes num_tasks rows from each
+    (cycling a short dataset), "proportional" splits spec.mixture_total (or the sum of sizes) by weight.
+    shuffle: false keeps the given order: dataset by dataset, a curriculum."""
+    import random
+
+    parts = spec.get("datasets") or [{"name": spec.get("dataset")}]
+    loaded = []
+    with SessionLocal() as db:
+        for p in parts:
+            ds = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == p.get("name")))
+            if ds is None or ds.status != DatasetStatus.ready:
+                raise RunFailed(f"dataset '{p.get('name')}' is missing or not ready")
+            loaded.append((p, list(get_storage().iter_lines(ds.r2_key))))
+    if len(loaded) == 1 and not parts[0].get("num_tasks"):
+        return loaded[0][1], f"{len(loaded[0][1]):,} examples of {parts[0]['name']}"
+    mode = spec.get("mixture", "configured")
+    total = spec.get("mixture_total") or sum(len(r) for _, r in loaded)
+    wsum = sum(float(p.get("weight", 1)) for p, _ in loaded)
+    rows: list[bytes] = []
+    desc = []
+    for p, r in loaded:
+        if mode == "proportional":
+            n = round(total * float(p.get("weight", 1)) / wsum)
+        else:
+            n = int(p.get("num_tasks") or len(r))
+        take = [r[i % len(r)] for i in range(n)] if r else []  # a short dataset restarts from the top
+        rows.extend(line if line.endswith(b"\n") else line + b"\n" for line in take)
+        desc.append(f"{n:,} of {p['name']}")
+    if spec.get("shuffle", True):
+        random.Random(seed).shuffle(rows)
+    return rows, "mixture: " + ", ".join(desc)
+
+
 def build_spec(platform_spec: dict, run_id: uuid.UUID, allowed: set[str]) -> tuple[dict, list[str]]:
     """Platform spec -> the trainer's spec. Returns (spec, warnings about dropped keys)."""
     out, dropped = {}, []
     for k, v in platform_spec.items():
-        if k in ("dataset", "eval_dataset", "output_dir", "eval", "bundle", "project_dir", "teacher", "distilled_from"):
+        if k in PLATFORM_KEYS:
             continue
         (out.__setitem__(k, v) if k in allowed else dropped.append(k))
     out["dataset"] = f"runs/{run_id}/train.jsonl"
@@ -152,14 +196,32 @@ class Runner:
                 bundle = run.spec.get("bundle")
                 if kind == RunKind.grpo and not (bundle and get_storage().exists(bundle)):
                     raise RunFailed("GRPO needs your code bundle (env and grader); run forge train run again")
-                ds = db.scalar(
-                    select(Dataset).where(Dataset.project_id == run.project_id, Dataset.name == run.spec.get("dataset"))
-                )
-                if ds is None or ds.status != DatasetStatus.ready:
-                    raise RunFailed(f"dataset '{run.spec.get('dataset')}' is missing or not ready")
+                project_id, pspec = run.project_id, dict(run.spec)
+                init_prefix = None
+                if pspec.get("from_checkpoint"):
+                    ck = db.get(Checkpoint, uuid.UUID(str(pspec["from_checkpoint"])))
+                    if ck is None or not ck.r2_prefix.startswith("runs/"):
+                        raise RunFailed("from_checkpoint must be a stored checkpoint (a finished run's)")
+                    src_model = db.get(Run, ck.run_id).spec.get("model")
+                    if src_model != pspec.get("model"):
+                        raise RunFailed(f"from_checkpoint was trained on {src_model}, this run uses {pspec.get('model')}")
+                    init_prefix = ck.r2_prefix
+                    spec["init_adapter"] = f"runs/{rid}/init_adapter"
+                elif pspec.get("from_hf"):
+                    spec["init_adapter"] = f"hf:{pspec['from_hf']}"
                 for w in warnings:
                     log(db, run, w, "warning")
                 log(db, run, f"preparing the GPU machine ({self.p.workdir})")
+            rows, what = mixture_rows(project_id, pspec, int(pspec.get("seed", 42)))
+            secrets = {}
+            if pspec.get("secrets"):
+                from .evaljob import EvalFailed, secret_env
+
+                try:
+                    secrets = secret_env(project_id, list(pspec["secrets"]))
+                except EvalFailed as e:
+                    raise RunFailed(str(e)) from e
+                spec["secrets_file"] = f"runs/{rid}/secrets.json"
 
             self.p.prepare(TRAINER_DIR)
             self.p.put_dir(SDK_DIR, "forge_sdk")  # graders import forge_sdk on the machine
@@ -174,8 +236,18 @@ class Runner:
                     self.p.put_dir(code, f"runs/{rid}/code")
                 data = Path(tmp) / "train.jsonl"
                 with data.open("wb") as f:
-                    for line in get_storage().iter_lines(ds.r2_key):
+                    for line in rows:
                         f.write(line)
+                if init_prefix:
+                    from .evaljob import EvalJob
+
+                    EvalJob(self.p, self.s, TRAINER_DIR)._download_prefix(init_prefix, Path(tmp) / "init")
+                    self.p.put_dir(Path(tmp) / "init", f"runs/{rid}/init_adapter")
+                if secrets:
+                    sf = Path(tmp) / "secrets.json"
+                    sf.write_text(json.dumps(secrets))
+                    sf.chmod(0o600)
+                    self.p.put_file(sf, f"runs/{rid}/secrets.json")
                 specf = Path(tmp) / "spec.json"
                 specf.write_text(json.dumps(spec, indent=2))
                 self.p.put_file(data, f"runs/{rid}/train.jsonl")
@@ -189,7 +261,10 @@ class Runner:
                 pid = self.p.start(module, ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
                 run.gpu_pid = pid  # so a stop reaches the GPU even if this worker dies
                 db.commit()
-                log(db, run, f"training started (pid {pid}, {ds.row_count:,} examples of {ds.name})")
+                log(db, run, f"training started (pid {pid}, {what})" + (
+                    f", warm start from {pspec.get('from_checkpoint') or pspec.get('from_hf')}"
+                    if spec.get("init_adapter") else ""
+                ))
                 transition(db, run, RunStatus.running)
 
             return self._watch(rid, pid, out_rel, "reward" if kind == RunKind.grpo else "loss")
@@ -240,6 +315,8 @@ class Runner:
                     if key in row:
                         loss_at[int(row.get("step", 0))] = row[key]
                         log(db, run, _fmt_metrics(row))
+                    elif "eval_loss" in row:
+                        log(db, run, f"step {row.get('step')}  held-out loss {row['eval_loss']:.3f}")
                     elif "train_runtime" in row:
                         log(db, run, f"training loop finished in {row['train_runtime'] / 60:.1f} min")
                 if total is None:
@@ -309,6 +386,16 @@ class Runner:
             for f in sorted(local.rglob("*")):
                 if f.is_file():
                     storage.put_file(f"{prefix}/{f.relative_to(local)}", f)
+            tb = Path(tmp) / "tb"
+            try:
+                if self.p.list_dir(f"{out_rel}/tb"):
+                    self.p.fetch_dir(f"{out_rel}/tb", tb)
+                    for f in sorted(tb.rglob("*")):
+                        if f.is_file():
+                            storage.put_file(f"runs/{rid}/tensorboard/{f.relative_to(tb)}", f)
+            except ProviderError:
+                pass
+            kept = self._store_step_checkpoints(rid, out_rel, Path(tmp))
             for name, text in (
                 ("summary.json", summary),
                 ("metrics.jsonl", self.p.read_text(f"{out_rel}/metrics.jsonl")),
@@ -341,7 +428,47 @@ class Runner:
             )
             transition(db, run, RunStatus.succeeded)
             self._queue_followup_eval(db, run, ck)
+            if run.spec.get("eval") and run.spec.get("eval_checkpoints", True):
+                for step_ck in db.scalars(
+                    select(Checkpoint).where(Checkpoint.run_id == rid, Checkpoint.step.in_(kept), Checkpoint.id != ck.id)
+                ):
+                    self._queue_followup_eval(db, run, step_ck)
         return RunStatus.succeeded
+
+    def _store_step_checkpoints(self, rid: uuid.UUID, out_rel: str, tmp: Path) -> list[int]:
+        """With keep_checkpoints > 1, store the adapters of the kept step checkpoints too (so each can be
+        evaluated, promoted or used for a warm start). Returns their steps."""
+        try:
+            names = self.p.list_dir(f"{out_rel}/trainer_state")
+        except ProviderError:
+            return []
+        steps = sorted(int(m.group(1)) for n in names if (m := re.fullmatch(r"checkpoint-(\d+)", n)))
+        with SessionLocal() as db:
+            if int(db.get(Run, rid).spec.get("keep_checkpoints", 1)) <= 1:
+                return []
+        stored = []
+        storage = get_storage()
+        for step in steps:
+            local = tmp / f"ck-{step}"
+            try:
+                self.p.fetch_dir(f"{out_rel}/trainer_state/checkpoint-{step}", local)
+            except ProviderError:
+                continue
+            prefix = f"runs/{rid}/checkpoints/step-{step}"
+            for name in ("adapter_config.json", "adapter_model.safetensors"):
+                if (local / name).exists():
+                    storage.put_file(f"{prefix}/{name}", local / name)
+            if not (local / "adapter_model.safetensors").exists():
+                continue
+            with SessionLocal() as db:
+                c = db.scalar(select(Checkpoint).where(Checkpoint.run_id == rid, Checkpoint.step == step))
+                if c is None:
+                    db.add(Checkpoint(run_id=rid, step=step, r2_prefix=prefix, metrics={}))
+                else:
+                    c.r2_prefix = prefix
+                db.commit()
+            stored.append(step)
+        return stored
 
     @staticmethod
     def _queue_followup_eval(db, run: Run, ck: Checkpoint) -> None:
@@ -400,7 +527,12 @@ class Runner:
 
     def _cleanup(self, rid: uuid.UUID, out_rel: str) -> None:
         """Free the machine's small disk: drop resume checkpoints and the copied dataset."""
-        for path in (f"{out_rel}/trainer_state", f"runs/{rid}/train.jsonl"):
+        for path in (
+            f"{out_rel}/trainer_state",
+            f"runs/{rid}/train.jsonl",
+            f"runs/{rid}/secrets.json",
+            f"runs/{rid}/init_adapter",
+        ):
             try:
                 self.p.remove(path)
             except ProviderError:

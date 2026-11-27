@@ -38,6 +38,7 @@ from ..models import (
     adapter_name,
 )
 from ..schemas import CheckpointOut, RunOut
+from ..storage import get_storage
 from ..security import current_user
 from .deps import project_for, run_for
 from .routing import pick, rate_limited
@@ -57,6 +58,39 @@ def checkpoint_for(db: Session, user: User, checkpoint_id: uuid.UUID) -> tuple[C
 @router.get("/checkpoints/{checkpoint_id}", response_model=CheckpointOut)
 def get_checkpoint(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return checkpoint_for(db, user, checkpoint_id)[0]
+
+
+@router.get("/checkpoints/{checkpoint_id}/files")
+def checkpoint_files(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Download links for the checkpoint's adapter files (load them with PEFT on top of the base model)."""
+    ck, _ = checkpoint_for(db, user, checkpoint_id)
+    if not ck.r2_prefix.startswith("runs/"):
+        raise HTTPException(409, "this checkpoint only lives on the GPU machine; download a stored checkpoint")
+    st = get_storage()
+    return [
+        {"path": k[len(ck.r2_prefix) :].lstrip("/"), "size": n, "url": st.download_url(k)}
+        for k, n in st.list_keys(f"{ck.r2_prefix}/")
+    ]
+
+
+@router.delete("/checkpoints/{checkpoint_id}", status_code=204)
+def delete_checkpoint(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Delete a checkpoint and its stored files. Refused while a deployment (or one of its versions) uses it."""
+    from ..models import DeploymentVersion
+
+    ck, _ = checkpoint_for(db, user, checkpoint_id)
+    used = db.scalar(select(Deployment).where(Deployment.checkpoint_id == ck.id)) or db.scalar(
+        select(DeploymentVersion).where(DeploymentVersion.checkpoint_id == ck.id)
+    )
+    if used is not None:
+        raise HTTPException(409, "a deployment uses this checkpoint (or an earlier version of one does); delete that first")
+    st = get_storage()
+    for prefix in filter(None, (ck.r2_prefix if ck.r2_prefix.startswith("runs/") else None, ck.promoted_prefix)):
+        for key, _ in st.list_keys(f"{prefix}/"):
+            st.delete(key)
+    db.delete(ck)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/checkpoints/{checkpoint_id}/promote", response_model=RunOut | CheckpointOut)

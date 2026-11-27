@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 import torch
-from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+from peft import prepare_model_for_kbit_training
 from transformers import TrainerCallback
 from transformers.trainer_utils import get_last_checkpoint
 from trl import SFTConfig, SFTTrainer
@@ -26,6 +26,7 @@ from trl import SFTConfig, SFTTrainer
 from .data import load_split
 from .models import gpu_mem_gb, load_base, load_tokenizer
 from .spec import load_spec
+from .train_common import add_adapter, in_order, load_secrets, schedule_args
 
 
 class JsonlMetrics(TrainerCallback):
@@ -54,6 +55,7 @@ def main() -> None:
     args = ap.parse_args()
 
     spec = load_spec(args.config, args.set)
+    load_secrets(spec)
     out = Path(spec.output_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "spec.json").write_text(spec.to_json())
@@ -73,21 +75,12 @@ def main() -> None:
             gradient_checkpointing_kwargs={"use_reentrant": False},
         )
 
-    model = get_peft_model(
-        model,
-        LoraConfig(
-            r=spec.lora_r,
-            lora_alpha=spec.lora_alpha,
-            lora_dropout=spec.lora_dropout,
-            target_modules=spec.target_modules,
-            bias="none",
-            task_type="CAUSAL_LM",
-        ),
-    )
+    model = add_adapter(model, spec)
     model.print_trainable_parameters()
 
     train_ds = load_split(spec, "train")
     print(f"Training examples: {len(train_ds)}")
+    eval_ds = load_split(spec, "eval") if (spec.eval_every > 0 or spec.eval_before_train) else None
 
     cfg = SFTConfig(
         output_dir=str(out / "trainer_state"),
@@ -96,13 +89,10 @@ def main() -> None:
         per_device_train_batch_size=spec.per_device_batch_size,
         gradient_accumulation_steps=spec.grad_accum_steps,
         learning_rate=spec.learning_rate,
-        lr_scheduler_type="cosine",
         warmup_steps=spec.warmup_steps,
         logging_steps=spec.logging_steps,
         save_strategy="steps" if spec.save_steps > 0 else "no",
         save_steps=spec.save_steps if spec.save_steps > 0 else 500,
-        save_total_limit=1,  # keep only the newest checkpoint; the disk is small
-        report_to="none",
         fp16=spec.precision == "fp16",
         bf16=False,
         max_length=spec.max_seq_length,
@@ -111,6 +101,7 @@ def main() -> None:
         optim="paged_adamw_8bit" if spec.load_in_4bit else "adamw_torch",
         seed=spec.seed,
         dataloader_num_workers=0,
+        **schedule_args(spec),  # LR schedule, weight decay, kept checkpoints, TensorBoard, held-out evals
     )
 
     state_dir = out / "trainer_state"
@@ -118,10 +109,11 @@ def main() -> None:
     if resume:
         print(f"Resuming from {resume}")
     metrics = JsonlMetrics(out / "metrics.jsonl", append=bool(resume))
-    trainer = SFTTrainer(
+    trainer = (SFTTrainer if spec.shuffle else in_order(SFTTrainer))(
         model=model,
         args=cfg,
         train_dataset=train_ds,
+        eval_dataset=eval_ds,
         processing_class=tokenizer,
         callbacks=[metrics],
     )
@@ -132,6 +124,8 @@ def main() -> None:
         if param.requires_grad and param.dtype != torch.float32:
             param.data = param.data.float()
 
+    if spec.eval_before_train and not resume:
+        print(f"Held-out loss before training: {trainer.evaluate().get('eval_loss')}")
     t0 = time.time()
     trainer.train(resume_from_checkpoint=resume)
     runtime = time.time() - t0
@@ -146,6 +140,11 @@ def main() -> None:
         "steps": trainer.state.global_step,
         "first_loss": losses[0] if losses else None,
         "last_loss": losses[-1] if losses else None,
+        "eval_loss": [
+            {"step": r["step"], "eval_loss": r["eval_loss"]}
+            for r in map(json.loads, (out / "metrics.jsonl").read_text().splitlines())
+            if "eval_loss" in r
+        ],
         "runtime_min": round(runtime / 60, 1),
         "peak_gpu_mem_gb": round(gpu_mem_gb(), 2),
         "adapter_dir": spec.adapter_dir,

@@ -64,6 +64,34 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
     return found
 
 
+SET_KEYS = (
+    "agent", "env", "grader", "user", "dataset", "limit", "concurrency", "max_tokens", "temperature",
+    "pass_threshold", "episode_timeout", "num_samples", "max_retries", "on_error",
+)
+
+
+def eval_sets(spec: dict) -> list[dict]:
+    """One eval set, or spec["sets"]: [{name, agent, env, grader, dataset, ...}] run against the same model.
+    Each set falls back to the top-level values for anything it leaves out."""
+    base = {k: spec[k] for k in SET_KEYS if k in spec}
+    if not spec.get("sets"):
+        return [{"name": "main", **base}]
+    return [{**base, **{k: v for k, v in s.items() if k in (*SET_KEYS, "name")}} for s in spec["sets"]]
+
+
+def combine(summaries: dict[str, dict]) -> dict:
+    if len(summaries) == 1:
+        return next(iter(summaries.values()))
+    vals = list(summaries.values())
+    return {
+        "tasks": sum(v["tasks"] for v in vals),
+        "mean_score": round(sum(v["mean_score"] for v in vals) / len(vals), 4),  # each set counts equally
+        "pass_rate": round(sum(v["pass_rate"] for v in vals) / len(vals), 4),
+        "errors": sum(v["errors"] for v in vals),
+        "sets": summaries,
+    }
+
+
 class EvalJob:
     def __init__(self, provider: Provider, settings: WorkerSettings, trainer_dir: Path, sleep=time.sleep):
         self.p, self.s, self.trainer_dir, self.sleep = provider, settings, trainer_dir, sleep
@@ -76,11 +104,12 @@ class EvalJob:
                 run = db.get(Run, rid)
                 spec = dict(run.spec)
                 project_id = run.project_id
-                ds = db.scalar(
-                    select(Dataset).where(Dataset.project_id == run.project_id, Dataset.name == spec["dataset"])
-                )
-                if ds is None or ds.r2_key is None or not storage.exists(ds.r2_key):
-                    raise EvalFailed(f"dataset '{spec['dataset']}' has no uploaded file")
+                for es in eval_sets(spec):
+                    ds = db.scalar(
+                        select(Dataset).where(Dataset.project_id == run.project_id, Dataset.name == es.get("dataset"))
+                    )
+                    if ds is None or ds.r2_key is None or not storage.exists(ds.r2_key):
+                        raise EvalFailed(f"dataset '{es.get('dataset')}' has no uploaded file")
                 if not storage.exists(spec["bundle"]):
                     raise EvalFailed("the code bundle is missing from storage; run forge eval run again")
                 adapter_prefix = None
@@ -117,83 +146,113 @@ class EvalJob:
                 bundle = tmp / "bundle.tgz"
                 self._download(spec["bundle"], bundle)
                 safe_extract(bundle, code)
-                data = tmp / "tasks.jsonl"
-                self._download(ds.r2_key, data)
-                if spec.get("task_ids"):  # a resumed eval reruns only these tasks
-                    keep = {str(t) for t in spec["task_ids"]}
-                    rows = [
-                        ln
-                        for i, ln in enumerate(data.read_text(encoding="utf-8").splitlines())
-                        if ln.strip() and str(json.loads(ln).get("id", i)) in keep
-                    ]
-                    data.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
-                out, summary = tmp / "traces.jsonl", tmp / "summary.json"
-                cmd = [
-                    sys.executable,
-                    "-m",
-                    "forge_sdk.run",
-                    "--project",
-                    str(code / spec.get("project_file", "forge.yaml")),
-                    "--agent",
-                    spec["agent"],
-                    "--env",
-                    spec["env"],
-                    "--grader",
-                    spec["grader"],
-                    "--dataset",
-                    str(data),
-                    "--base-url",
-                    f"http://127.0.0.1:{local_port}/v1",
-                    "--model",
-                    model_name,
-                    "--out",
-                    str(out),
-                    "--summary",
-                    str(summary),
-                    "--concurrency",
-                    str(spec.get("concurrency", 4)),
-                    "--max-tokens",
-                    str(spec.get("max_tokens", 512)),
-                    "--temperature",
-                    str(spec.get("temperature", 0.0)),
-                    "--pass-threshold",
-                    str(spec.get("pass_threshold", 1.0)),
-                    "--episode-timeout",
-                    str(spec.get("episode_timeout", 300)),
-                ]
-                if spec.get("user"):
-                    cmd += ["--user", spec["user"]]
-                if spec.get("limit"):
-                    cmd += ["--limit", str(spec["limit"])]
-                total = min(
-                    len(spec["task_ids"]) if spec.get("task_ids") else (ds.row_count or 0), spec.get("limit") or 10**9
-                )
-                with SessionLocal() as db:
-                    run = db.get(Run, rid)
-                    log(
-                        db,
-                        run,
-                        f"running {total} tasks (agent={spec['agent']} env={spec['env']} grader={spec['grader']})",
-                    )
-                    transition(db, run, RunStatus.running)
-                stderr = tmp / "stderr.txt"
-                # only the secrets this eval asked for by name (for example an LLM judge's key)
+                sets = eval_sets(spec)
                 env = {**clean_env(tmp), **secret_env(project_id, spec.get("secrets", []))}
-                with stderr.open("w") as err:
-                    proc = subprocess.Popen(
-                        cmd,
-                        cwd=code,
-                        env=env,
-                        stdout=subprocess.DEVNULL,
-                        stderr=err,
-                        stdin=subprocess.DEVNULL,
-                    )
-                    status = self._watch(rid, proc, out, total)
-                if status is not None:
-                    return status
-                if proc.returncode != 0 or not summary.exists():
-                    raise EvalFailed(f"eval process failed: {stderr.read_text()[-800:]}")
-                return self._finish(rid, out, json.loads(summary.read_text()))
+                out = tmp / "traces.jsonl"
+                out.write_text("")
+                summaries: dict[str, dict] = {}
+                started = False
+                for es in sets:
+                    with SessionLocal() as db:
+                        ds = db.scalar(
+                            select(Dataset).where(Dataset.project_id == project_id, Dataset.name == es["dataset"])
+                        )
+                    if ds is None or ds.r2_key is None or not storage.exists(ds.r2_key):
+                        raise EvalFailed(f"dataset '{es['dataset']}' has no uploaded file")
+                    data = tmp / f"tasks-{es['name']}.jsonl"
+                    self._download(ds.r2_key, data)
+                    if spec.get("task_ids"):  # a resumed eval reruns only these tasks
+                        keep = {str(t) for t in spec["task_ids"]}
+                        prefix = f"{es['name']}/" if len(sets) > 1 else ""
+                        rows = [
+                            ln
+                            for i, ln in enumerate(data.read_text(encoding="utf-8").splitlines())
+                            if ln.strip() and f"{prefix}{json.loads(ln).get('id', i)}".split("#")[0] in keep
+                        ]
+                        data.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
+                    part, summary = tmp / f"traces-{es['name']}.jsonl", tmp / f"summary-{es['name']}.json"
+                    cmd = [
+                        sys.executable,
+                        "-m",
+                        "forge_sdk.run",
+                        "--project",
+                        str(code / spec.get("project_file", "forge.yaml")),
+                        "--agent",
+                        es["agent"],
+                        "--env",
+                        es["env"],
+                        "--grader",
+                        es["grader"],
+                        "--dataset",
+                        str(data),
+                        "--base-url",
+                        f"http://127.0.0.1:{local_port}/v1",
+                        "--model",
+                        model_name,
+                        "--out",
+                        str(part),
+                        "--summary",
+                        str(summary),
+                        "--concurrency",
+                        str(es.get("concurrency", 4)),
+                        "--max-tokens",
+                        str(es.get("max_tokens", 512)),
+                        "--temperature",
+                        str(es.get("temperature", 0.7 if int(es.get("num_samples", 1)) > 1 else 0.0)),
+                        "--pass-threshold",
+                        str(es.get("pass_threshold", 1.0)),
+                        "--episode-timeout",
+                        str(es.get("episode_timeout", 300)),
+                        "--num-samples",
+                        str(es.get("num_samples", 1)),
+                        "--max-retries",
+                        str(es.get("max_retries", 2)),
+                        "--on-error",
+                        es.get("on_error", "record"),
+                    ]
+                    if es.get("user"):
+                        cmd += ["--user", es["user"]]
+                    if es.get("limit"):
+                        cmd += ["--limit", str(es["limit"])]
+                    n_rows = sum(1 for ln in data.read_text(encoding="utf-8").splitlines() if ln.strip())
+                    total = min(n_rows, es.get("limit") or 10**9) * int(es.get("num_samples", 1))
+                    with SessionLocal() as db:
+                        run = db.get(Run, rid)
+                        log(
+                            db,
+                            run,
+                            f"running {total} episodes"
+                            + (f" of set {es['name']}" if len(sets) > 1 else "")
+                            + f" (agent={es['agent']} env={es['env']} grader={es['grader']})",
+                        )
+                        if not started:
+                            transition(db, run, RunStatus.running)
+                            started = True
+                    stderr = tmp / "stderr.txt"
+                    with stderr.open("w") as err:
+                        proc = subprocess.Popen(
+                            cmd,
+                            cwd=code,
+                            env=env,
+                            stdout=subprocess.DEVNULL,
+                            stderr=err,
+                            stdin=subprocess.DEVNULL,
+                        )
+                        status = self._watch(rid, proc, part, total)
+                    if status is not None:
+                        return status
+                    if proc.returncode != 0 or not summary.exists():
+                        raise EvalFailed(f"eval process failed: {stderr.read_text()[-800:]}")
+                    summaries[es["name"]] = json.loads(summary.read_text())
+                    with out.open("a", encoding="utf-8") as f:
+                        for ln in part.read_text(encoding="utf-8").splitlines():
+                            if ln.strip():
+                                t = json.loads(ln)
+                                if len(sets) > 1:
+                                    t["task_id"] = f"{es['name']}/{t['task_id']}"
+                                    t.setdefault("metadata", {})["set"] = es["name"]
+                                f.write(json.dumps(t, ensure_ascii=False) + "\n")
+                return self._finish(rid, out, combine(summaries))
         except (EvalFailed, ProviderError, OSError, KeyError, tarfile.TarError) as e:
             with SessionLocal() as db:
                 run = db.get(Run, rid)

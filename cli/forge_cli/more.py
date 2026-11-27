@@ -187,3 +187,72 @@ def inference_versions(name: str, project: ProjectOpt = None) -> None:
         flag = "live" if v["live"] else ("loading" if v["current"] else "")
         t.add_row(f"v{v['version']}", v["checkpoint_id"][:8], v["note"], ago(v["created_at"]), flag)
     console.print(t)
+
+
+# --- training extras --------------------------------------------------------------------
+
+from .main import checkpoints_app, resolve_run, train_app  # noqa: E402
+
+
+def _download(files: list[dict], dest: Path) -> int:
+    import httpx
+
+    n = 0
+    for f in files:
+        target = dest / f["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with httpx.stream("GET", f["url"], timeout=300) as r:
+            r.raise_for_status()
+            with target.open("wb") as out:
+                for chunk in r.iter_bytes():
+                    out.write(chunk)
+        n += 1
+    return n
+
+
+@train_app.command("continue")
+def train_continue(
+    run_id: str,
+    steps: Annotated[int, typer.Option(help="How many more steps")],
+    checkpoint_id: Annotated[str | None, typer.Option(help="Start from this checkpoint (default: the final one)")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Train a finished run for more steps (a new run, warm-started from its checkpoint, same settings)."""
+    r = resolve_run(run_id, project)
+    new = client.post(f"/v1/runs/{r['id']}/continue", {"steps": steps, "checkpoint_id": checkpoint_id})
+    rprint(f"Queued run [bold]{new['id'][:8]}[/bold]: {steps} more steps from run {r['id'][:8]}.")
+
+
+@train_app.command("tensorboard")
+def train_tensorboard(
+    run_id: str,
+    output: Annotated[Path | None, typer.Option(help="Folder (default ~/.forge/tensorboard/<run>)")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Download a run's TensorBoard logs (train with --tensorboard), then: tensorboard --logdir <folder>."""
+    r = resolve_run(run_id, project)
+    files = client.get(f"/v1/runs/{r['id']}/files", params={"prefix": "tensorboard"})
+    if not files:
+        raise fail("no TensorBoard logs for this run (train with --tensorboard)")
+    dest = output or Path.home() / ".forge" / "tensorboard" / r["id"]
+    n = _download(files, dest)
+    rprint(f"Saved {n} files to {dest}\nOpen them with: [bold]tensorboard --logdir {dest}[/bold]")
+
+
+@checkpoints_app.command("download")
+def checkpoints_download(
+    checkpoint_id: str, output: Annotated[Path, typer.Option(help="Folder for the adapter files")] = Path("adapter")
+) -> None:
+    """Download a checkpoint's LoRA adapter (load it with PEFT on top of the base model)."""
+    files = client.get(f"/v1/checkpoints/{checkpoint_id}/files")
+    n = _download(files, output)
+    rprint(f"Saved {n} files to {output}/")
+
+
+@checkpoints_app.command("delete")
+def checkpoints_delete(checkpoint_id: str, yes: Annotated[bool, typer.Option("--yes")] = False) -> None:
+    """Delete a checkpoint and its stored files (refused while a deployment uses it)."""
+    if not yes and not typer.confirm(f"Delete checkpoint {checkpoint_id[:8]} and its files?"):
+        raise typer.Exit(1)
+    client.call("DELETE", f"/v1/checkpoints/{checkpoint_id}")
+    rprint("Deleted.")

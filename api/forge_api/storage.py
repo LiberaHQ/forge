@@ -28,6 +28,7 @@ class Storage(Protocol):
     def delete(self, key: str) -> None: ...
     def put_file(self, key: str, path: Path) -> None: ...
     def get_file(self, key: str, path: Path) -> None: ...
+    def list_keys(self, prefix: str) -> list[tuple[str, int]]: ...  # (key, size)
 
 
 # --- local disk ---------------------------------------------------------------
@@ -94,6 +95,14 @@ class LocalStorage:
     def get_file(self, key: str, path: Path) -> None:
         shutil.copyfile(self.path(key), path)
 
+    def list_keys(self, prefix: str) -> list[tuple[str, int]]:
+        base = self.path(prefix.rstrip("/"))
+        if base.is_file() and not prefix.endswith("/"):
+            return [(prefix, base.stat().st_size)]
+        if not base.is_dir():
+            return []
+        return sorted((str(f.relative_to(self.root)), f.stat().st_size) for f in base.rglob("*") if f.is_file())
+
 
 # --- S3 / R2 -----------------------------------------------------------------
 
@@ -146,6 +155,12 @@ class S3Storage:
 
     def get_file(self, key: str, path: Path) -> None:
         self.s3.download_file(self.bucket, key, str(path))
+
+    def list_keys(self, prefix: str) -> list[tuple[str, int]]:
+        out = []
+        for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            out += [(o["Key"], o["Size"]) for o in page.get("Contents", [])]
+        return sorted(out)
 
 
 @lru_cache

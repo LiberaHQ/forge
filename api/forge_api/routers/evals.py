@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -101,3 +101,21 @@ def metrics(run_id: uuid.UUID, user: User = Depends(current_user), db: Session =
     """Training metrics (loss, learning rate, ...) logged by the trainer, one row per logging step."""
     run_for(db, user, run_id)
     return _jsonl(f"runs/{run_id}/metrics.jsonl")
+
+
+def _files(prefix: str) -> list[dict]:
+    st = get_storage()
+    return [
+        {"path": k[len(prefix) :].lstrip("/"), "size": size, "url": st.download_url(k)} for k, size in st.list_keys(prefix)
+    ]
+
+
+@router.get("/runs/{run_id}/files")
+def run_files(
+    run_id: uuid.UUID, prefix: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> list[dict]:
+    """Files a run stored (adapter, metrics, traces, tensorboard/...), each with a short-lived download link."""
+    run_for(db, user, run_id)
+    if ".." in prefix:
+        raise HTTPException(422, "bad prefix")
+    return _files(f"runs/{run_id}/{prefix}".rstrip("/"))

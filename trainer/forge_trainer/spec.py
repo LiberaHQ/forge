@@ -55,6 +55,21 @@ class SFTSpec:
     save_steps: int = 25  # checkpoint often so a stopped GPU can resume (0 = only at the end)
     seed: int = 42
 
+    # Warm start: a LoRA adapter to keep training, a local folder or "hf:<repo>[@revision]".
+    init_adapter: str = ""
+    # Learning-rate schedule: cosine, linear, constant, inverse_sqrt. min_lr_ratio > 0 keeps cosine above
+    # learning_rate * min_lr_ratio. weight_decay for AdamW.
+    lr_scheduler: str = "cosine"
+    min_lr_ratio: float = 0.0
+    weight_decay: float = 0.0
+    # Held-out loss every eval_every steps (0 = off), and once before training starts.
+    eval_every: int = 0
+    eval_before_train: bool = False
+    shuffle: bool = True  # False = keep the dataset order (a curriculum)
+    keep_checkpoints: int = 1  # step checkpoints kept on the GPU (the worker can eval each one)
+    tensorboard: bool = False  # also write TensorBoard event files (outputs/.../tb)
+    secrets_file: str = ""  # JSON {NAME: value} the worker writes (e.g. HF_TOKEN); read once, then deleted
+
     output_dir: str = "outputs/sft-qwen3-0.6b"
 
     @property
@@ -85,7 +100,12 @@ def load_spec(path: str | None, overrides: list[str] | None = None) -> SFTSpec:
     spec = SFTSpec(**data)
     if spec.precision not in ("fp16", "fp32"):
         raise ValueError("precision must be 'fp16' or 'fp32'")
+    if spec.lr_scheduler not in LR_SCHEDULES:
+        raise ValueError(f"lr_scheduler must be one of {', '.join(LR_SCHEDULES)}")
     return spec
+
+
+LR_SCHEDULES = ("cosine", "linear", "constant", "inverse_sqrt")
 
 
 @dataclass
@@ -110,6 +130,20 @@ class GRPOSpec(SFTSpec):
     grad_accum_steps: int = 1
     logging_steps: int = 1
     save_steps: int = 25
+    # Loss variant: "grpo", "dr_grpo" (no length/std bias), "bnpo", "dapo". gspo=True scores whole sequences
+    # (GSPO: sequence-level importance ratios).
+    loss_type: str = "grpo"
+    gspo: bool = False
+    clip_low: float = 0.2  # importance-ratio clip bounds (1 - clip_low, 1 + clip_high)
+    clip_high: float = 0.2
+    scale_rewards: bool = True  # divide advantages by the group's reward std (Dr. GRPO turns this off)
+    filter_truncated: bool = False  # answers cut off by max_completion_length don't count in the loss
+    # Drop prompts that are too easy or too hard before training: each is tried probe_samples times and kept
+    # only if its pass rate (score >= pass_threshold) is within [min_passrate, max_passrate].
+    probe_samples: int = 0
+    min_passrate: float = 0.0
+    max_passrate: float = 1.0
+    pass_threshold: float = 1.0
 
 
 def load_grpo_spec(path: str | None, overrides: list[str] | None = None) -> GRPOSpec:
@@ -126,4 +160,7 @@ def load_grpo_spec(path: str | None, overrides: list[str] | None = None) -> GRPO
             data[key] = json.loads(raw)
         except json.JSONDecodeError:
             data[key] = raw
-    return GRPOSpec(**data)
+    spec = GRPOSpec(**data)
+    if spec.loss_type not in ("grpo", "dr_grpo", "bnpo", "dapo"):
+        raise ValueError("loss_type must be grpo, dr_grpo, bnpo or dapo")
+    return spec

@@ -114,3 +114,65 @@ class MeanGrader(Grader):
         grades = [g.grade(trace, params) for g in self.parts]
         mean = sum(g.score for g in grades) / max(1, len(grades))
         return Grade(mean, " | ".join(g.explanation for g in grades))
+
+
+class _LengthPenalty(Grader):
+    """Wraps another grader and, within a group of answers to the same task, lowers the reward of answers
+    longer than a reference answer (by default the shortest answer that passed). Teaches "same result,
+    fewer words". Outside a group (one answer) the inner score is returned unchanged.
+
+    config: grader {class, config} (the inner grader), strength (1.0), concavity (0.5: how sharply length
+    is punished), reference_index (0 = shortest passing answer, 1 = second shortest, ...),
+    pass_threshold (1.0), unit "chars" or "words"."""
+
+    binary = False
+
+    def __init__(self, **config: Any):
+        super().__init__(**config)
+        from .project import ForgeProject
+
+        inner = config.get("grader")
+        if not inner:
+            raise ValueError("length-penalty grader needs config.grader {class, config}")
+        cls = ForgeProject._load(inner["class"], "graders", "length-penalty")
+        self.inner = cls(**inner.get("config", {}))
+
+    def _len(self, trace: Trace) -> int:
+        text = trace.last_assistant
+        return len(_words(text)) if self.config.get("unit") == "words" else len(text)
+
+    def grade(self, trace: Trace, params: dict[str, Any]) -> Grade:
+        g = self.inner.grade(trace, params)
+        thr = float(self.config.get("pass_threshold", 1.0))
+        if self.binary:
+            return Grade(1.0 if g.score >= thr else 0.0, g.explanation)
+        return g
+
+    def grade_group(self, traces: list[Trace], params: dict[str, Any], grades: list[Grade]) -> list[Grade]:
+        thr = float(self.config.get("pass_threshold", 1.0))
+        strength = float(self.config.get("strength", 1.0))
+        concavity = float(self.config.get("concavity", 0.5))
+        lengths = [self._len(t) for t in traces]
+        passing = sorted(n for n, g in zip(lengths, grades, strict=True) if g.score >= thr)
+        if not passing:
+            return grades
+        ref = max(1, passing[min(int(self.config.get("reference_index", 0)), len(passing) - 1)])
+        out = []
+        for n, g in zip(lengths, grades, strict=True):
+            if g.score <= 0 or n <= ref:
+                out.append(g)
+                continue
+            penalty = min(1.0, strength * ((n / ref) - 1) ** concavity)
+            score = g.score * (1 - penalty)
+            out.append(Grade(score, f"{g.explanation} | length {n} vs {ref}: -{penalty:.0%}"))
+        return out
+
+
+class BinaryLengthPenaltyGrader(_LengthPenalty):
+    """Pass/fail (inner score >= pass_threshold), then longer passing answers in a group earn less."""
+
+    binary = True
+
+
+class ScalarLengthPenaltyGrader(_LengthPenalty):
+    """The inner grader's score, scaled down for answers longer than the group's reference answer."""

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .model import ChatModel
 from .project import ForgeProject, ProjectError
-from .runner import run_eval
+from .runner import EvalAborted, run_eval
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-tokens", type=int, default=512)
     ap.add_argument("--pass-threshold", type=float, default=1.0)
     ap.add_argument("--episode-timeout", type=float, default=300)
+    ap.add_argument("--num-samples", type=int, default=1)
+    ap.add_argument("--max-retries", type=int, default=0)
+    ap.add_argument("--on-error", choices=["record", "raise"], default="record")
     a = ap.parse_args(argv)
 
     try:
@@ -54,17 +57,24 @@ def main(argv: list[str] | None = None) -> int:
             f.write(json.dumps(t.to_dict(), ensure_ascii=False, default=str) + "\n")
             f.flush()
 
-        result = run_eval(
-            tasks,
-            lambda: agent.make(chat),
-            env.make,
-            grader.make,
-            (lambda: user.make(chat)) if user else None,
-            concurrency=a.concurrency,
-            pass_threshold=a.pass_threshold,
-            on_trace=save,
-            episode_timeout=a.episode_timeout,
-        )
+        try:
+            result = run_eval(
+                tasks,
+                lambda: agent.make(chat),
+                env.make,
+                grader.make,
+                (lambda: user.make(chat)) if user else None,
+                concurrency=a.concurrency,
+                pass_threshold=a.pass_threshold,
+                on_trace=save,
+                episode_timeout=a.episode_timeout,
+                num_samples=a.num_samples,
+                max_retries=a.max_retries,
+                on_error=a.on_error,
+            )
+        except EvalAborted as e:
+            print(f"error: eval stopped: {e}", file=sys.stderr)
+            return 3
     summary = result.summary()
     if a.summary:
         Path(a.summary).write_text(json.dumps(summary))

@@ -38,14 +38,15 @@ def load_split(spec: SFTSpec, role: str) -> Dataset:
     if _is_local(spec.dataset):
         full = load_dataset("json", data_files=spec.dataset, split="train")
         n_eval = min(spec.max_eval_examples, max(1, len(full) // 10))
-        parts = full.train_test_split(test_size=n_eval, seed=spec.seed)
+        parts = full.train_test_split(test_size=n_eval, seed=spec.seed, shuffle=getattr(spec, "shuffle", True))
         ds = parts["train"] if role == "train" else parts["test"]
     else:
         split = spec.train_split if role == "train" else spec.eval_split
         ds = load_dataset(spec.dataset, split=split)
 
     limit = spec.max_train_examples if role == "train" else spec.max_eval_examples
-    ds = ds.shuffle(seed=spec.seed)
+    if getattr(spec, "shuffle", True):
+        ds = ds.shuffle(seed=spec.seed)
     if limit and limit > 0:
         ds = ds.select(range(min(limit, len(ds))))
 

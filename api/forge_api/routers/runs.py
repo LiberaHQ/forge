@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -24,8 +25,10 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         t = body.spec.get("teacher") or {}
         if not (body.spec.get("model") and body.spec.get("dataset") and t.get("base_url") and t.get("model")):
             raise HTTPException(422, "distill spec needs model, dataset and teacher {base_url, model}")
-    if body.kind in (RunKind.sft, RunKind.grpo) and not body.spec.get("model"):
+    if body.kind in (RunKind.sft, RunKind.grpo, RunKind.opsd, RunKind.decision) and not body.spec.get("model"):
         raise HTTPException(422, "spec.model is required for training runs")
+    if body.kind in TRAINING_KINDS:
+        check_training_spec(db, user, project_id, body.spec)
     if body.kind == RunKind.eval:
         check_eval_spec(db, user, project_id, body.spec)
     if body.kind == RunKind.grade:
@@ -53,13 +56,55 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
     return run
 
 
+TRAINING_KINDS = (RunKind.sft, RunKind.grpo, RunKind.distill, RunKind.opsd, RunKind.decision)
+
+
+def check_training_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) -> None:
+    """Datasets (one, or a mixture), warm start and LR schedule, checked before anything is queued."""
+    names = [d.get("name") for d in spec.get("datasets") or []] or [spec.get("dataset")]
+    if spec.get("datasets"):
+        spec.setdefault("dataset", names[0])  # older code reads spec.dataset
+        if spec.get("mixture", "configured") not in ("configured", "proportional"):
+            raise HTTPException(422, "mixture must be configured or proportional")
+    for n in names if spec.get("datasets") else []:  # a single dataset is checked by the worker
+        if n and not db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == n)):
+            raise HTTPException(422, f"dataset '{n}' not found in this project")
+    if spec.get("from_checkpoint"):
+        try:
+            ck = db.get(Checkpoint, uuid.UUID(str(spec["from_checkpoint"])))
+        except ValueError:
+            ck = None
+        if ck is None:
+            raise HTTPException(422, "from_checkpoint: checkpoint not found")
+        src = run_for(db, user, ck.run_id)
+        if not ck.r2_prefix.startswith("runs/"):
+            raise HTTPException(422, "from_checkpoint must be a stored checkpoint (a finished run's)")
+        if spec.get("model") and src.spec.get("model") != spec["model"]:
+            raise HTTPException(422, f"from_checkpoint was trained on {src.spec.get('model')}, not {spec['model']}")
+        spec.setdefault("model", src.spec.get("model"))
+    if spec.get("lr_scheduler", "cosine") not in ("cosine", "linear", "constant", "inverse_sqrt"):
+        raise HTTPException(422, "lr_scheduler must be cosine, linear, constant or inverse_sqrt")
+
+
 def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) -> None:
     """Fills spec.model from the checkpoint's run when only a checkpoint is given."""
-    missing = [k for k in ("agent", "env", "grader", "dataset", "bundle") if not spec.get(k)]
-    if missing:
-        raise HTTPException(422, f"eval spec needs: {', '.join(missing)}")
-    if not db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == spec["dataset"])):
-        raise HTTPException(422, f"dataset '{spec['dataset']}' not found in this project")
+    sets = spec.get("sets") or [{}]
+    if not isinstance(sets, list) or not all(isinstance(s, dict) for s in sets):
+        raise HTTPException(422, "sets must be a list of {name, agent, env, grader, dataset, ...}")
+    names = [s.get("name", "main") for s in sets]
+    if len(set(names)) != len(names):
+        raise HTTPException(422, "every eval set needs its own name")
+    for s in sets:
+        merged = {**spec, **s}
+        missing = [k for k in ("agent", "env", "grader", "dataset", "bundle") if not merged.get(k)]
+        if missing:
+            raise HTTPException(422, f"eval spec{' set ' + s['name'] if s.get('name') else ''} needs: {', '.join(missing)}")
+        if not db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == merged["dataset"])):
+            raise HTTPException(422, f"dataset '{merged['dataset']}' not found in this project")
+        if merged.get("on_error", "record") not in ("record", "raise"):
+            raise HTTPException(422, "on_error must be record or raise")
+        if not 1 <= int(merged.get("num_samples", 1)) <= 64:
+            raise HTTPException(422, "num_samples must be 1..64")
     if spec.get("checkpoint_id"):
         try:
             ck = db.get(Checkpoint, uuid.UUID(str(spec["checkpoint_id"])))
@@ -128,6 +173,47 @@ def resume_eval(run_id: uuid.UUID, user: User = Depends(current_user), db: Sessi
     db.commit()
     db.refresh(child)
     return child
+
+
+class ContinueIn(BaseModel):
+    steps: int = Field(gt=0, le=100_000)
+    checkpoint_id: uuid.UUID | None = None  # default: the run's final checkpoint
+
+
+@router.post("/runs/{run_id}/continue", response_model=RunOut, status_code=201)
+def continue_training(
+    run_id: uuid.UUID, body: ContinueIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Train more steps from where a finished run ended (a new run with the same settings, warm-started)."""
+    src = run_for(db, user, run_id)
+    if src.kind not in TRAINING_KINDS or src.status != RunStatus.succeeded:
+        raise HTTPException(409, "only a finished training run can be continued")
+    ck = (
+        db.get(Checkpoint, body.checkpoint_id)
+        if body.checkpoint_id
+        else next(
+            (
+                c
+                for c in db.scalars(select(Checkpoint).where(Checkpoint.run_id == src.id).order_by(Checkpoint.step.desc()))
+                if c.r2_prefix.startswith("runs/")
+            ),
+            None,
+        )
+    )
+    if ck is None or ck.run_id != src.id:
+        raise HTTPException(409, "that run has no stored checkpoint to continue from")
+    spec = {k: v for k, v in src.spec.items() if k not in ("from_hf", "workflow_id")}
+    spec.update(from_checkpoint=str(ck.id), max_steps=body.steps, continued_from=str(src.id), warmup_steps=0)
+    kind = RunKind.sft if src.kind == RunKind.distill else src.kind  # the teacher already wrote the data
+    if src.kind == RunKind.distill:
+        spec["dataset"] = src.spec.get("distilled_dataset") or src.spec.get("dataset")
+    run = Run(project_id=src.project_id, kind=kind, spec=spec)
+    db.add(run)
+    db.flush()
+    db.add(RunEvent(run_id=run.id, message=f"continues run {str(src.id)[:8]} from step {ck.step} for {body.steps} steps"))
+    db.commit()
+    db.refresh(run)
+    return run
 
 
 @router.post("/runs/{run_id}/checkpoints", response_model=CheckpointOut, status_code=201)

@@ -60,10 +60,15 @@ def run_episode(
     return trace
 
 
+class EvalAborted(RuntimeError):
+    """on_error="raise": the first errored episode stops the eval."""
+
+
 @dataclass
 class EvalResult:
     traces: list[Trace]
     pass_threshold: float
+    num_samples: int = 1
 
     @property
     def mean_score(self) -> float:
@@ -77,13 +82,28 @@ class EvalResult:
     def errors(self) -> int:
         return sum(t.error is not None for t in self.traces)
 
+    def pass_at_k(self) -> float:
+        """Share of tasks where at least one of the samples passed."""
+        by_task: dict[str, bool] = {}
+        for t in self.traces:
+            key = str(t.metadata.get("task", t.task_id))
+            by_task[key] = by_task.get(key, False) or (t.score or 0) >= self.pass_threshold
+        return sum(by_task.values()) / max(1, len(by_task))
+
     def summary(self) -> dict[str, Any]:
-        return {
-            "tasks": len(self.traces),
+        out = {
+            "tasks": len({str(t.metadata.get("task", t.task_id)) for t in self.traces}),
             "mean_score": round(self.mean_score, 4),
             "pass_rate": round(self.pass_rate, 4),
             "errors": self.errors,
         }
+        if self.num_samples > 1:
+            out.update(samples=len(self.traces), num_samples=self.num_samples)
+            out[f"pass_at_{self.num_samples}"] = round(self.pass_at_k(), 4)
+        retried = sum(t.metadata.get("attempts", 1) > 1 for t in self.traces)
+        if retried:
+            out["retried"] = retried
+        return out
 
 
 def run_eval(
@@ -97,47 +117,84 @@ def run_eval(
     pass_threshold: float = 1.0,
     on_trace: Callable[[Trace], None] | None = None,
     episode_timeout: float | None = None,
+    num_samples: int = 1,
+    max_retries: int = 0,
+    on_error: str = "record",
 ) -> EvalResult:
     """Fresh agent/environment/grader per episode, so classes may keep per-episode state.
-    An episode that passes episode_timeout seconds scores 0 with a timeout error."""
-    tasks = list(tasks)
+    An episode that passes episode_timeout seconds scores 0 with a timeout error.
 
-    def one(i: int) -> Trace:
+    num_samples: answers per task (pass@k; with a grader that has grade_group they are scored together).
+    max_retries: rerun an episode that errored (model/env/agent failures), up to this many times.
+    on_error: "record" keeps going and records the error; "raise" stops at the first error (EvalAborted)."""
+    from .groups import grade_group
+
+    tasks = list(tasks)
+    k = max(1, num_samples)
+    jobs = [(i, j) for i in range(len(tasks)) for j in range(k)]
+
+    def one(i: int, j: int) -> Trace:
         task = tasks[i]
-        return run_episode(
-            task,
-            str(task.get("id", i)),
-            make_agent(),
-            make_env(),
-            make_grader(),
-            make_user() if make_user else None,
-            max_turns,
-        )
+        tid = str(task.get("id", i))
+        for attempt in range(max_retries + 1):
+            t = run_episode(
+                task,
+                tid if k == 1 else f"{tid}#{j}",
+                make_agent(),
+                make_env(),
+                make_grader(),
+                make_user() if make_user else None,
+                max_turns,
+            )
+            t.metadata.update(task=tid, sample=j, attempts=attempt + 1)
+            if not t.error:
+                break
+        return t
 
     pool = ThreadPoolExecutor(max_workers=max(1, concurrency))
-    futures = [pool.submit(one, i) for i in range(len(tasks))]
+    futures = [pool.submit(one, i, j) for i, j in jobs]
     traces: list[Trace] = []
+    group: list[Trace] = []
+    group_grader = make_grader() if k > 1 and hasattr(make_grader(), "grade_group") else None
     deadline_start = time.time()
-    for i, fut in enumerate(futures):
-        try:
-            # Tasks run in parallel, so each one's deadline counts from when the eval began,
-            # plus one timeout per wave of `concurrency` tasks before it.
-            wait = None
-            if episode_timeout:
-                wave = i // max(1, concurrency) + 1
-                wait = max(0.0, deadline_start + wave * episode_timeout - time.time())
-            t = fut.result(timeout=wait)
-        except FuturesTimeout:
-            task = tasks[i]
-            t = Trace(
-                task_id=str(task.get("id", i)),
-                task=task,
-                score=0.0,
-                explanation="timed out",
-                error=f"episode: timed out after {episode_timeout:g}s",
-            )
-        if on_trace:
-            on_trace(t)
-        traces.append(t)
-    pool.shutdown(wait=False, cancel_futures=True)
-    return EvalResult(traces=traces, pass_threshold=pass_threshold)
+    try:
+        for n, fut in enumerate(futures):
+            i, j = jobs[n]
+            try:
+                # Tasks run in parallel, so each one's deadline counts from when the eval began,
+                # plus one timeout per wave of `concurrency` tasks before it.
+                wait = None
+                if episode_timeout:
+                    wave = n // max(1, concurrency) + 1
+                    wait = max(0.0, deadline_start + wave * episode_timeout - time.time())
+                t = fut.result(timeout=wait)
+            except FuturesTimeout:
+                task = tasks[i]
+                tid = str(task.get("id", i))
+                t = Trace(
+                    task_id=tid if k == 1 else f"{tid}#{j}",
+                    task=task,
+                    score=0.0,
+                    explanation="timed out",
+                    error=f"episode: timed out after {episode_timeout:g}s",
+                )
+                t.metadata.update(task=tid, sample=j)
+            if t.error and on_error == "raise":
+                raise EvalAborted(f"task {t.task_id} errored: {t.error.splitlines()[0]}")
+            group.append(t)
+            if j < k - 1:
+                continue
+            if group_grader is not None:  # score this task's samples together (e.g. length penalties)
+                params = {**tasks[i], **(tasks[i].get("grader_params") or {})}
+                grades = grade_group(group_grader, group, params)
+                for tr, g in zip(group, grades, strict=True):
+                    if not tr.error:
+                        tr.score, tr.explanation = max(0.0, min(1.0, float(g.score))), g.explanation
+            for tr in group:
+                if on_trace:
+                    on_trace(tr)
+                traces.append(tr)
+            group = []
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return EvalResult(traces=traces, pass_threshold=pass_threshold, num_samples=k)

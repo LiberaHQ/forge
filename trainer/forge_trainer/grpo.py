@@ -17,13 +17,13 @@ from pathlib import Path
 
 import torch
 from datasets import load_dataset
-from peft import LoraConfig, get_peft_model
 from transformers.trainer_utils import get_last_checkpoint
 from trl import GRPOConfig, GRPOTrainer
 
 from .models import gpu_mem_gb, load_base, load_tokenizer
 from .sft import JsonlMetrics
 from .spec import GRPOSpec, load_grpo_spec
+from .train_common import add_adapter, in_order, load_secrets, schedule_args
 
 
 def load_project(spec: GRPOSpec):
@@ -36,7 +36,9 @@ def load_project(spec: GRPOSpec):
 
 
 def build_dataset(spec: GRPOSpec, env_entry):
-    ds = load_dataset("json", data_files=spec.dataset, split="train").shuffle(seed=spec.seed)
+    ds = load_dataset("json", data_files=spec.dataset, split="train")
+    if spec.shuffle:
+        ds = ds.shuffle(seed=spec.seed)
     if spec.max_train_examples and spec.max_train_examples > 0:
         ds = ds.select(range(min(spec.max_train_examples, len(ds))))
     env = env_entry.make()
@@ -50,26 +52,66 @@ def build_dataset(spec: GRPOSpec, env_entry):
     return ds.map(to_prompt, remove_columns=ds.column_names)
 
 
-def make_reward(grader_entry):
+def make_reward(grader_entry, group_size: int):
+    """Your grader as the reward. If it has grade_group (e.g. a length penalty), each prompt's answers are
+    scored together; GRPO hands them over in consecutive groups of num_generations."""
     from forge_sdk import Trace
+    from forge_sdk.groups import grade_all
 
     grader = grader_entry.make()
 
     def grader_reward(prompts, completions, task_json, **_):
-        scores = []
+        traces, tasks = [], []
         for prompt, completion, tj in zip(prompts, completions, task_json, strict=True):
             task = json.loads(tj)
             text = completion[-1]["content"] if isinstance(completion, list) else str(completion)
-            trace = Trace(
-                task_id=str(task.get("id", "")), task=task, messages=[*prompt, {"role": "assistant", "content": text}]
+            traces.append(
+                Trace(task_id=str(task.get("id", "")), task=task, messages=[*prompt, {"role": "assistant", "content": text}])
             )
-            try:
-                scores.append(max(0.0, min(1.0, float(grader.grade(trace, task).score))))
-            except Exception:  # noqa: BLE001 - a grader crash is a zero, not a dead run
-                scores.append(0.0)
-        return scores
+            tasks.append(task)
+        return [max(0.0, min(1.0, g.score)) for g in grade_all(grader, traces, tasks, group_size)]
 
     return grader_reward
+
+
+def probe_filter(spec: GRPOSpec, ds, model, tokenizer, grader_entry):
+    """Keep only prompts whose pass rate over probe_samples tries is within [min_passrate, max_passrate]:
+    prompts the model always or never solves teach GRPO nothing."""
+    from forge_sdk import Trace
+
+    grader = grader_entry.make()
+    keep = []
+    model.eval()
+    for i, row in enumerate(ds):
+        enc = tokenizer.apply_chat_template(
+            row["prompt"], add_generation_prompt=True, return_tensors="pt", enable_thinking=False
+        ).to(model.device)
+        with torch.no_grad():
+            outs = model.generate(
+                enc,
+                do_sample=True,
+                temperature=spec.temperature,
+                max_new_tokens=spec.max_completion_length,
+                num_return_sequences=spec.probe_samples,
+                pad_token_id=tokenizer.pad_token_id,
+            )
+        task = json.loads(row["task_json"])
+        passed = 0
+        for o in outs:
+            text = tokenizer.decode(o[enc.shape[1] :], skip_special_tokens=True)
+            tr = Trace(task_id=str(task.get("id", i)), task=task, messages=[*row["prompt"], {"role": "assistant", "content": text}])
+            try:
+                passed += float(grader.grade(tr, task).score) >= spec.pass_threshold
+            except Exception:  # noqa: BLE001
+                pass
+        rate = passed / spec.probe_samples
+        if spec.min_passrate <= rate <= spec.max_passrate:
+            keep.append(i)
+    model.train()
+    print(f"probe filter kept {len(keep)} of {len(ds)} prompts (pass rate within {spec.min_passrate}..{spec.max_passrate})")
+    if not keep:
+        raise SystemExit("probe filter removed every prompt; widen min_passrate/max_passrate")
+    return ds.select(keep)
 
 
 def main() -> None:
@@ -78,6 +120,7 @@ def main() -> None:
     ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE")
     args = ap.parse_args()
     spec = load_grpo_spec(args.config, args.set)
+    load_secrets(spec)
     out = Path(spec.output_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "spec.json").write_text(spec.to_json())
@@ -87,18 +130,10 @@ def main() -> None:
     tokenizer = load_tokenizer(spec.model, padding_side="left")
     model = load_base(spec.model, spec.precision, spec.load_in_4bit)
     model.config.use_cache = True
-    model = get_peft_model(
-        model,
-        LoraConfig(
-            r=spec.lora_r,
-            lora_alpha=spec.lora_alpha,
-            lora_dropout=spec.lora_dropout,
-            target_modules=spec.target_modules,
-            bias="none",
-            task_type="CAUSAL_LM",
-        ),
-    )
+    model = add_adapter(model, spec)
     train_ds = build_dataset(spec, env_entry)
+    if spec.probe_samples > 0:
+        train_ds = probe_filter(spec, train_ds, model, tokenizer, grader_entry)
     print(f"GRPO on {len(train_ds)} prompts x {spec.num_generations} answers, grader '{spec.grader}'")
 
     cfg = GRPOConfig(
@@ -115,20 +150,26 @@ def main() -> None:
         logging_steps=spec.logging_steps,
         save_strategy="steps" if spec.save_steps > 0 else "no",
         save_steps=spec.save_steps if spec.save_steps > 0 else 500,
-        save_total_limit=1,
-        report_to="none",
         fp16=spec.precision == "fp16",
         bf16=False,
         seed=spec.seed,
         chat_template_kwargs={"enable_thinking": False},
+        loss_type=spec.loss_type,
+        importance_sampling_level="sequence" if spec.gspo else "token",
+        epsilon=spec.clip_low,
+        epsilon_high=spec.clip_high,
+        scale_rewards="group" if spec.scale_rewards else "none",
+        mask_truncated_completions=spec.filter_truncated,
+        warmup_steps=spec.warmup_steps,
+        **{k: v for k, v in schedule_args(spec).items() if not k.startswith("eval")},
     )
     metrics = JsonlMetrics(
         out / "metrics.jsonl",
         append=bool(get_last_checkpoint(cfg.output_dir) if Path(cfg.output_dir).is_dir() else None),
     )
-    trainer = GRPOTrainer(
+    trainer = (GRPOTrainer if spec.shuffle else in_order(GRPOTrainer))(
         model=model,
-        reward_funcs=[make_reward(grader_entry)],
+        reward_funcs=[make_reward(grader_entry, spec.num_generations)],
         args=cfg,
         train_dataset=train_ds,
         processing_class=tokenizer,

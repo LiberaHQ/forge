@@ -50,6 +50,10 @@ class Grader(ABC):
     @abstractmethod
     def grade(self, trace: Trace, params: dict[str, Any]) -> Grade: ...
 
+    # Optional: score several answers to the same task together (GRPO groups, or evals with samples > 1).
+    # Return one Grade per trace; `grades` are this grader's own per-answer grades, already computed.
+    # def grade_group(self, traces: list[Trace], params: dict, grades: list[Grade]) -> list[Grade]: ...
+
 
 class SimulatedUser(ABC):
     def __init__(self, model: ChatModel | None = None, **config: Any):
