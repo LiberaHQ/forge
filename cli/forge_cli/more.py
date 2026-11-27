@@ -838,6 +838,7 @@ def billing_statement(
         )
     console.print(t)
     rprint(
-        f"[bold]{month} ({st['status']}): ${st['total_usd']:.2f}[/bold]  (GPU ${st['gpu_usd']:.2f}, inference ${st['inference_usd']:.2f})"
+        f"[bold]{month} ({st['status']}): ${st['total_usd']:.2f}[/bold]  "
+        f"(GPU ${st['gpu_usd']:.2f}, inference ${st['inference_usd']:.2f})"
     )
     rprint(f"[dim]{st['note']}[/dim]")
