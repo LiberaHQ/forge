@@ -22,7 +22,7 @@ export default function Header() {
           <Link href="/" className="font-mono text-lg font-bold tracking-tight">forge</Link>
           {me && pathname !== "/login" && (
             <nav className="flex gap-4 text-sm text-zinc-500">
-              <Link href="/" className={pathname === "/" ? "text-zinc-900 dark:text-zinc-100" : "hover:text-zinc-900 dark:hover:text-zinc-100"}>Projects</Link>
+              <Link href="/projects" className={pathname === "/projects" ? "text-zinc-900 dark:text-zinc-100" : "hover:text-zinc-900 dark:hover:text-zinc-100"}>Projects</Link>
               <Link href="/playground" className={pathname === "/playground" ? "text-zinc-900 dark:text-zinc-100" : "hover:text-zinc-900 dark:hover:text-zinc-100"}>Playground</Link>
             </nav>
           )}

@@ -56,7 +56,7 @@ export default function CompareView() {
   if (!projectId) return <Empty>Open Compare from an eval run.</Empty>;
   return (
     <div className="space-y-6">
-      <Crumbs items={[{ href: "/", label: "Projects" }, { href: `/projects/${projectId}`, label: project?.name ?? "…" },
+      <Crumbs items={[{ href: "/projects", label: "Projects" }, { href: `/projects/${projectId}`, label: project?.name ?? "…" },
         { label: "Compare evals" }]} />
       <h1 className="text-2xl font-semibold">Compare evals</h1>
       <ErrorNote error={error} />

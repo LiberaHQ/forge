@@ -30,7 +30,7 @@ export default function RunView() {
   return (
     <div className="space-y-6">
       <Crumbs items={[
-        { href: "/", label: "Projects" },
+        { href: "/projects", label: "Projects" },
         { href: run ? `/projects/${run.project_id}` : undefined, label: project?.name ?? "…" },
         { label: `run ${id.slice(0, 8)}` },
       ]} />

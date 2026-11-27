@@ -19,7 +19,7 @@ export default function LoginPage() {
     try {
       await api<Me>("/v1/me", {}, { key: key.trim(), url });
       saveCreds(key.trim(), url);
-      router.push("/");
+      router.push("/projects");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

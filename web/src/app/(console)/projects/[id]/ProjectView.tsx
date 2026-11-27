@@ -32,12 +32,12 @@ export default function ProjectView() {
   async function remove() {
     if (!project || !confirm(`Delete project "${project.name}" and everything in it?`)) return;
     await del(`/v1/projects/${id}`);
-    router.push("/");
+    router.push("/projects");
   }
 
   return (
     <div className="space-y-6">
-      <Crumbs items={[{ href: "/", label: "Projects" }, { label: project?.name ?? "…" }]} />
+      <Crumbs items={[{ href: "/projects", label: "Projects" }, { label: project?.name ?? "…" }]} />
       <ErrorNote error={error} />
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">{project?.name ?? "…"}</h1>

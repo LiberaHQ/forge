@@ -219,7 +219,7 @@ and read deployments, usage and routers. It cannot start, change or delete anyth
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
 (see `.env.example`); for browser uploads also add a CORS rule on the bucket allowing PUT from your console's origin.
 
-Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 and log in with your `FORGE_API_KEY`.
+Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 (homepage; the console is at /projects) and log in with your `FORGE_API_KEY`.
 
 Interactive API docs: http://localhost:8800/docs. Tests and lint:
 
