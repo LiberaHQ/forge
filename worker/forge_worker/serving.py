@@ -75,11 +75,11 @@ class ServingManager:
             db.commit()
 
     def stop_server(self) -> None:
-        self.p.close_tunnel(self.tunnel)
-        self.tunnel, self.url = None, None
-        if self.pid is not None:
+        if self.pid is not None:  # the GPU process first: it's what costs memory
             self.p.kill(self.pid)
             self.pid = None
+        self.p.close_tunnel(self.tunnel)
+        self.tunnel, self.url = None, None
 
     def _set_node(self, healthy: bool) -> None:
         with SessionLocal() as db:
@@ -166,6 +166,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second kill must not interrupt the cleanup
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         mgr.stop_server()
         mgr._set_node(healthy=False)
         print("stopped; deployments are offline")
