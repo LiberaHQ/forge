@@ -97,7 +97,7 @@ function Nav() {
         <Link href="/" aria-label="forge home"><Logo /></Link>
         <nav className="hidden gap-7 text-[14px] text-[#5b5850] md:flex">
           {links.map(([l, h]) => <a key={h} href={h} className="hover:text-[#1c1b18]">{l}</a>)}
-          <a href="http://localhost:8800/docs" className="hover:text-[#1c1b18]">API docs</a>
+          <Link href="/docs" className="hover:text-[#1c1b18]">Docs</Link>
         </nav>
         <Link href="/projects" className="rounded-full bg-[#1c1b18] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#3a3833]">
           Open console
@@ -395,7 +395,7 @@ function Footer() {
           <div className="space-y-2 text-[#5b5850]">
             <Link href="/projects" className="block hover:text-[#1c1b18]">Console</Link>
             <Link href="/playground" className="block hover:text-[#1c1b18]">Playground</Link>
-            <a href="http://localhost:8800/docs" className="block hover:text-[#1c1b18]">API docs</a>
+            <Link href="/docs" className="block hover:text-[#1c1b18]">Docs</Link>
           </div>
         </div>
         <div className="text-[14px]">

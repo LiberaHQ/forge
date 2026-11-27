@@ -107,7 +107,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             </div>
           ))}
         </nav>
-        <a href={`${getCreds().url}/docs`} target="_blank" rel="noreferrer"
+        <a href="/docs" target="_blank" rel="noreferrer"
           className={`flex items-center gap-3 border-t border-zinc-200 px-6 py-4 text-[14px] text-zinc-600 hover:text-zinc-900 ${collapsed ? "justify-center px-0" : ""}`}>
           <Icons.docs className="text-zinc-500" />
           {!collapsed && <><span className="flex-1">Documentation</span><Icons.external width={15} height={15} className="text-zinc-400" /></>}
