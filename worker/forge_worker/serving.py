@@ -188,6 +188,9 @@ class ServingManager:
 
     def tick(self) -> None:
         self.ensure_server()
+        if not self._healthy():  # still starting: nothing is ready until the server answers
+            self._set_node(healthy=False, message=f"starting {self.base}")
+            return
         self.reconcile()
         live = len(self.loaded)
         self._set_node(healthy=True, message=f"serving {live} deployment{'s' if live != 1 else ''} on {self.base}")
