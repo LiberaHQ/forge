@@ -26,7 +26,7 @@ from trl import SFTConfig, SFTTrainer
 from .data import load_split
 from .models import gpu_mem_gb, load_base, load_tokenizer
 from .spec import load_spec
-from .train_common import add_adapter, in_order, load_secrets, schedule_args
+from .train_common import add_adapter, in_order, load_secrets, schedule_args, tensorboard_callbacks
 
 
 class JsonlMetrics(TrainerCallback):
@@ -115,7 +115,7 @@ def main() -> None:
         train_dataset=train_ds,
         eval_dataset=eval_ds,
         processing_class=tokenizer,
-        callbacks=[metrics],
+        callbacks=[metrics, *tensorboard_callbacks(spec)],
     )
     # TRL casts QLoRA adapters to bf16, which Turing cards can't train with
     # under fp16 AMP (the grad scaler rejects bf16). Put them back in fp32;

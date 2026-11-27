@@ -52,10 +52,7 @@ def schedule_args(spec) -> dict:
     if spec.lr_scheduler == "cosine" and spec.min_lr_ratio > 0:
         kw.update(lr_scheduler_type="cosine_with_min_lr", lr_scheduler_kwargs={"min_lr_rate": spec.min_lr_ratio})
     kw["save_total_limit"] = max(1, spec.keep_checkpoints)
-    if spec.tensorboard:
-        kw.update(report_to=["tensorboard"], logging_dir=str(Path(spec.output_dir) / "tb"))
-    else:
-        kw["report_to"] = "none"
+    kw["report_to"] = "none"  # TensorBoard is added as a callback (tensorboard_callbacks), with our own folder
     if getattr(spec, "eval_every", 0) > 0:
         kw.update(eval_strategy="steps", eval_steps=spec.eval_every)
     return kw
@@ -69,3 +66,13 @@ def in_order(trainer_cls):
             return SequentialSampler(self.train_dataset)
 
     return Ordered
+
+
+def tensorboard_callbacks(spec) -> list:
+    """A TensorBoard writer into <output_dir>/tb when spec.tensorboard is on."""
+    if not getattr(spec, "tensorboard", False):
+        return []
+    from torch.utils.tensorboard import SummaryWriter
+    from transformers.integrations import TensorBoardCallback
+
+    return [TensorBoardCallback(tb_writer=SummaryWriter(log_dir=str(Path(spec.output_dir) / "tb")))]

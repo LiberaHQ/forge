@@ -216,21 +216,22 @@ class _Eval(_Part):
     def run(
         self,
         project: str,
-        agent: str,
-        env: str,
-        grader: str,
-        dataset: str,
+        agent: str | None = None,
+        env: str | None = None,
+        grader: str | None = None,
+        dataset: str = "",
         model: str | None = None,
         checkpoint_id: str | None = None,
         project_file: str | Path = "forge.yaml",
         secrets: list[str] | None = None,
+        harness: str | None = None,
         **options: Any,
     ) -> dict:
-        """Queue an eval of a base model or a checkpoint (options: limit, concurrency, max_tokens, pass_threshold)."""
+        """Queue an eval of a base model or a checkpoint. Give a harness, or agent + env + grader.
+        options: limit, concurrency, max_tokens, pass_threshold, num_samples, max_retries, on_error, sets, hinter."""
+        parts = {"harness": harness} if harness else {"agent": agent, "env": env, "grader": grader}
         spec = {
-            "agent": agent,
-            "env": env,
-            "grader": grader,
+            **parts,
             "dataset": dataset,
             "secrets": secrets or [],
             **self.c.upload_bundle(project, project_file),

@@ -1,6 +1,6 @@
 name: agentic
 agents:
-  analyst: {class: agentic:AnalystAgent, config: {max_tool_calls: 6, system_prompt: "Use the python tool to compute answers from data.csv. End with the number."}}
+  analyst: {class: agentic:AnalystAgent, config: {max_tool_calls: 6, system_prompt: "Use the python tool to compute answers from data.csv. Only the standard library is installed (use the csv module, not pandas); print() what you need. End with the number."}}
 environments:
   analyst: agentic:Analyst
 graders:

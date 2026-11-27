@@ -23,7 +23,7 @@ from trl import GRPOConfig, GRPOTrainer
 from .models import gpu_mem_gb, load_base, load_tokenizer
 from .sft import JsonlMetrics
 from .spec import GRPOSpec, load_grpo_spec
-from .train_common import add_adapter, in_order, load_secrets, schedule_args
+from .train_common import add_adapter, in_order, load_secrets, schedule_args, tensorboard_callbacks
 
 
 def load_project(spec: GRPOSpec):
@@ -187,7 +187,7 @@ def main() -> None:
         args=cfg,
         train_dataset=train_ds,
         processing_class=tokenizer,
-        callbacks=[metrics],
+        callbacks=[metrics, *tensorboard_callbacks(spec)],
     )
     for param in trainer.model.parameters():  # fp16 AMP needs fp32 trainable weights (see sft.py)
         if param.requires_grad and param.dtype != torch.float32:
