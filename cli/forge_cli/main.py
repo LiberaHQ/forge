@@ -16,6 +16,7 @@ from forge_common.jsonl import BadLine, validate
 
 from . import client, config
 from .client import fail
+from .evals import eval_app
 
 app = typer.Typer(help=__doc__, no_args_is_help=True, rich_markup_mode="rich")
 project_app = typer.Typer(help="Create and pick projects.", no_args_is_help=True)
@@ -26,6 +27,7 @@ app.add_typer(project_app, name="project")
 app.add_typer(secrets_app, name="secrets")
 app.add_typer(datasets_app, name="datasets")
 app.add_typer(train_app, name="train")
+app.add_typer(eval_app, name="eval")
 
 console = Console()
 ACTIVE = {"queued", "provisioning", "running"}

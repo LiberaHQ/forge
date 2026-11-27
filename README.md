@@ -11,6 +11,8 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner: trains queued runs on your GPU machine over SSH
 cli/                          the `forge` command: login, project, secrets, datasets, train
+sdk/                          forge_sdk: Agent, Environment, Grader, SimulatedUser, Trace for evals
+examples/math/                worked eval example (forge.yaml, classes, 30 tasks)
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
 trainer/                      GPU-side code (installed on the GPU box, not in the laptop env)
   forge_trainer/
@@ -114,6 +116,17 @@ fresh box), starts training, streams loss and checkpoints into the run's logs, s
 `forge train stop` it or it passes the time or cost limit, and finally copies the adapter into storage
 (`runs/<run-id>/adapter/`) and marks the run succeeded or failed. It never rents or destroys machines: start and
 stop the Vast instance yourself. `--once` handles a single run and exits.
+
+**Evals (Phase 3.1).** Subclass `Agent`, `Environment` and `Grader` from `forge_sdk`, register them in a `forge.yaml`,
+and run them against any OpenAI-compatible endpoint (the trainer's `serve.py` through the SSH tunnel, vLLM, OpenAI):
+
+```bash
+uv run forge eval local --project examples/math/forge.yaml --agent math --env math --grader math --dataset examples/math/tasks.jsonl --base-url http://localhost:8000/v1 --model Qwen/Qwen3-0.6B
+```
+
+It prints the mean score, pass rate and the tasks that failed with the grader's reason, and writes one trace per task
+(every message, model call, score and error) to `traces.jsonl`. A grader that crashes scores 0 with its error in the
+trace; the eval keeps going.
 
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`

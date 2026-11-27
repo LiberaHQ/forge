@@ -8,6 +8,7 @@ members = [
     "forge-api",
     "forge-cli",
     "forge-common",
+    "forge-sdk",
     "forge-worker",
 ]
 
@@ -460,6 +461,7 @@ dependencies = [
     { name = "forge-api" },
     { name = "forge-cli" },
     { name = "forge-common" },
+    { name = "forge-sdk" },
     { name = "forge-worker" },
 ]
 
@@ -476,6 +478,7 @@ requires-dist = [
     { name = "forge-api", editable = "api" },
     { name = "forge-cli", editable = "cli" },
     { name = "forge-common", editable = "common" },
+    { name = "forge-sdk", editable = "sdk" },
     { name = "forge-worker", editable = "worker" },
 ]
 
@@ -524,6 +527,7 @@ version = "0.1.0"
 source = { editable = "cli" }
 dependencies = [
     { name = "forge-common" },
+    { name = "forge-sdk" },
     { name = "httpx" },
     { name = "rich" },
     { name = "typer" },
@@ -532,6 +536,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "forge-common", editable = "common" },
+    { name = "forge-sdk", editable = "sdk" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "rich", specifier = ">=13" },
     { name = "typer", specifier = ">=0.12" },
@@ -541,6 +546,21 @@ requires-dist = [
 name = "forge-common"
 version = "0.1.0"
 source = { editable = "common" }
+
+[[package]]
+name = "forge-sdk"
+version = "0.1.0"
+source = { editable = "sdk" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "pyyaml", specifier = ">=6" },
+]
 
 [[package]]
 name = "forge-worker"
