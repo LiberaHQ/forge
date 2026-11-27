@@ -20,6 +20,7 @@ from forge_api.models import Run, ServingNode
 from forge_api.workflows import advance as advance_workflows
 
 from .online import score_conversations
+from .checks import run_check
 from .provider import ProviderError, SSHProvider
 from .runner import Runner, claim_next, orphaned_runs, reap, reap_job_servers
 from .serving import ServingManager
@@ -91,7 +92,7 @@ def main() -> None:
 
             try:
                 with SessionLocal() as db:
-                    if n := advance_workflows(db):
+                    if n := advance_workflows(db, run_check):
                         print(f"workflows: {n} step change(s)")
             except Exception as e:  # noqa: BLE001 - a bad workflow must never stop the worker
                 print(f"workflow problem: {e}")

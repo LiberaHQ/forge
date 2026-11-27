@@ -179,3 +179,64 @@ def test_deployment_versions_swap_without_downtime(client, make_user, tmp_path, 
     assert d3["version"] == 3 and d3["checkpoint_id"] == cks[0]
     vs = client.get(f"/v1/deployments/{dep['id']}/versions", headers=h).json()
     assert [v["version"] for v in vs] == [1, 2, 3] and vs[2]["note"] == "rollback to v1"
+
+
+CHECKS = """
+import os
+
+def ready(ctx):
+    n = ctx.steps.get("count", {}).get("polls", 0)
+    if ctx.params["want"] == "wait":
+        return {"done": False, "message": "not yet"}
+    return {"ok": ctx.params["want"] == "pass", "message": f"checked {ctx.secret('TOKEN')[:1]}"}
+"""
+
+
+def test_check_and_output_gates(client, make_user, tmp_path):
+    from forge_common.bundle import make_bundle
+    from forge_worker.checks import run_check
+
+    h, pid = _project(client, make_user)
+    client.put(f"/v1/projects/{pid}/secrets/TOKEN", json={"value": "xyz"}, headers=h)
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "checks.py").write_text(CHECKS)
+    (proj / "forge.yaml").write_text("checks:\n  ready: checks:ready\n")
+    blob, sha, _ = make_bundle(proj)
+    b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()
+    client.put(b["upload_url"].replace("http://testserver", ""), content=blob)
+
+    def wf(want, extra=None):
+        steps = [
+            {
+                "name": "c",
+                "type": "check",
+                "check": "ready",
+                "params": {"want": want},
+                "interval": 0,
+                "timeout": 3600,
+                "spec": {"bundle": b["key"], "secrets": ["TOKEN"]},
+            },
+            *(extra or []),
+        ]
+        return client.post(f"/v1/projects/{pid}/workflows", json={"spec": {"steps": steps}}, headers=h).json()
+
+    ok, bad, waiting = wf("pass", [{"name": "a", "type": "approval"}]), wf("fail"), wf("wait")
+    with db.SessionLocal() as s:
+        advance(s)  # the API side never runs user code
+    assert "c" not in client.get(f"/v1/workflows/{ok['id']}", headers=h).json()["state"]
+    with db.SessionLocal() as s:
+        advance(s, run_check)
+    got = {w["id"]: client.get(f"/v1/workflows/{w['id']}", headers=h).json() for w in (ok, bad, waiting)}
+    assert got[ok["id"]]["status"] == "waiting" and got[ok["id"]]["state"]["c"]["message"] == "checked x"
+    assert got[bad["id"]]["status"] == "failed"
+    assert got[waiting["id"]]["status"] == "running" and got[waiting["id"]]["state"]["c"]["message"] == "not yet"
+
+    # output checks on a step's outputs
+    from forge_api.workflows import check_gate
+
+    outs = {"run_id": "r", "dataset": "made", "result": {"rows": 120}}
+    assert check_gate({"field": "result.rows", "min": 100}, outs["result"], {}, outs)[0]
+    assert not check_gate({"field": "result.rows", "min": 500}, outs["result"], {}, outs)[0]
+    assert check_gate({"field": "dataset", "equals": "made"}, outs["result"], {}, outs)[0]
+    assert not check_gate({"field": "checkpoint_id", "exists": True}, outs["result"], {}, outs)[0]

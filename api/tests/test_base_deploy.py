@@ -13,9 +13,13 @@ def test_base_model_deployment_trace_headers_and_zdr_default(client, make_user, 
     assert client.patch("/v1/org/settings", json={"zdr_default": True}, headers=h).json()["zdr_default"] is True
     both = {"name": "x", "model": "Qwen/Qwen3-0.6B", "checkpoint_id": "00000000-0000-0000-0000-000000000000"}
     assert client.post(f"/v1/projects/{pid}/deployments", json=both, headers=h).status_code == 422
-    d = client.post(f"/v1/projects/{pid}/deployments", json={"name": "base", "model": "Qwen/Qwen3-0.6B"}, headers=h).json()
+    d = client.post(
+        f"/v1/projects/{pid}/deployments", json={"name": "base", "model": "Qwen/Qwen3-0.6B"}, headers=h
+    ).json()
     assert d["checkpoint_id"] is None and d["zdr"] is True and d["status"] == "provisioning"
-    other = client.post(f"/v1/projects/{pid}/deployments", json={"name": "big", "model": "Qwen/Qwen3-8B"}, headers=h).json()
+    other = client.post(
+        f"/v1/projects/{pid}/deployments", json={"name": "big", "model": "Qwen/Qwen3-8B"}, headers=h
+    ).json()
     ServingManager(ServeGPU(tmp_path / "gpu", port), "Qwen/Qwen3-0.6B").tick()
     assert client.get(f"/v1/deployments/{d['id']}", headers=h).json()["status"] == "ready"
     assert client.get(f"/v1/deployments/{other['id']}", headers=h).json()["status"] == "failed"

@@ -51,7 +51,7 @@ from .models import (
 )
 
 RUN_STEPS = {"sft", "grpo", "distill", "eval", "grade", "pipeline", "opsd", "decision"}
-OTHER_STEPS = {"promote", "deploy", "approval", "gate"}
+OTHER_STEPS = {"promote", "deploy", "approval", "gate", "check"}
 STEP_TYPES = RUN_STEPS | OTHER_STEPS
 REF = re.compile(r"\{\{\s*steps\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_.]+)\s*\}\}")
 
@@ -89,6 +89,8 @@ def validate(spec: dict) -> dict:
             raise WorkflowError(f"step '{name}': gate must be a mapping")
         if typ == "gate" and not st.get("step"):
             raise WorkflowError(f"step '{name}': a gate step needs 'step' (whose result it checks)")
+        if typ == "check" and not (st.get("check") and (st.get("spec") or {}).get("bundle")):
+            raise WorkflowError(f"step '{name}': a check step needs 'check' (from forge.yaml) and spec.bundle")
         seen.add(name)
     for key, hooks in (spec.get("hooks") or {}).items():
         if key not in ("on_start", "on_success", "on_failure", "on_finish", "on_step"):
@@ -122,7 +124,32 @@ def resolve(obj: Any, state: dict) -> Any:
     return obj
 
 
-def check_gate(gate: dict, result: dict | None, state: dict) -> tuple[bool, str]:
+def _path(obj: Any, path: str) -> Any:
+    for part in path.split("."):
+        if not isinstance(obj, dict) or part not in obj:
+            return None
+        obj = obj[part]
+    return obj
+
+
+def check_gate(gate: dict, result: dict | None, state: dict, outputs: dict | None = None) -> tuple[bool, str]:
+    """Score gates (min/max/beat on a metric of the step's result) and output checks (field + equals/min/max/
+    exists on any output of the step, e.g. {"field": "result.rows", "min": 500} or {"field": "dataset",
+    "exists": true})."""
+    if gate.get("field"):
+        value = _path({**(outputs or {}), "result": result or {}}, gate["field"])
+        if gate.get("exists") and value in (None, "", [], {}):
+            return False, f"output check failed: {gate['field']} is missing"
+        if "equals" in gate and value != gate["equals"]:
+            return False, f"output check failed: {gate['field']} is {value!r}, not {gate['equals']!r}"
+        for k, op, cmp in (("min", "below", lambda v, x: v < x), ("max", "above", lambda v, x: v > x)):
+            if k in gate:
+                try:
+                    if cmp(float(value), float(gate[k])):
+                        return False, f"output check failed: {gate['field']} {value} is {op} {gate[k]}"
+                except (TypeError, ValueError):
+                    return False, f"output check failed: {gate['field']} is not a number ({value!r})"
+        return True, f"output check passed: {gate['field']} = {value!r}"
     metric = gate.get("metric", "mean_score")
     value = (result or {}).get(metric)
     if value is None:
@@ -227,7 +254,7 @@ def _step_outputs(db: Session, run: Run) -> dict:
     return out
 
 
-def _advance_one(db: Session, wf: Workflow) -> bool:
+def _advance_one(db: Session, wf: Workflow, run_check=None) -> bool:
     """Move a workflow forward as far as it can go right now. True if anything changed."""
     steps = wf.spec["steps"]
     if wf.step_index >= len(steps):
@@ -262,7 +289,7 @@ def _advance_one(db: Session, wf: Workflow) -> bool:
                 return fail(f"run {str(run.id)[:8]} {run.status.value}" + (f": {run.error}" if run.error else ""))
             outs = _step_outputs(db, run)
             if st.get("gate"):
-                ok, msg = check_gate(st["gate"], outs["result"], wf.state or {})
+                ok, msg = check_gate(st["gate"], outs["result"], wf.state or {}, outs)
                 if not ok:
                     _set(db, wf, name, **outs)
                     return fail(msg)
@@ -271,8 +298,28 @@ def _advance_one(db: Session, wf: Workflow) -> bool:
 
         if typ == "gate":
             src = (wf.state or {}).get(st["step"]) or {}
-            ok, msg = check_gate(st, src.get("result"), wf.state or {})
+            ok, msg = check_gate(st, src.get("result"), wf.state or {}, src)
             return done(msg) if ok else fail(msg)
+
+        if typ == "check":
+            if run_check is None:
+                return False  # only the worker runs your code
+            now = _now()
+            started = cur.get("started_at")
+            if started is None:
+                _set(db, wf, name, status="running", started_at=now.isoformat(), polls=0)
+                cur = (wf.state or {})[name]
+            last = cur.get("last_poll")
+            interval = float(st.get("interval", 60))
+            if last and (now - datetime.fromisoformat(last)).total_seconds() < interval:
+                return False
+            res = run_check(wf, st, resolve(st.get("params") or {}, wf.state))
+            _set(db, wf, name, last_poll=now.isoformat(), polls=int(cur.get("polls", 0)) + 1, message=res["message"])
+            if res["done"]:
+                return done(res["message"] or "check passed") if res["ok"] else fail(res["message"] or "check failed")
+            if (now - datetime.fromisoformat(cur["started_at"])).total_seconds() > float(st.get("timeout", 3600)):
+                return fail(f"check timed out: {res['message']}")
+            return True
 
         if typ == "approval":
             if cur.get("decision") == "approved":
@@ -345,8 +392,9 @@ def _advance_one(db: Session, wf: Workflow) -> bool:
     return False
 
 
-def advance(db: Session) -> int:
-    """Advance every active workflow. Returns how many changed."""
+def advance(db: Session, run_check=None) -> int:
+    """Advance every active workflow. Returns how many changed. run_check(wf, step, params) -> {ok, done,
+    message} runs a user check; only the worker passes it (the API never runs your code)."""
     changed = 0
     for wf in db.scalars(
         select(Workflow).where(Workflow.status.in_([WorkflowStatus.running, WorkflowStatus.waiting]))
@@ -354,7 +402,7 @@ def advance(db: Session) -> int:
         for _ in range(len(wf.spec["steps"]) + 1):  # instant steps (gates, deploys) chain in one pass
             if wf.status not in (WorkflowStatus.running, WorkflowStatus.waiting):
                 break
-            if not _advance_one(db, wf):
+            if not _advance_one(db, wf, run_check):
                 break
             changed += 1
     return changed
