@@ -119,3 +119,39 @@ def run_files(
     if ".." in prefix:
         raise HTTPException(422, "bad prefix")
     return _files(f"runs/{run_id}/{prefix}".rstrip("/"))
+
+
+# --- blobs: files that tasks refer to as "blob:<sha256>" --------------------------------
+
+
+def blob_key(project_id: uuid.UUID, sha256: str) -> str:
+    return f"blobs/{project_id}/{sha256}"
+
+
+@router.post("/projects/{project_id}/blobs", response_model=BundleOut)
+def blob(project_id: uuid.UUID, body: BundleIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """A file for tasks (a CSV, an image, a repo snapshot), named by its sha256. Tasks refer to it as
+    "blob:<sha256>"; evals download it next to your code (forge_sdk.blobs.blob_path)."""
+    project_for(db, user, project_id)
+    key = blob_key(project_id, body.sha256)
+    st = get_storage()
+    if st.exists(key):
+        return BundleOut(key=key, exists=True)
+    return BundleOut(key=key, exists=False, upload_url=st.upload_url(key), expires_in=LINK_TTL)
+
+
+@router.get("/projects/{project_id}/blobs")
+def list_blobs(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    project_for(db, user, project_id)
+    return [{"ref": f"blob:{k.rsplit('/', 1)[-1]}", "size": n} for k, n in get_storage().list_keys(f"blobs/{project_id}/")]
+
+
+@router.get("/projects/{project_id}/blobs/{sha256}")
+def get_blob(project_id: uuid.UUID, sha256: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project_for(db, user, project_id)
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise HTTPException(422, "bad blob id")
+    key = blob_key(project_id, sha256)
+    if not get_storage().exists(key):
+        raise HTTPException(404, "blob not found")
+    return {"ref": f"blob:{sha256}", "url": get_storage().download_url(key), "expires_in": LINK_TTL}

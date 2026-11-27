@@ -39,18 +39,20 @@ def load_base(model: str, precision: str = "fp16", load_in_4bit: bool = False):
     )
 
 
-def chat_prompt(tokenizer, messages: list[dict], enable_thinking: bool = False) -> str:
+def chat_prompt(tokenizer, messages: list[dict], enable_thinking: bool = False, tools: list | None = None) -> str:
     """Render a prompt for generation. Qwen3 thinks by default; we turn it off
-    so answers are short and comparable to the training data."""
+    so answers are short and comparable to the training data. tools: OpenAI-style tool schemas."""
+    extra = {"tools": tools} if tools else {}
     try:
         return tokenizer.apply_chat_template(
             messages,
             tokenize=False,
             add_generation_prompt=True,
             enable_thinking=enable_thinking,
+            **extra,
         )
     except TypeError:  # templates without the flag
-        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **extra)
 
 
 def gpu_mem_gb() -> float:

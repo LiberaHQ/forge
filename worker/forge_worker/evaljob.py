@@ -65,7 +65,7 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
 
 
 SET_KEYS = (
-    "agent", "env", "grader", "user", "dataset", "limit", "concurrency", "max_tokens", "temperature",
+    "harness", "orchestrator", "agent", "env", "grader", "user", "dataset", "limit", "concurrency", "max_tokens", "temperature",
     "pass_threshold", "episode_timeout", "num_samples", "max_retries", "on_error",
 )
 
@@ -170,6 +170,8 @@ class EvalJob:
                             if ln.strip() and f"{prefix}{json.loads(ln).get('id', i)}".split("#")[0] in keep
                         ]
                         data.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
+                    self._fetch_blobs(project_id, data, tmp / "blobs")
+                    env["FORGE_BLOB_DIR"] = str(tmp / "blobs")
                     part, summary = tmp / f"traces-{es['name']}.jsonl", tmp / f"summary-{es['name']}.json"
                     cmd = [
                         sys.executable,
@@ -177,12 +179,9 @@ class EvalJob:
                         "forge_sdk.run",
                         "--project",
                         str(code / spec.get("project_file", "forge.yaml")),
-                        "--agent",
-                        es["agent"],
-                        "--env",
-                        es["env"],
-                        "--grader",
-                        es["grader"],
+                        *(["--harness", es["harness"]] if es.get("harness") else []),
+                        *[x for k in ("agent", "env", "grader") if es.get(k) for x in (f"--{k}", es[k])],
+                        *(["--orchestrator", es["orchestrator"]] if es.get("orchestrator") else []),
                         "--dataset",
                         str(data),
                         "--base-url",
@@ -223,7 +222,11 @@ class EvalJob:
                             run,
                             f"running {total} episodes"
                             + (f" of set {es['name']}" if len(sets) > 1 else "")
-                            + f" (agent={es['agent']} env={es['env']} grader={es['grader']})",
+                            + (
+                                f" (harness {es['harness']})"
+                                if es.get("harness")
+                                else f" (agent={es.get('agent')} env={es.get('env')} grader={es.get('grader')})"
+                            ),
                         )
                         if not started:
                             transition(db, run, RunStatus.running)
@@ -327,6 +330,23 @@ class EvalJob:
             )
             transition(db, run, RunStatus.succeeded)
         return RunStatus.succeeded
+
+    def _fetch_blobs(self, project_id: uuid.UUID, tasks: Path, dest: Path) -> None:
+        """Download every blob:<sha256> the tasks mention, for forge_sdk.blobs.blob_path."""
+        from forge_sdk.blobs import refs_in
+
+        dest.mkdir(exist_ok=True)
+        shas: set[str] = set()
+        for ln in tasks.read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                shas |= refs_in(json.loads(ln))
+        for sha in sorted(shas):
+            if (dest / sha).exists():
+                continue
+            key = f"blobs/{project_id}/{sha}"
+            if not get_storage().exists(key):
+                raise EvalFailed(f"task file blob:{sha[:12]}… was never uploaded (forge blobs upload)")
+            self._download(key, dest / sha)
 
     def _download(self, key: str, dest: Path) -> None:
         get_storage().get_file(key, dest)

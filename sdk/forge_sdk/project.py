@@ -21,7 +21,8 @@ from typing import Any
 
 import yaml
 
-KINDS = ("agents", "environments", "graders", "users")
+KINDS = ("agents", "environments", "graders", "users", "orchestrators")
+HARNESS_PARTS = ("agent", "env", "grader", "user", "orchestrator")
 
 
 class ProjectError(ValueError):
@@ -48,6 +49,12 @@ class ForgeProject:
         if root not in sys.path:
             sys.path.insert(0, root)  # project modules import like normal Python files
         self.entries: dict[str, dict[str, Entry]] = {k: {} for k in KINDS}
+        # A harness bundles the pieces of one task setup by name: {agent, env, grader, user?, orchestrator?}
+        self.harnesses: dict[str, dict[str, str]] = {}
+        for hname, h in (data.get("harnesses") or {}).items():
+            if not isinstance(h, dict) or not all(h.get(k) for k in ("agent", "env", "grader")):
+                raise ProjectError(f"harnesses.{hname}: needs agent, env and grader (user and orchestrator optional)")
+            self.harnesses[hname] = {k: h[k] for k in HARNESS_PARTS if h.get(k)}
         for kind in KINDS:
             for name, spec in (data.get(kind) or {}).items():
                 ref, config = (spec, {}) if isinstance(spec, str) else (spec.get("class"), spec.get("config") or {})
@@ -69,3 +76,14 @@ class ForgeProject:
         except KeyError:
             have = ", ".join(self.entries.get(kind, {})) or "none"
             raise ProjectError(f"no {kind[:-1]} named '{name}' in {self.path.name} (have: {have})") from None
+
+    def harness(self, name: str) -> dict[str, str]:
+        """The component names of a harness; each is checked to exist."""
+        if name not in self.harnesses:
+            have = ", ".join(self.harnesses) or "none"
+            raise ProjectError(f"no harness named '{name}' in {self.path.name} (have: {have})")
+        h = self.harnesses[name]
+        kinds = {"agent": "agents", "env": "environments", "grader": "graders", "user": "users", "orchestrator": "orchestrators"}
+        for part, nm in h.items():
+            self.get(kinds[part], nm)
+        return dict(h)

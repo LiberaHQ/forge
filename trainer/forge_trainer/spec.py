@@ -119,6 +119,7 @@ class GRPOSpec(SFTSpec):
     project_file: str = "forge.yaml"
     env: str = ""
     grader: str = ""
+    harness: str = ""  # instead of env + grader: a harness from forge.yaml
     system_prompt: str = ""
     num_generations: int = 4  # answers per prompt; rewards are compared within each group
     max_completion_length: int = 256

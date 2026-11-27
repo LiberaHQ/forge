@@ -256,3 +256,32 @@ def checkpoints_delete(checkpoint_id: str, yes: Annotated[bool, typer.Option("--
         raise typer.Exit(1)
     client.call("DELETE", f"/v1/checkpoints/{checkpoint_id}")
     rprint("Deleted.")
+
+
+# --- blobs ------------------------------------------------------------------------------
+
+blobs_app = typer.Typer(help="Files your tasks use (refer to them as blob:<sha256>).", no_args_is_help=True)
+
+
+@blobs_app.command("upload")
+def blobs_upload(files: list[Path], project: ProjectOpt = None) -> None:
+    """Upload files once; prints the ref to put in a task (e.g. {"file": "blob:…"})."""
+    import hashlib
+
+    p = resolve_project(project)
+    for f in files:
+        data = f.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        b = client.post(f"/v1/projects/{p['id']}/blobs", {"sha256": sha})
+        if not b["exists"]:
+            client.upload_file(b["upload_url"], f, len(data))
+        rprint(f"{f}  →  [bold]blob:{sha}[/bold]" + ("" if not b["exists"] else "  (already uploaded)"))
+
+
+@blobs_app.command("list")
+def blobs_list(project: ProjectOpt = None) -> None:
+    p = resolve_project(project)
+    t = Table("REF", "SIZE")
+    for b in client.get(f"/v1/projects/{p['id']}/blobs"):
+        t.add_row(b["ref"], f"{b['size'] / 1024:.0f} KB")
+    console.print(t)

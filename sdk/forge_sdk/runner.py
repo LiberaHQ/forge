@@ -10,8 +10,12 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
 from typing import Any
 
-from .base import Agent, Environment, Grader, SimulatedUser
+from .base import Agent, Environment, Grader, Orchestrator, SimulatedUser
 from .trace import Trace
+
+
+class _Done(Exception):
+    """An orchestrator finished the episode."""
 
 
 def _err(where: str, e: BaseException) -> str:
@@ -26,11 +30,17 @@ def run_episode(
     grader: Grader,
     user: SimulatedUser | None = None,
     max_turns: int = 10,
+    orchestrator: Orchestrator | None = None,
 ) -> Trace:
     """Never raises: agent, environment and grader errors end up in trace.error with score 0."""
     trace = Trace(task_id=task_id, task=task)
     t0 = time.time()
+    if "env" in getattr(type(agent), "__annotations__", {}) or hasattr(type(agent), "env"):
+        agent.env = env  # tool-using agents call the environment's tools
     try:
+        if orchestrator is not None:
+            orchestrator.run(task, agent, env, user, trace)
+            raise _Done
         obs = env.reset(task)
         trace.observations.append(obs)
         for _ in range(max_turns):
@@ -45,6 +55,8 @@ def run_episode(
                     break
         else:
             trace.metadata["hit_max_turns"] = True
+    except _Done:
+        pass
     except Exception as e:  # noqa: BLE001 - a broken episode must not stop the eval
         trace.error = _err("episode", e)
     try:
@@ -120,6 +132,7 @@ def run_eval(
     num_samples: int = 1,
     max_retries: int = 0,
     on_error: str = "record",
+    make_orchestrator: Callable[[], Orchestrator] | None = None,
 ) -> EvalResult:
     """Fresh agent/environment/grader per episode, so classes may keep per-episode state.
     An episode that passes episode_timeout seconds scores 0 with a timeout error.
@@ -145,6 +158,7 @@ def run_eval(
                 make_grader(),
                 make_user() if make_user else None,
                 max_turns,
+                make_orchestrator() if make_orchestrator else None,
             )
             t.metadata.update(task=tid, sample=j, attempts=attempt + 1)
             if not t.error:

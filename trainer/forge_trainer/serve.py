@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -50,6 +51,51 @@ class ChatRequest(BaseModel):
     presence_penalty: float = 0.0
     # vLLM-style extra: {"enable_thinking": true} turns Qwen3 reasoning back on
     chat_template_kwargs: dict[str, Any] | None = None
+    # OpenAI tool calling: the model may answer with tool_calls instead of text
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any = None
+
+
+TOOL_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+
+
+def parse_tool_calls(text: str) -> tuple[str, list[dict]]:
+    """Qwen-style <tool_call>{"name": ..., "arguments": {...}}</tool_call> blocks -> OpenAI tool_calls."""
+    calls = []
+    for m in TOOL_CALL.finditer(text):
+        try:
+            obj = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            continue
+        calls.append(
+            {
+                "id": f"call_{uuid.uuid4().hex[:12]}",
+                "type": "function",
+                "function": {"name": obj.get("name", ""), "arguments": json.dumps(obj.get("arguments", {}))},
+            }
+        )
+    return (TOOL_CALL.sub("", text).strip() if calls else text), calls
+
+
+def template_message(m: dict) -> dict:
+    """OpenAI message -> what chat templates expect (tool call arguments as objects, tool results as text)."""
+    out = {"role": m.get("role", "user"), "content": _text(m.get("content"))}
+    if m.get("tool_calls"):
+        out["tool_calls"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": c["function"]["name"],
+                    "arguments": json.loads(c["function"]["arguments"])
+                    if isinstance(c["function"].get("arguments"), str)
+                    else c["function"].get("arguments", {}),
+                },
+            }
+            for c in m["tool_calls"]
+        ]
+    if m.get("tool_call_id"):
+        out["tool_call_id"] = m["tool_call_id"]
+    return out
 
 
 def _text(content: Any) -> str:
@@ -143,9 +189,10 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
         if req.model not in served():
             raise HTTPException(404, f"model '{req.model}' not found; have {served()}")
         model = state["model"]
-        msgs = [{"role": m.get("role", "user"), "content": _text(m.get("content"))} for m in req.messages]
+        msgs = [template_message(m) for m in req.messages]
         kwargs = req.chat_template_kwargs or {}
-        prompt = chat_prompt(tokenizer, msgs, enable_thinking=bool(kwargs.get("enable_thinking", False)))
+        tools = req.tools if req.tool_choice != "none" else None
+        prompt = chat_prompt(tokenizer, msgs, enable_thinking=bool(kwargs.get("enable_thinking", False)), tools=tools)
         enc = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(model.device)
         max_new = req.max_completion_tokens or req.max_tokens or 512
         sample = req.temperature > 0
@@ -178,12 +225,17 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
             new = out[0, prompt_tokens:]
             text = tokenizer.decode(new, skip_special_tokens=True).strip()
             finish = "length" if len(new) >= max_new else "stop"
+            message: dict[str, Any] = {"role": "assistant", "content": text}
+            if tools:
+                text, calls = parse_tool_calls(text)
+                if calls:
+                    message, finish = {"role": "assistant", "content": text or None, "tool_calls": calls}, "tool_calls"
             return {
                 "id": rid,
                 "object": "chat.completion",
                 "created": created,
                 "model": req.model,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}],
+                "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                 "usage": {
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": len(new),

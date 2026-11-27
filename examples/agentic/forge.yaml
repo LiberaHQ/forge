@@ -1,0 +1,12 @@
+name: agentic
+agents:
+  analyst: {class: agentic:AnalystAgent, config: {max_tool_calls: 6, system_prompt: "Use the python tool to compute answers from data.csv. End with the number."}}
+environments:
+  analyst: agentic:Analyst
+graders:
+  number: agentic:NumberGrader
+orchestrators:
+  two-tries: agentic:TwoTries
+harnesses:
+  analyst: {agent: analyst, env: analyst, grader: number}
+  analyst-retry: {agent: analyst, env: analyst, grader: number, orchestrator: two-tries}

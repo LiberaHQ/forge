@@ -37,6 +37,12 @@ class ChatModel:
 
     def chat(self, messages: list[dict[str, Any]], trace: Trace | None = None, **overrides: Any) -> str:
         """Send messages, return the reply text. The call (timing, tokens) is recorded on the trace."""
+        return self.complete(messages, trace, **overrides).get("content") or ""
+
+    def complete(
+        self, messages: list[dict[str, Any]], trace: Trace | None = None, **overrides: Any
+    ) -> dict[str, Any]:
+        """Like chat(), but returns the whole assistant message (content, and tool_calls when tools= is given)."""
         body = {
             "model": self.model,
             "messages": messages,
@@ -55,7 +61,10 @@ class ChatModel:
             usage = data.get("usage") or {}
             call.prompt_tokens = usage.get("prompt_tokens", 0)
             call.completion_tokens = usage.get("completion_tokens", 0)
-            return data["choices"][0]["message"]["content"] or ""
+            msg = data["choices"][0]["message"]
+            return {"role": "assistant", "content": msg.get("content") or "", **(
+                {"tool_calls": msg["tool_calls"]} if msg.get("tool_calls") else {}
+            )}
         except (httpx.HTTPError, KeyError, ValueError) as e:
             call.error = str(e)
             raise ModelError(f"model call failed: {e}") from e

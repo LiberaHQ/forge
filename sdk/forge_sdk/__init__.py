@@ -1,6 +1,6 @@
 """forge SDK: subclass Agent, Environment and Grader (and optionally SimulatedUser) to define an eval."""
 
-from .base import Agent, Environment, Grade, Grader, SimulatedUser
+from .base import Agent, Environment, Grade, Grader, Orchestrator, SimulatedUser
 from .client import Client, ForgeError
 from .model import ChatModel, ModelError
 from .project import ForgeProject, ProjectError
@@ -19,6 +19,7 @@ __all__ = [
     "Grader",
     "ModelCall",
     "ModelError",
+    "Orchestrator",
     "ProjectError",
     "SimulatedUser",
     "Trace",

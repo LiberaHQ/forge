@@ -44,7 +44,8 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
     if body.kind == RunKind.promote:
         raise HTTPException(422, "promote checkpoints with POST /v1/checkpoints/{id}/promote")
     if body.kind == RunKind.grpo:
-        missing = [k for k in ("env", "grader", "bundle", "dataset") if not body.spec.get(k)]
+        need = ("bundle", "dataset") if body.spec.get("harness") else ("env", "grader", "bundle", "dataset")
+        missing = [k for k in need if not body.spec.get(k)]
         if missing:
             raise HTTPException(422, f"GRPO spec needs: {', '.join(missing)} (your grader is the reward)")
     run = Run(project_id=project_id, kind=body.kind, spec=body.spec, cost_estimate_usd=body.cost_estimate_usd)
@@ -96,7 +97,8 @@ def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) 
         raise HTTPException(422, "every eval set needs its own name")
     for s in sets:
         merged = {**spec, **s}
-        missing = [k for k in ("agent", "env", "grader", "dataset", "bundle") if not merged.get(k)]
+        need = ("dataset", "bundle") if merged.get("harness") else ("agent", "env", "grader", "dataset", "bundle")
+        missing = [k for k in need if not merged.get(k)]
         if missing:
             raise HTTPException(422, f"eval spec{' set ' + s['name'] if s.get('name') else ''} needs: {', '.join(missing)}")
         if not db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == merged["dataset"])):

@@ -126,6 +126,9 @@ def main() -> None:
     (out / "spec.json").write_text(spec.to_json())
 
     proj = load_project(spec)
+    if spec.harness:
+        h = proj.harness(spec.harness)
+        spec.env, spec.grader = h["env"], h["grader"]
     env_entry, grader_entry = proj.get("environments", spec.env), proj.get("graders", spec.grader)
     tokenizer = load_tokenizer(spec.model, padding_side="left")
     model = load_base(spec.model, spec.precision, spec.load_in_4bit)

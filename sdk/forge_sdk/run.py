@@ -20,10 +20,12 @@ from .runner import EvalAborted, run_eval
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", required=True)
-    ap.add_argument("--agent", required=True)
-    ap.add_argument("--env", required=True)
-    ap.add_argument("--grader", required=True)
+    ap.add_argument("--harness", help="a harness from forge.yaml (instead of --agent/--env/--grader)")
+    ap.add_argument("--agent")
+    ap.add_argument("--env")
+    ap.add_argument("--grader")
     ap.add_argument("--user")
+    ap.add_argument("--orchestrator")
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--model", required=True)
@@ -42,8 +44,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         proj = ForgeProject(a.project)
+        if a.harness:
+            h = proj.harness(a.harness)
+            a.agent, a.env, a.grader = h["agent"], h["env"], h["grader"]
+            a.user, a.orchestrator = a.user or h.get("user"), a.orchestrator or h.get("orchestrator")
+        if not (a.agent and a.env and a.grader):
+            raise ProjectError("give --harness, or all of --agent, --env and --grader")
         agent, env, grader = proj.get("agents", a.agent), proj.get("environments", a.env), proj.get("graders", a.grader)
         user = proj.get("users", a.user) if a.user else None
+        orch = proj.get("orchestrators", a.orchestrator) if a.orchestrator else None
     except ProjectError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -71,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
                 num_samples=a.num_samples,
                 max_retries=a.max_retries,
                 on_error=a.on_error,
+                make_orchestrator=orch.make if orch else None,
             )
         except EvalAborted as e:
             print(f"error: eval stopped: {e}", file=sys.stderr)

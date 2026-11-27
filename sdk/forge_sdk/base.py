@@ -55,6 +55,25 @@ class Grader(ABC):
     # def grade_group(self, traces: list[Trace], params: dict, grades: list[Grade]) -> list[Grade]: ...
 
 
+class Orchestrator(ABC):
+    """Custom rollout control flow: replaces the default reset -> act -> step loop of an episode.
+    Fill in the trace (messages, observations, metadata); the grader runs afterwards as usual.
+    Example: let two agents debate, retry with feedback, or run a planner then an executor."""
+
+    def __init__(self, **config: Any):
+        self.config = config
+
+    @abstractmethod
+    def run(
+        self,
+        task: dict[str, Any],
+        agent: Agent,
+        env: Environment,
+        user: SimulatedUser | None,
+        trace: Trace,
+    ) -> None: ...
+
+
 class SimulatedUser(ABC):
     def __init__(self, model: ChatModel | None = None, **config: Any):
         self.model = model

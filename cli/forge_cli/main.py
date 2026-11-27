@@ -330,6 +330,7 @@ def train_run(
     agent: Annotated[str | None, typer.Option(help="With --eval-dataset: eval the result with this agent")] = None,
     env: Annotated[str | None, typer.Option(help="With --eval-dataset: environment")] = None,
     grader: Annotated[str | None, typer.Option(help="With --eval-dataset: grader")] = None,
+    harness: Annotated[str | None, typer.Option(help="Harness from forge.yaml (GRPO reward, and the eval)")] = None,
     project_file: Annotated[Path, typer.Option(help="forge.yaml that registers agent/env/grader")] = Path("forge.yaml"),
     teacher_url: Annotated[str | None, typer.Option(help="distill: teacher's OpenAI-compatible base URL")] = None,
     teacher_model: Annotated[str | None, typer.Option(help="distill: teacher model name")] = None,
@@ -374,13 +375,17 @@ def train_run(
             **({"system_prompt": teacher_system} if teacher_system else {}),
         }
     if method == "grpo":
-        if not (env and grader):
-            raise fail("GRPO needs --env and --grader: your grader's score is the reward")
-        reward = eval_spec(p, project_file, agent or "", env, grader, None, train_dataset, need_agent=False)
-        spec.update({k: reward[k] for k in ("env", "grader", "bundle", "project_file")})
+        if not ((env and grader) or harness):
+            raise fail("GRPO needs --harness, or --env and --grader: your grader's score is the reward")
+        reward = eval_spec(
+            p, project_file, agent or "", env or "", grader or "", None, train_dataset, need_agent=False, harness=harness
+        )
+        spec.update({k: reward[k] for k in ("env", "grader", "harness", "bundle", "project_file") if k in reward})
     if eval_dataset:
         spec["eval_dataset"] = eval_dataset
-        if agent and env and grader:
+        if harness:
+            spec["eval"] = eval_spec(p, project_file, "", "", "", None, eval_dataset, harness=harness)
+        elif agent and env and grader:
             spec["eval"] = eval_spec(p, project_file, agent, env, grader, None, eval_dataset)
         elif agent or env or grader:
             raise fail("give all of --agent, --env and --grader to evaluate the trained model")
@@ -500,9 +505,23 @@ def eval_spec(
     dataset: str,
     need_agent: bool = True,
     need_env: bool = True,
+    harness: str | None = None,
 ) -> dict:
     if not project_file.exists():
         raise fail(f"{project_file} not found. Pass --project-file path/to/forge.yaml")
+    if harness:
+        try:
+            ForgeProject(project_file).harness(harness)
+        except ProjectError as e:
+            raise fail(str(e)) from e
+        return {
+            "harness": harness,
+            "dataset": dataset,
+            "bundle": upload_bundle(p, project_file),
+            "project_file": project_file.name,
+        }
+    if not (grader and (env or not need_env) and (agent or not need_agent)):
+        raise fail("give --harness, or --agent, --env and --grader")
     try:  # catch typos before anything is uploaded
         proj = ForgeProject(project_file)
         if need_agent:
@@ -529,10 +548,11 @@ def eval_spec(
 
 @eval_app.command("run")
 def eval_run(
-    agent: Annotated[str, typer.Option()],
-    env: Annotated[str, typer.Option()],
-    grader: Annotated[str, typer.Option()],
     dataset: Annotated[str, typer.Option(help="Dataset name in this project")],
+    harness: Annotated[str | None, typer.Option(help="Harness from forge.yaml (agent + env + grader in one)")] = None,
+    agent: Annotated[str | None, typer.Option()] = None,
+    env: Annotated[str | None, typer.Option()] = None,
+    grader: Annotated[str | None, typer.Option()] = None,
     model: Annotated[str | None, typer.Option(help="Base model, e.g. Qwen/Qwen3-0.6B")] = None,
     checkpoint: Annotated[str | None, typer.Option(help="Checkpoint id to evaluate")] = None,
     run: Annotated[str | None, typer.Option("--run", help="Evaluate this training run's final checkpoint")] = None,
@@ -564,7 +584,7 @@ def eval_run(
         if not stored:
             raise fail(f"run {run} has no finished checkpoint yet")
         checkpoint = stored[-1]["id"]
-    spec = eval_spec(p, project_file, agent, env, grader, user, dataset)
+    spec = eval_spec(p, project_file, agent or "", env or "", grader or "", user, dataset, harness=harness)
     spec.update(concurrency=concurrency, max_tokens=max_tokens, pass_threshold=pass_threshold, secrets=secret or [])
     spec.update(num_samples=num_samples, max_retries=max_retries, on_error=on_error)
     if temperature is not None:
@@ -575,7 +595,8 @@ def eval_run(
         extra = yaml.safe_load(sets.read_text())
         if not isinstance(extra, list):
             raise fail("--sets must be a list of {name, agent, env, grader, dataset}")
-        spec["sets"] = [{"name": "main", "agent": agent, "env": env, "grader": grader, "dataset": dataset}, *extra]
+        first = {"harness": harness} if harness else {"agent": agent, "env": env, "grader": grader}
+        spec["sets"] = [{"name": "main", **first, "dataset": dataset}, *extra]
     if limit:
         spec["limit"] = limit
     if model:
@@ -1280,6 +1301,7 @@ if __name__ == "__main__":  # python -m forge_cli.main: use the imported module 
 
     _app()
 else:
-    from .more import workflow_app  # noqa: E402  (also adds inference update/versions)
+    from .more import blobs_app, workflow_app  # noqa: E402  (also adds inference/train/checkpoint commands)
 
     app.add_typer(workflow_app, name="workflow")
+    app.add_typer(blobs_app, name="blobs")
