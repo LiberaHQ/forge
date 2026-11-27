@@ -199,8 +199,11 @@ def _two_ready_deployments(client, qr, tmp_path, port):
     return h, pid, ids
 
 
-def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upstream):  # noqa: F811
+def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upstream, monkeypatch):  # noqa: F811
+    from forge_api.routers import routing
     from forge_api.routers.routing import _redis
+
+    monkeypatch.setattr(routing.time, "time", lambda: 1_800_000_030.0)  # one fixed minute window
 
     for k in _redis().scan_iter("forge:rl:*"):  # only this app's rate-limit counters, in the test db
         _redis().delete(k)
