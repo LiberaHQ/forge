@@ -201,7 +201,10 @@ class LLMAnnotator(Judge):
             raise ValueError("LLMAnnotator needs config.questions")
         key = os.environ.get(config.get("api_key_env", ""), "") if config.get("api_key_env") else None
         self.model = ChatModel(
-            config["base_url"], config["model"], api_key=key or None, temperature=0.0,
+            config["base_url"],
+            config["model"],
+            api_key=key or None,
+            temperature=0.0,
             max_tokens=int(config.get("max_tokens", 400)),
         )
 
@@ -219,10 +222,17 @@ class LLMAnnotator(Judge):
         return "\n".join(lines)
 
     def annotate(self, trace: Trace, params: dict[str, Any]) -> dict[str, Any]:
-        convo = "\n".join(f"{m['role'].upper()}: {m.get('content') or ''}" for m in trace.messages if m.get("role") != "system")
+        convo = "\n".join(
+            f"{m['role'].upper()}: {m.get('content') or ''}" for m in trace.messages if m.get("role") != "system"
+        )
         keys = ", ".join(q["key"] for q in self.questions)
         reply = self.model.chat(
-            [{"role": "user", "content": ANNOTATE_PROMPT.format(conversation=convo, questions=self._form(), keys=keys)}],
+            [
+                {
+                    "role": "user",
+                    "content": ANNOTATE_PROMPT.format(conversation=convo, questions=self._form(), keys=keys),
+                }
+            ],
             trace,
         )
         m = re.search(r"\{.*\}", reply, re.S)
@@ -263,7 +273,9 @@ class DecisionGrader(Grader):
         self.pass_label = config.get("pass_label", self.labels[0])
 
     def grade(self, trace: Trace, params: dict[str, Any]) -> Grade:
-        convo = "\n".join(f"{m['role'].upper()}: {m.get('content') or ''}" for m in trace.messages if m.get("role") != "system")
+        convo = "\n".join(
+            f"{m['role'].upper()}: {m.get('content') or ''}" for m in trace.messages if m.get("role") != "system"
+        )
         probs, notes = [], []
         for q in self.questions:
             try:

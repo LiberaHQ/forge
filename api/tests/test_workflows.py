@@ -42,7 +42,14 @@ SPEC = {
         {
             "name": "baseline",
             "type": "eval",
-            "spec": {"agent": "a", "env": "e", "grader": "g", "dataset": "wp", "bundle": "b", "model": "Qwen/Qwen3-0.6B"},
+            "spec": {
+                "agent": "a",
+                "env": "e",
+                "grader": "g",
+                "dataset": "wp",
+                "bundle": "b",
+                "model": "Qwen/Qwen3-0.6B",
+            },
         },
         {
             "name": "eval",

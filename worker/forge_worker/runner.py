@@ -27,8 +27,16 @@ from .settings import WorkerSettings
 
 TRAINER_DIR = REPO_ROOT / "trainer"
 SUPPORTED = {
-    RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote, RunKind.grade, RunKind.distill, RunKind.judge,
-    RunKind.pipeline, RunKind.opsd, RunKind.decision,
+    RunKind.sft,
+    RunKind.grpo,
+    RunKind.eval,
+    RunKind.promote,
+    RunKind.grade,
+    RunKind.distill,
+    RunKind.judge,
+    RunKind.pipeline,
+    RunKind.opsd,
+    RunKind.decision,
 }
 SDK_DIR = REPO_ROOT / "sdk" / "forge_sdk"
 
@@ -83,9 +91,24 @@ def claim_next() -> uuid.UUID | None:
 
 # Keys the platform uses itself; never passed to the trainer.
 PLATFORM_KEYS = {
-    "dataset", "datasets", "mixture", "eval_dataset", "output_dir", "eval", "bundle", "project_dir", "teacher",
-    "distilled_from", "from_checkpoint", "from_hf", "secrets", "workflow_id", "eval_checkpoints", "continued_from",
-    "tags", "collection",
+    "dataset",
+    "datasets",
+    "mixture",
+    "eval_dataset",
+    "output_dir",
+    "eval",
+    "bundle",
+    "project_dir",
+    "teacher",
+    "distilled_from",
+    "from_checkpoint",
+    "from_hf",
+    "secrets",
+    "workflow_id",
+    "eval_checkpoints",
+    "continued_from",
+    "tags",
+    "collection",
 }
 
 
@@ -225,7 +248,9 @@ class Runner:
                         raise RunFailed("from_checkpoint must be a stored checkpoint (a finished run's)")
                     src_model = db.get(Run, ck.run_id).spec.get("model")
                     if src_model != pspec.get("model"):
-                        raise RunFailed(f"from_checkpoint was trained on {src_model}, this run uses {pspec.get('model')}")
+                        raise RunFailed(
+                            f"from_checkpoint was trained on {src_model}, this run uses {pspec.get('model')}"
+                        )
                     init_prefix = ck.r2_prefix
                     spec["init_adapter"] = f"runs/{rid}/init_adapter"
                 elif pspec.get("from_hf"):
@@ -286,10 +311,16 @@ class Runner:
                 pid = self.p.start(module, ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
                 run.gpu_pid = pid  # so a stop reaches the GPU even if this worker dies
                 db.commit()
-                log(db, run, f"training started (pid {pid}, {what})" + (
-                    f", warm start from {pspec.get('from_checkpoint') or pspec.get('from_hf')}"
-                    if spec.get("init_adapter") else ""
-                ))
+                log(
+                    db,
+                    run,
+                    f"training started (pid {pid}, {what})"
+                    + (
+                        f", warm start from {pspec.get('from_checkpoint') or pspec.get('from_hf')}"
+                        if spec.get("init_adapter")
+                        else ""
+                    ),
+                )
                 transition(db, run, RunStatus.running)
 
             return self._watch(rid, pid, out_rel, "reward" if kind == RunKind.grpo else "loss")
@@ -455,7 +486,9 @@ class Runner:
             self._queue_followup_eval(db, run, ck)
             if run.spec.get("eval") and run.spec.get("eval_checkpoints", True):
                 for step_ck in db.scalars(
-                    select(Checkpoint).where(Checkpoint.run_id == rid, Checkpoint.step.in_(kept), Checkpoint.id != ck.id)
+                    select(Checkpoint).where(
+                        Checkpoint.run_id == rid, Checkpoint.step.in_(kept), Checkpoint.id != ck.id
+                    )
                 ):
                     self._queue_followup_eval(db, run, step_ck)
         return RunStatus.succeeded

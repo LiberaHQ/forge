@@ -350,13 +350,16 @@ def train_run(
         int | None, typer.Option(help="Keep N step checkpoints (each is stored and, with an eval, evaluated)")
     ] = None,
     tensorboard: Annotated[bool, typer.Option("--tensorboard", help="Also write TensorBoard logs")] = False,
-    secret: Annotated[list[str] | None, typer.Option("--secret", help="Project secret for the trainer, e.g. HF_TOKEN")] = None,
+    secret: Annotated[
+        list[str] | None, typer.Option("--secret", help="Project secret for the trainer, e.g. HF_TOKEN")
+    ] = None,
     hinter: Annotated[str | None, typer.Option(help="opsd: hinter from forge.yaml (else each row's 'hint')")] = None,
     opsd_mode: Annotated[str, typer.Option(help="opsd: online or offline")] = "online",
     labels: Annotated[str | None, typer.Option(help="decision: comma-separated labels, e.g. yes,no")] = None,
     project: ProjectOpt = None,
 ) -> None:
-    """Queue a training run (sft, grpo, distill, opsd or decision). With --eval-dataset and --agent/--env/--grader, the final
+    """Queue a training run (sft, grpo, distill, opsd or decision).
+    With --eval-dataset and --agent/--env/--grader, the final
     checkpoint is evaluated."""
     if method not in ("sft", "grpo", "distill", "opsd", "decision"):
         raise fail("--method must be sft, grpo, distill, opsd or decision")
@@ -381,7 +384,15 @@ def train_run(
         if not ((env and grader) or harness):
             raise fail("GRPO needs --harness, or --env and --grader: your grader's score is the reward")
         reward = eval_spec(
-            p, project_file, agent or "", env or "", grader or "", None, train_dataset, need_agent=False, harness=harness
+            p,
+            project_file,
+            agent or "",
+            env or "",
+            grader or "",
+            None,
+            train_dataset,
+            need_agent=False,
+            harness=harness,
         )
         spec.update({k: reward[k] for k in ("env", "grader", "harness", "bundle", "project_file") if k in reward})
     if eval_dataset:
@@ -586,7 +597,9 @@ def eval_run(
         list[str] | None, typer.Option("--secret", help="Project secret your code may read (e.g. a judge key)")
     ] = None,
     num_samples: Annotated[int, typer.Option(help="Answers per task (reports pass@k)")] = 1,
-    temperature: Annotated[float | None, typer.Option(help="Sampling temperature (default 0, or 0.7 with samples)")] = None,
+    temperature: Annotated[
+        float | None, typer.Option(help="Sampling temperature (default 0, or 0.7 with samples)")
+    ] = None,
     max_retries: Annotated[int, typer.Option(help="Rerun an episode that errored, up to N times")] = 2,
     on_error: Annotated[str, typer.Option(help="record (keep going) or raise (stop at the first error)")] = "record",
     sets: Annotated[

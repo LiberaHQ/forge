@@ -48,12 +48,19 @@ def execute_pipeline(rid: uuid.UUID, timeout: float = 3600) -> RunStatus:
             out = tmp / "rows.jsonl"
             p = subprocess.run(
                 [
-                    sys.executable, "-m", "forge_sdk.pipeline",
-                    "--project", str(code / spec.get("project_file", "forge.yaml")),
-                    "--pipeline", spec["pipeline"],
-                    "--inputs", str(ins),
-                    "--params", json.dumps(spec.get("params") or {}),
-                    "--out", str(out),
+                    sys.executable,
+                    "-m",
+                    "forge_sdk.pipeline",
+                    "--project",
+                    str(code / spec.get("project_file", "forge.yaml")),
+                    "--pipeline",
+                    spec["pipeline"],
+                    "--inputs",
+                    str(ins),
+                    "--params",
+                    json.dumps(spec.get("params") or {}),
+                    "--out",
+                    str(out),
                 ],
                 cwd=code,
                 env={**clean_env(tmp), **secret_env(project_id, spec.get("secrets", []))},
@@ -73,10 +80,14 @@ def execute_pipeline(rid: uuid.UUID, timeout: float = 3600) -> RunStatus:
             except BadLine as e:
                 raise EvalFailed(f"pipeline output is not a valid dataset: {e}") from e
             with SessionLocal() as db:
-                existing = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == spec["output"]))
+                existing = db.scalar(
+                    select(Dataset).where(Dataset.project_id == project_id, Dataset.name == spec["output"])
+                )
                 if existing is not None and not spec.get("overwrite"):
                     raise EvalFailed(f"dataset '{spec['output']}' already exists (set overwrite)")
-                d = existing or Dataset(project_id=project_id, name=spec["output"], kind=DatasetKind(spec.get("output_kind", "train")))
+                d = existing or Dataset(
+                    project_id=project_id, name=spec["output"], kind=DatasetKind(spec.get("output_kind", "train"))
+                )
                 if existing is None:
                     db.add(d)
                     try:

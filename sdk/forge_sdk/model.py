@@ -39,9 +39,7 @@ class ChatModel:
         """Send messages, return the reply text. The call (timing, tokens) is recorded on the trace."""
         return self.complete(messages, trace, **overrides).get("content") or ""
 
-    def complete(
-        self, messages: list[dict[str, Any]], trace: Trace | None = None, **overrides: Any
-    ) -> dict[str, Any]:
+    def complete(self, messages: list[dict[str, Any]], trace: Trace | None = None, **overrides: Any) -> dict[str, Any]:
         """Like chat(), but returns the whole assistant message (content, and tool_calls when tools= is given)."""
         body = {
             "model": self.model,
@@ -62,9 +60,11 @@ class ChatModel:
             call.prompt_tokens = usage.get("prompt_tokens", 0)
             call.completion_tokens = usage.get("completion_tokens", 0)
             msg = data["choices"][0]["message"]
-            return {"role": "assistant", "content": msg.get("content") or "", **(
-                {"tool_calls": msg["tool_calls"]} if msg.get("tool_calls") else {}
-            )}
+            return {
+                "role": "assistant",
+                "content": msg.get("content") or "",
+                **({"tool_calls": msg["tool_calls"]} if msg.get("tool_calls") else {}),
+            }
         except (httpx.HTTPError, KeyError, ValueError) as e:
             call.error = str(e)
             raise ModelError(f"model call failed: {e}") from e
@@ -75,7 +75,6 @@ class ChatModel:
             call.seconds = round(time.time() - t0, 3)
             if trace is not None:
                 trace.model_calls.append(call)
-
 
     def decide(self, text: str | None = None, labels: list[str] | None = None, messages: list | None = None) -> dict:
         """Call a decision model (POST /decide): returns {"label", "probs"}."""

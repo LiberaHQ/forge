@@ -213,8 +213,12 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
             ids = label_token_ids(tokenizer, labels)
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
-        msgs = decision_messages(text, labels, req.instructions if req.instructions is not None else meta.get("instructions", ""))
-        enc = tokenizer(chat_prompt(tokenizer, msgs), return_tensors="pt", add_special_tokens=False).to(state["model"].device)
+        msgs = decision_messages(
+            text, labels, req.instructions if req.instructions is not None else meta.get("instructions", "")
+        )
+        enc = tokenizer(chat_prompt(tokenizer, msgs), return_tensors="pt", add_special_tokens=False).to(
+            state["model"].device
+        )
         model = state["model"]
         with lock:
             ctx = nullcontext()

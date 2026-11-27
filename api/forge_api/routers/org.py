@@ -73,7 +73,9 @@ def _coll_out(db: Session, c: Collection) -> dict:
 
 
 @router.post("/projects/{project_id}/collections", status_code=201)
-def create_collection(project_id: uuid.UUID, body: CollectionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create_collection(
+    project_id: uuid.UUID, body: CollectionIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
     project_for(db, user, project_id)
     c = Collection(project_id=project_id, name=body.name, description=body.description, items=[])
     db.add(c)
@@ -109,7 +111,13 @@ def add_item(collection_id: uuid.UUID, body: ItemIn, user: User = Depends(curren
 
 
 @router.delete("/collections/{collection_id}/items/{kind}/{item_id}")
-def remove_item(collection_id: uuid.UUID, kind: str, item_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def remove_item(
+    collection_id: uuid.UUID,
+    kind: str,
+    item_id: uuid.UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     c = _coll(db, user, collection_id)
     c.items = [i for i in c.items or [] if not (i["kind"] == kind and i["id"] == str(item_id))]
     db.commit()
@@ -149,18 +157,27 @@ def _ver_out(v: ProjectVersion, url: bool = False) -> dict:
 
 
 @router.post("/projects/{project_id}/versions", status_code=201)
-def push_version(project_id: uuid.UUID, body: VersionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def push_version(
+    project_id: uuid.UUID, body: VersionIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
     """Record an uploaded code bundle as the project's next version (the same code twice is one version)."""
     project_for(db, user, project_id)
     if not body.bundle.startswith(f"bundles/{project_id}/") or not get_storage().exists(body.bundle):
         raise HTTPException(422, "upload the bundle first (POST /v1/projects/{id}/bundles)")
-    same = db.scalar(select(ProjectVersion).where(ProjectVersion.project_id == project_id, ProjectVersion.sha256 == body.sha256))
+    same = db.scalar(
+        select(ProjectVersion).where(ProjectVersion.project_id == project_id, ProjectVersion.sha256 == body.sha256)
+    )
     if same is not None:
         return _ver_out(same)
     n = (db.scalar(select(func.max(ProjectVersion.version)).where(ProjectVersion.project_id == project_id)) or 0) + 1
     v = ProjectVersion(
-        project_id=project_id, version=n, bundle=body.bundle, sha256=body.sha256, message=body.message,
-        components=body.components, created_by=user.email,
+        project_id=project_id,
+        version=n,
+        bundle=body.bundle,
+        sha256=body.sha256,
+        message=body.message,
+        components=body.components,
+        created_by=user.email,
     )
     db.add(v)
     db.commit()
@@ -170,14 +187,18 @@ def push_version(project_id: uuid.UUID, body: VersionIn, user: User = Depends(cu
 @router.get("/projects/{project_id}/versions")
 def list_versions(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project_for(db, user, project_id)
-    rows = db.scalars(select(ProjectVersion).where(ProjectVersion.project_id == project_id).order_by(ProjectVersion.version.desc()))
+    rows = db.scalars(
+        select(ProjectVersion).where(ProjectVersion.project_id == project_id).order_by(ProjectVersion.version.desc())
+    )
     return [_ver_out(v) for v in rows]
 
 
 @router.get("/projects/{project_id}/versions/{version}")
 def get_version(project_id: uuid.UUID, version: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project_for(db, user, project_id)
-    v = db.scalar(select(ProjectVersion).where(ProjectVersion.project_id == project_id, ProjectVersion.version == version))
+    v = db.scalar(
+        select(ProjectVersion).where(ProjectVersion.project_id == project_id, ProjectVersion.version == version)
+    )
     if v is None:
         raise HTTPException(404, "version not found")
     runs = [
@@ -241,7 +262,9 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
     """GPU cost estimates of runs (by project, kind and day) and hosted-inference usage, for the last N days."""
     since = datetime.now(UTC) - timedelta(days=max(1, min(days, 366)))
     rows = db.execute(
-        select(Run, Project.name).join(Project, Project.id == Run.project_id).where(Project.org_id == user.org_id, Run.created_at >= since)
+        select(Run, Project.name)
+        .join(Project, Project.id == Run.project_id)
+        .where(Project.org_id == user.org_id, Run.created_at >= since)
     ).all()
     by_project: dict[str, float] = defaultdict(float)
     by_kind: dict[str, float] = defaultdict(float)
@@ -255,8 +278,14 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
         if r.started_at and r.finished_at:
             gpu_minutes += (r.finished_at - r.started_at).total_seconds() / 60
     usage = db.execute(
-        select(Deployment.name, Project.name, func.sum(DeploymentUsage.requests), func.sum(DeploymentUsage.prompt_tokens),
-               func.sum(DeploymentUsage.completion_tokens), func.sum(DeploymentUsage.errors))
+        select(
+            Deployment.name,
+            Project.name,
+            func.sum(DeploymentUsage.requests),
+            func.sum(DeploymentUsage.prompt_tokens),
+            func.sum(DeploymentUsage.completion_tokens),
+            func.sum(DeploymentUsage.errors),
+        )
         .join(Deployment, Deployment.id == DeploymentUsage.deployment_id)
         .join(Project, Project.id == Deployment.project_id)
         .where(Project.org_id == user.org_id, DeploymentUsage.day >= since.date())
@@ -275,8 +304,18 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
             "count": len(rows),
         },
         "inference": [
-            {"model": f"{p}/{d}", "requests": int(req or 0), "prompt_tokens": int(pt or 0), "completion_tokens": int(ct or 0), "errors": int(e or 0)}
+            {
+                "model": f"{p}/{d}",
+                "requests": int(req or 0),
+                "prompt_tokens": int(pt or 0),
+                "completion_tokens": int(ct or 0),
+                "errors": int(e or 0),
+            }
             for d, p, req, pt, ct, e in usage
         ],
-        "month": {"spent_usd": round(spent, 4), "budget_usd": budget, "left_usd": round(budget - spent, 4) if budget else None},
+        "month": {
+            "spent_usd": round(spent, 4),
+            "budget_usd": budget,
+            "left_usd": round(budget - spent, 4) if budget else None,
+        },
     }

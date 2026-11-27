@@ -128,7 +128,9 @@ def online(spec: OPSDSpec, model, tok, rows: list[dict], hinter, out: Path) -> d
         scaler.step(opt)
         scaler.update()
         losses.append(step_loss / spec.grad_accum_steps)
-        log_row(out / "metrics.jsonl", {"step": step + 1, "loss": losses[-1], "learning_rate": opt.param_groups[0]["lr"]})
+        log_row(
+            out / "metrics.jsonl", {"step": step + 1, "loss": losses[-1], "learning_rate": opt.param_groups[0]["lr"]}
+        )
         print(f"step {step + 1}/{total} reverse-KL {losses[-1]:.4f}", flush=True)
         if spec.save_steps and (step + 1) % spec.save_steps == 0 and step + 1 < total:
             ck = out / "trainer_state" / f"checkpoint-{step + 1}"
@@ -163,7 +165,11 @@ def offline(spec: OPSDSpec, model, tok, rows: list[dict], hinter, grader, out: P
             if grader is not None:
                 from forge_sdk import Trace
 
-                tr = Trace(task_id=str(row.get("id", n)), task=row, messages=[{"role": "user", "content": q}, {"role": "assistant", "content": text}])
+                tr = Trace(
+                    task_id=str(row.get("id", n)),
+                    task=row,
+                    messages=[{"role": "user", "content": q}, {"role": "assistant", "content": text}],
+                )
                 try:
                     if float(grader.grade(tr, {**row, **(row.get("grader_params") or {})}).score) < spec.pass_threshold:
                         continue
@@ -198,7 +204,9 @@ def offline(spec: OPSDSpec, model, tok, rows: list[dict], hinter, grader, out: P
     from .sft import JsonlMetrics
 
     metrics = JsonlMetrics(out / "metrics.jsonl", append=True)
-    trainer = SFTTrainer(model=model, args=cfg, train_dataset=Dataset.from_list(kept), processing_class=tok, callbacks=[metrics])
+    trainer = SFTTrainer(
+        model=model, args=cfg, train_dataset=Dataset.from_list(kept), processing_class=tok, callbacks=[metrics]
+    )
     for p in trainer.model.parameters():
         if p.requires_grad and p.dtype != torch.float32:
             p.data = p.data.float()
@@ -240,7 +248,11 @@ def main() -> None:
     print(f"OPSD ({spec.mode}) on {len(rows)} prompts" + (f", {missing} without a hint" if missing else ""), flush=True)
 
     t0 = time.time()
-    info = online(spec, model, tok, rows, hinter, out) if spec.mode == "online" else offline(spec, model, tok, rows, hinter, grader, out)
+    info = (
+        online(spec, model, tok, rows, hinter, out)
+        if spec.mode == "online"
+        else offline(spec, model, tok, rows, hinter, grader, out)
+    )
     model.save_pretrained(out / "adapter")
     tok.save_pretrained(out / "adapter")
     summary = {

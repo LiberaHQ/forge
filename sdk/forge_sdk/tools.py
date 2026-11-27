@@ -103,7 +103,13 @@ def call_tool(env: Environment, name: str, arguments: dict | str, trace: Trace |
         text, error, args = f"error: {e.__class__.__name__}: {e}", str(e), arguments
     if trace is not None:
         trace.metadata.setdefault("tool_calls", []).append(
-            {"name": name, "arguments": args, "result": text[:2000], "error": error, "seconds": round(time.time() - t0, 3)}
+            {
+                "name": name,
+                "arguments": args,
+                "result": text[:2000],
+                "error": error,
+                "seconds": round(time.time() - t0, 3),
+            }
         )
     return text
 

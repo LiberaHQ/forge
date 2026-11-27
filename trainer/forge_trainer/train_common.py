@@ -45,7 +45,9 @@ def add_adapter(model, spec):
 
 def schedule_args(spec) -> dict:
     """TrainingArguments for the learning-rate schedule, weight decay, checkpoints and logging."""
-    name = {"constant": "constant_with_warmup", "inverse_sqrt": "inverse_sqrt"}.get(spec.lr_scheduler, spec.lr_scheduler)
+    name = {"constant": "constant_with_warmup", "inverse_sqrt": "inverse_sqrt"}.get(
+        spec.lr_scheduler, spec.lr_scheduler
+    )
     kw: dict = {"lr_scheduler_type": name, "weight_decay": spec.weight_decay}
     if spec.lr_scheduler == "cosine" and spec.min_lr_ratio > 0:
         kw.update(lr_scheduler_type="cosine_with_min_lr", lr_scheduler_kwargs={"min_lr_rate": spec.min_lr_ratio})

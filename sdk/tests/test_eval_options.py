@@ -59,7 +59,9 @@ def test_retries_and_on_error():
 
 
 def _trace(text):
-    return Trace(task_id="t", task={}, messages=[{"role": "user", "content": "?"}, {"role": "assistant", "content": text}])
+    return Trace(
+        task_id="t", task={}, messages=[{"role": "user", "content": "?"}, {"role": "assistant", "content": text}]
+    )
 
 
 def test_length_penalty_graders():

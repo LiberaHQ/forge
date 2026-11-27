@@ -108,20 +108,30 @@ class Decision(BaseModel):
 
 @router.post("/workflows/{workflow_id}/approve", response_model=WorkflowOut)
 def approve(
-    workflow_id: uuid.UUID, body: Decision | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)
+    workflow_id: uuid.UUID,
+    body: Decision | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
     try:
-        return _wf_out(engine.decide(db, workflow_for(db, user, workflow_id), True, user.email, (body or Decision()).note))
+        return _wf_out(
+            engine.decide(db, workflow_for(db, user, workflow_id), True, user.email, (body or Decision()).note)
+        )
     except engine.WorkflowError as e:
         raise HTTPException(409, str(e)) from e
 
 
 @router.post("/workflows/{workflow_id}/reject", response_model=WorkflowOut)
 def reject(
-    workflow_id: uuid.UUID, body: Decision | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)
+    workflow_id: uuid.UUID,
+    body: Decision | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ):
     try:
-        return _wf_out(engine.decide(db, workflow_for(db, user, workflow_id), False, user.email, (body or Decision()).note))
+        return _wf_out(
+            engine.decide(db, workflow_for(db, user, workflow_id), False, user.email, (body or Decision()).note)
+        )
     except engine.WorkflowError as e:
         raise HTTPException(409, str(e)) from e
 
@@ -230,4 +240,3 @@ def rename_deployment(
         d.tags = body.tags
     db.commit()
     return _out(db, d)
-

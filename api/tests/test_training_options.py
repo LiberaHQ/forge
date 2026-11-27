@@ -31,12 +31,19 @@ def test_mixtures(client, make_user):
 
     h, pid = _setup(client, make_user)
     pid = uuid.UUID(pid)
-    rows, desc = mixture_rows(pid, {"datasets": [{"name": "a", "num_tasks": 2}, {"name": "b", "num_tasks": 5}], "shuffle": False})
+    rows, desc = mixture_rows(
+        pid, {"datasets": [{"name": "a", "num_tasks": 2}, {"name": "b", "num_tasks": 5}], "shuffle": False}
+    )
     tags = [json.loads(r)["messages"][0]["content"] for r in rows]
     assert tags == ["a0", "a1", "b0", "b1", "b0", "b1", "b0"]  # curriculum order; b restarts when it runs out
     assert "2 of a" in desc and "5 of b" in desc
     rows, _ = mixture_rows(
-        pid, {"datasets": [{"name": "a", "weight": 3}, {"name": "b", "weight": 1}], "mixture": "proportional", "mixture_total": 8}
+        pid,
+        {
+            "datasets": [{"name": "a", "weight": 3}, {"name": "b", "weight": 1}],
+            "mixture": "proportional",
+            "mixture_total": 8,
+        },
     )
     tags = [json.loads(r)["messages"][0]["content"] for r in rows]
     assert sum(t.startswith("a") for t in tags) == 6 and sum(t.startswith("b") for t in tags) == 2
@@ -127,9 +134,13 @@ def test_files_download_and_checkpoint_delete(client, make_user, tmp_path):
         c = s.get(Checkpoint, ck["id"])
         c.promotion_status, c.promoted_prefix = "available", c.r2_prefix
         s.commit()
-    dep = client.post(f"/v1/projects/{pid}/deployments", json={"name": "d", "checkpoint_id": ck["id"]}, headers=h).json()
+    dep = client.post(
+        f"/v1/projects/{pid}/deployments", json={"name": "d", "checkpoint_id": ck["id"]}, headers=h
+    ).json()
     assert client.delete(f"/v1/checkpoints/{ck['id']}", headers=h).status_code == 409
     client.delete(f"/v1/deployments/{dep['id']}", headers=h)
     assert client.delete(f"/v1/checkpoints/{ck['id']}", headers=h).status_code == 204
     assert client.get(f"/v1/checkpoints/{ck['id']}", headers=h).status_code == 404
-    assert not any(f["path"].startswith("adapter/") for f in client.get(f"/v1/runs/{run['id']}/files", headers=h).json())
+    assert not any(
+        f["path"].startswith("adapter/") for f in client.get(f"/v1/runs/{run['id']}/files", headers=h).json()
+    )

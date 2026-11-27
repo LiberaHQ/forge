@@ -102,22 +102,40 @@ def sse(message: dict[str, Any]) -> str:
     out = [ev("message_start", {"type": "message_start", "message": head})]
     for i, block in enumerate(message["content"]):
         if block["type"] == "text":
-            out.append(ev("content_block_start", {"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}}))
-            out.append(ev("content_block_delta", {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": block["text"]}}))
+            out.append(
+                ev(
+                    "content_block_start",
+                    {"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}},
+                )
+            )
+            out.append(
+                ev(
+                    "content_block_delta",
+                    {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": block["text"]}},
+                )
+            )
         else:
             start = {**block, "input": {}}
             out.append(ev("content_block_start", {"type": "content_block_start", "index": i, "content_block": start}))
             out.append(
                 ev(
                     "content_block_delta",
-                    {"type": "content_block_delta", "index": i, "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}},
+                    {
+                        "type": "content_block_delta",
+                        "index": i,
+                        "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])},
+                    },
                 )
             )
         out.append(ev("content_block_stop", {"type": "content_block_stop", "index": i}))
     out.append(
         ev(
             "message_delta",
-            {"type": "message_delta", "delta": {"stop_reason": message["stop_reason"], "stop_sequence": None}, "usage": {"output_tokens": message["usage"]["output_tokens"]}},
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": message["stop_reason"], "stop_sequence": None},
+                "usage": {"output_tokens": message["usage"]["output_tokens"]},
+            },
         )
     )
     out.append(ev("message_stop", {"type": "message_stop"}))

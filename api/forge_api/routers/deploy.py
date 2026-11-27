@@ -38,8 +38,8 @@ from ..models import (
     adapter_name,
 )
 from ..schemas import CheckpointOut, RunOut
-from ..storage import get_storage
 from ..security import current_user
+from ..storage import get_storage
 from .deps import project_for, run_for
 from .routing import pick, rate_limited
 
@@ -83,7 +83,9 @@ def delete_checkpoint(checkpoint_id: uuid.UUID, user: User = Depends(current_use
         select(DeploymentVersion).where(DeploymentVersion.checkpoint_id == ck.id)
     )
     if used is not None:
-        raise HTTPException(409, "a deployment uses this checkpoint (or an earlier version of one does); delete that first")
+        raise HTTPException(
+            409, "a deployment uses this checkpoint (or an earlier version of one does); delete that first"
+        )
     st = get_storage()
     for prefix in filter(None, (ck.r2_prefix if ck.r2_prefix.startswith("runs/") else None, ck.promoted_prefix)):
         for key, _ in st.list_keys(f"{prefix}/"):
@@ -328,7 +330,9 @@ async def _decide_label(db: Session, dm: Deployment, messages: list[dict]) -> st
     if node is None:
         return None
     try:
-        out = await _decide(node.url, {"model": adapter_name(dm.id, dm.live_version or dm.version), "messages": messages})
+        out = await _decide(
+            node.url, {"model": adapter_name(dm.id, dm.live_version or dm.version), "messages": messages}
+        )
     except (HTTPException, httpx.HTTPError, ValueError):
         return None
     record_usage(dm.id, out.get("usage", {}).get("prompt_tokens", 0), 0)
@@ -389,14 +393,20 @@ async def gateway_messages(request: Request, user: User = Depends(current_user),
     try:
         body: dict[str, Any] = await request.json()
     except ValueError:
-        return JSONResponse({"type": "error", "error": {"type": "invalid_request_error", "message": "body must be JSON"}}, 400)
+        return JSONResponse(
+            {"type": "error", "error": {"type": "invalid_request_error", "message": "body must be JSON"}}, 400
+        )
     oai = to_openai(body)
     resp = await chat_core({**oai, "stream": False}, request.headers, user, db)
     payload = json.loads(bytes(resp.body)) if hasattr(resp, "body") else {}
     if resp.status_code >= 400:
         msg = (payload.get("error") or {}).get("message", "request failed")
-        kind = {401: "authentication_error", 404: "not_found_error", 429: "rate_limit_error"}.get(resp.status_code, "api_error")
-        return JSONResponse({"type": "error", "error": {"type": kind, "message": msg}}, resp.status_code, headers=dict(resp.headers))
+        kind = {401: "authentication_error", 404: "not_found_error", 429: "rate_limit_error"}.get(
+            resp.status_code, "api_error"
+        )
+        return JSONResponse(
+            {"type": "error", "error": {"type": kind, "message": msg}}, resp.status_code, headers=dict(resp.headers)
+        )
     message = from_openai(payload, body.get("model", ""))
     keep = {k: v for k, v in resp.headers.items() if k.lower().startswith("x-forge") or k.lower() == "retry-after"}
     if body.get("stream"):

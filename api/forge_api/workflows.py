@@ -193,7 +193,11 @@ def _start_run(db: Session, wf: Workflow, st: dict) -> Run:
 
         want = spec["bundle"].split(":", 1)[1]
         q = select(ProjectVersion).where(ProjectVersion.project_id == wf.project_id)
-        q = q.order_by(ProjectVersion.version.desc()) if want == "latest" else q.where(ProjectVersion.version == int(want))
+        q = (
+            q.order_by(ProjectVersion.version.desc())
+            if want == "latest"
+            else q.where(ProjectVersion.version == int(want))
+        )
         v = db.scalars(q).first()
         if v is None:
             raise WorkflowError(f"step '{st['name']}': no pushed code version {want} (forge project push)")

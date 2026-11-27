@@ -15,7 +15,9 @@ from . import client
 from .client import fail
 from .main import ProjectOpt, ago, console, inference_app, resolve_deployment, resolve_project, status, upload_bundle
 
-workflow_app = typer.Typer(help="Workflows: train → eval → gate → approve → deploy, as one command.", no_args_is_help=True)
+workflow_app = typer.Typer(
+    help="Workflows: train → eval → gate → approve → deploy, as one command.", no_args_is_help=True
+)
 
 NEEDS_BUNDLE = {"eval", "grade", "grpo", "opsd", "pipeline"}
 WF_ACTIVE = {"running", "waiting"}
@@ -43,7 +45,7 @@ def load_spec(path: Path) -> dict:
 
 def show(w: dict) -> None:
     rprint(f"[bold]{w['name']}[/bold] {status(w['status'])}  [dim]{w['id']}[/dim]")
-    for i, st in enumerate(w["steps"]):
+    for st in w["steps"]:
         s = w["state"].get(st["name"], {})
         mark = {"succeeded": "[green]✓[/]", "failed": "[red]✗[/]", "running": "[blue]…[/]", "waiting": "[yellow]?[/]"}
         line = f"  {mark.get(s.get('status'), '[dim]○[/]')} {st['name']} [dim]({st['type']})[/dim]"
@@ -69,7 +71,9 @@ def workflow_run(
     """Start a workflow from a YAML file. Steps that run your code get the bundle next to forge.yaml."""
     p = resolve_project(project)
     spec = load_spec(file)
-    need = [s for s in spec.get("steps", []) if s.get("type") in NEEDS_BUNDLE and not (s.get("spec") or {}).get("bundle")]
+    need = [
+        s for s in spec.get("steps", []) if s.get("type") in NEEDS_BUNDLE and not (s.get("spec") or {}).get("bundle")
+    ]
     if need:
         pf = project_file if project_file.exists() else file.parent / "forge.yaml"
         if not pf.exists():
@@ -214,7 +218,9 @@ def _download(files: list[dict], dest: Path) -> int:
 def train_continue(
     run_id: str,
     steps: Annotated[int, typer.Option(help="How many more steps")],
-    checkpoint_id: Annotated[str | None, typer.Option(help="Start from this checkpoint (default: the final one)")] = None,
+    checkpoint_id: Annotated[
+        str | None, typer.Option(help="Start from this checkpoint (default: the final one)")
+    ] = None,
     project: ProjectOpt = None,
 ) -> None:
     """Train a finished run for more steps (a new run, warm-started from its checkpoint, same settings)."""
@@ -322,7 +328,9 @@ def judge_run(
         },
     }
     r = client.post(f"/v1/projects/{p['id']}/runs", body)
-    rprint(f"Queued judge run [bold]{r['id'][:8]}[/bold] on eval {src['id'][:8]}. Results: forge judge show {r['id'][:8]}")
+    rprint(
+        f"Queued judge run [bold]{r['id'][:8]}[/bold] on eval {src['id'][:8]}. Results: forge judge show {r['id'][:8]}"
+    )
 
 
 @judge_app.command("show")
@@ -472,7 +480,10 @@ def pipelines_run(
         "project_file": project_file.name,
     }
     r = client.post(f"/v1/projects/{p['id']}/runs", {"kind": "pipeline", "spec": spec})
-    rprint(f"Queued pipeline run [bold]{r['id'][:8]}[/bold] → dataset {output}. Follow it with: forge eval logs {r['id'][:8]} -f")
+    rprint(
+        f"Queued pipeline run [bold]{r['id'][:8]}[/bold] → dataset {output}. "
+        f"Follow it with: forge eval logs {r['id'][:8]} -f"
+    )
 
 
 @collections_app.command("create")
@@ -512,7 +523,13 @@ def collections_show(name: str, project: ProjectOpt = None) -> None:
     t = Table("KIND", "ITEM", "STATUS", "RESULT", "NOTE")
     for it in c["items"]:
         res = it.get("result") or {}
-        t.add_row(it["kind"], it["label"], it.get("status") or "", f"{res['mean_score']:.3f}" if "mean_score" in res else "", it["note"])
+        t.add_row(
+            it["kind"],
+            it["label"],
+            it.get("status") or "",
+            f"{res['mean_score']:.3f}" if "mean_score" in res else "",
+            it["note"],
+        )
     console.print(t)
 
 
@@ -541,7 +558,9 @@ def project_push(
     _, sha, _ = make_bundle(project_file.resolve().parent)
     data = _yaml.safe_load(project_file.read_text()) or {}
     comps = {k: sorted(v) for k, v in data.items() if isinstance(v, dict) and k != "config"}
-    v = client.post(f"/v1/projects/{p['id']}/versions", {"bundle": key, "sha256": sha, "message": message, "components": comps})
+    v = client.post(
+        f"/v1/projects/{p['id']}/versions", {"bundle": key, "sha256": sha, "message": message, "components": comps}
+    )
     rprint(f"{p['name']} version [bold]{v['version']}[/bold] ({sha[:12]})")
 
 
@@ -616,7 +635,10 @@ billing_app = typer.Typer(help="What runs cost and how much inference you used."
 def billing_show(days: int = 30) -> None:
     b = client.get("/v1/billing", params={"days": days})
     r = b["runs"]
-    rprint(f"[bold]Last {days} days:[/bold] ${r['total_usd']:.2f} over {r['count']} runs, {r['gpu_minutes']:.0f} GPU minutes")
+    rprint(
+        f"[bold]Last {days} days:[/bold] ${r['total_usd']:.2f} over {r['count']} runs, "
+        f"{r['gpu_minutes']:.0f} GPU minutes"
+    )
     for k, v in r["by_project"].items():
         rprint(f"  {k}: ${v:.2f}")
     m = b["month"]
@@ -624,5 +646,7 @@ def billing_show(days: int = 30) -> None:
         rprint(f"This month: ${m['spent_usd']:.2f} of ${m['budget_usd']:.2f} budget")
     t = Table("MODEL", "REQUESTS", "TOKENS IN", "TOKENS OUT", "ERRORS")
     for u in b["inference"]:
-        t.add_row(u["model"], str(u["requests"]), str(u["prompt_tokens"]), str(u["completion_tokens"]), str(u["errors"]))
+        t.add_row(
+            u["model"], str(u["requests"]), str(u["prompt_tokens"]), str(u["completion_tokens"]), str(u["errors"])
+        )
     console.print(t)

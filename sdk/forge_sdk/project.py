@@ -83,7 +83,13 @@ class ForgeProject:
             have = ", ".join(self.harnesses) or "none"
             raise ProjectError(f"no harness named '{name}' in {self.path.name} (have: {have})")
         h = self.harnesses[name]
-        kinds = {"agent": "agents", "env": "environments", "grader": "graders", "user": "users", "orchestrator": "orchestrators"}
+        kinds = {
+            "agent": "agents",
+            "env": "environments",
+            "grader": "graders",
+            "user": "users",
+            "orchestrator": "orchestrators",
+        }
         for part, nm in h.items():
             self.get(kinds[part], nm)
         return dict(h)

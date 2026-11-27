@@ -66,7 +66,11 @@ def make_reward(grader_entry, group_size: int):
             task = json.loads(tj)
             text = completion[-1]["content"] if isinstance(completion, list) else str(completion)
             traces.append(
-                Trace(task_id=str(task.get("id", "")), task=task, messages=[*prompt, {"role": "assistant", "content": text}])
+                Trace(
+                    task_id=str(task.get("id", "")),
+                    task=task,
+                    messages=[*prompt, {"role": "assistant", "content": text}],
+                )
             )
             tasks.append(task)
         return [max(0.0, min(1.0, g.score)) for g in grade_all(grader, traces, tasks, group_size)]
@@ -99,7 +103,11 @@ def probe_filter(spec: GRPOSpec, ds, model, tokenizer, grader_entry):
         passed = 0
         for o in outs:
             text = tokenizer.decode(o[enc.shape[1] :], skip_special_tokens=True)
-            tr = Trace(task_id=str(task.get("id", i)), task=task, messages=[*row["prompt"], {"role": "assistant", "content": text}])
+            tr = Trace(
+                task_id=str(task.get("id", i)),
+                task=task,
+                messages=[*row["prompt"], {"role": "assistant", "content": text}],
+            )
             try:
                 passed += float(grader.grade(tr, task).score) >= spec.pass_threshold
             except Exception:  # noqa: BLE001
@@ -108,7 +116,10 @@ def probe_filter(spec: GRPOSpec, ds, model, tokenizer, grader_entry):
         if spec.min_passrate <= rate <= spec.max_passrate:
             keep.append(i)
     model.train()
-    print(f"probe filter kept {len(keep)} of {len(ds)} prompts (pass rate within {spec.min_passrate}..{spec.max_passrate})")
+    print(
+        f"probe filter kept {len(keep)} of {len(ds)} prompts "
+        f"(pass rate within {spec.min_passrate}..{spec.max_passrate})"
+    )
     if not keep:
         raise SystemExit("probe filter removed every prompt; widen min_passrate/max_passrate")
     return ds.select(keep)

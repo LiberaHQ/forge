@@ -202,5 +202,39 @@ def list_routers(project: str) -> list[dict]:
     return _get(f"/v1/projects/{_project(project)['id']}/routers")
 
 
+@server.tool(annotations=READ_ONLY)
+def list_workflows(project: str) -> list[dict]:
+    """Workflows (train → eval → gate → approval → deploy) with each step's state."""
+    return _get(f"/v1/projects/{_project(project)['id']}/workflows")
+
+
+@server.tool(annotations=READ_ONLY)
+def deployment_versions(project: str, name: str) -> list[dict]:
+    """A deployment's versions (checkpoint per version, which is live)."""
+    p = _project(project)
+    d = next((x for x in _get(f"/v1/projects/{p['id']}/deployments") if x["name"] == name), None)
+    if d is None:
+        raise ForgeError(f"no deployment '{name}' in {project}")
+    return _get(f"/v1/deployments/{d['id']}/versions")
+
+
+@server.tool(annotations=READ_ONLY)
+def list_collections(project: str) -> list[dict]:
+    """Collections: named groups of runs, deployments, datasets and workflows."""
+    return _get(f"/v1/projects/{_project(project)['id']}/collections")
+
+
+@server.tool(annotations=READ_ONLY)
+def code_versions(project: str) -> list[dict]:
+    """Pushed versions of the project's code (forge project push)."""
+    return _get(f"/v1/projects/{_project(project)['id']}/versions")
+
+
+@server.tool(annotations=READ_ONLY)
+def usage_and_billing(days: int = 30) -> dict:
+    """GPU cost estimates of runs and hosted-inference usage for the last N days, and the monthly budget."""
+    return _get("/v1/billing", {"days": days})
+
+
 def main() -> None:
     server.run("stdio")

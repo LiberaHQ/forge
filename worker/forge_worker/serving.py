@@ -149,7 +149,9 @@ class ServingManager:
                 if ok:
                     self.loaded.add(name)
                     d.status, d.error, d.live_version = DeploymentStatus.ready, None, d.version
-                elif d.live_version and d.live_version != d.version and adapter_name(d.id, d.live_version) in self.loaded:
+                elif (
+                    d.live_version and d.live_version != d.version and adapter_name(d.id, d.live_version) in self.loaded
+                ):
                     # the new version failed: keep serving the old one and go back to it
                     old = db.scalar(
                         select(DeploymentVersion).where(

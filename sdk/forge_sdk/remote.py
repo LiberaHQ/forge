@@ -3,7 +3,9 @@ while the model and agent run on the platform. Nothing but tasks, actions and me
 
 forge.yaml:
     environments:
-      mine: {class: forge_sdk.remote:HttpEnvironment, config: {url: https://harness.example.com, api_key_env: HARNESS_KEY}}
+      mine:
+        class: forge_sdk.remote:HttpEnvironment
+        config: {url: https://harness.example.com, api_key_env: HARNESS_KEY}
     graders:
       mine: {class: forge_sdk.remote:HttpGrader, config: {url: https://harness.example.com, api_key_env: HARNESS_KEY}}
 then pass --secret HARNESS_KEY to forge eval run (the key is sent as "Authorization: Bearer ...").
@@ -162,7 +164,9 @@ def make_handler(make_env, make_grader, api_key: str | None):
                 if self.path == "/call_tool":
                     from .tools import call_tool
 
-                    return self._send(200, {"result": call_tool(episodes[eid], body["name"], body.get("arguments", {}))})
+                    return self._send(
+                        200, {"result": call_tool(episodes[eid], body["name"], body.get("arguments", {}))}
+                    )
                 if self.path == "/grade":
                     t = Trace(task_id=eid, task=body.get("task", {}), messages=body.get("messages", []))
                     t.metadata.update(body.get("metadata") or {})

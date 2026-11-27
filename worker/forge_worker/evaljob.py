@@ -52,10 +52,8 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
     """Only the project secrets a job asked for by name (for example an LLM judge's API key)."""
     if not names:
         return {}
-    from forge_api.models import Secret
+    from forge_api.models import OrgSecret, Project, Secret
     from forge_api.security import decrypt
-
-    from forge_api.models import OrgSecret, Project
 
     with SessionLocal() as db:
         org_id = db.get(Project, project_id).org_id
@@ -70,8 +68,23 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
 
 
 SET_KEYS = (
-    "harness", "orchestrator", "hinter", "agent", "env", "grader", "user", "dataset", "limit", "concurrency", "max_tokens", "temperature",
-    "pass_threshold", "episode_timeout", "num_samples", "max_retries", "on_error",
+    "harness",
+    "orchestrator",
+    "hinter",
+    "agent",
+    "env",
+    "grader",
+    "user",
+    "dataset",
+    "limit",
+    "concurrency",
+    "max_tokens",
+    "temperature",
+    "pass_threshold",
+    "episode_timeout",
+    "num_samples",
+    "max_retries",
+    "on_error",
 )
 
 

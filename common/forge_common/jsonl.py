@@ -67,9 +67,7 @@ def check_row(row: object, n: int, kind: str = "train") -> None:
         if isinstance(row.get("probs"), dict) and not all(isinstance(v, int | float) for v in row["probs"].values()):
             raise BadLine(n, "'probs' must map labels to numbers")
         return  # decision model: a hard label, or target probabilities per label
-    raise BadLine(
-        n, "needs 'messages', 'prompt' with 'completion'/'answer'/'hint', or 'input' with 'label'/'probs'"
-    )
+    raise BadLine(n, "needs 'messages', 'prompt' with 'completion'/'answer'/'hint', or 'input' with 'label'/'probs'")
 
 
 def validate_lines(lines: Iterable[str | bytes], kind: str = "train") -> int:

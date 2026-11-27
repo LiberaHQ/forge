@@ -28,26 +28,39 @@ forge mcp install
 
 That prints the `claude mcp add ...` command to run; restart your agent afterwards. The MCP tools can list
 projects, datasets, runs, logs, metrics, eval scores and traces, compare evals, and read deployments,
-usage and routers. They cannot change anything; use the CLI for actions.
+versions, usage, routers, workflows, collections, code versions and billing. They cannot change anything; use the CLI for actions.
 
 ## 4. The everyday loop
 
 | Goal | Command |
 |---|---|
-| Pick a project | `forge project init <name>` |
-| Upload data | `forge datasets upload data.jsonl --name <ds> [--kind eval]` |
-| Train | `forge train run --model Qwen/Qwen3-0.6B --train-dataset <ds> [--method sft\|grpo\|distill]` |
-| Watch | `forge train logs <run> -f` |
-| Evaluate | `forge eval run --agent A --env E --grader G --dataset <ds> --run <training-run>` (from the folder with `forge.yaml`) |
-| Regrade / resume | `forge grade run --grader G --run <eval>` · `forge eval resume <eval>` |
+| Pick a project | `forge project init <name>` · save code versions with `forge project push -m "..."` |
+| Upload data | `forge datasets upload data.jsonl --name <ds> [--kind eval]` · task files: `forge blobs upload f.csv` |
+| Make data with Python | `forge pipelines run <pipeline> --output <ds> [--input <ds>] [--param k=v]` |
+| Train | `forge train run --model Qwen/Qwen3-0.6B --train-dataset <ds> [--method sft\|grpo\|distill\|opsd\|decision]` |
+| Training options | `--mix other:200 --in-order --from-checkpoint <id> --from-hf repo@rev --lr-schedule linear --eval-every 25 --keep-checkpoints 3 --tensorboard --secret HF_TOKEN` |
+| GRPO options | `--set loss_type=dr_grpo gspo=true filter_truncated=true probe_samples=4 min_passrate=0.1 max_passrate=0.9` |
+| Watch / more steps | `forge train logs <run> -f` · `forge train continue <run> --steps 50` · `forge train tensorboard <run>` |
+| Evaluate | `forge eval run --harness H --dataset <ds> --run <training-run> [--num-samples 4] [--max-retries 2] [--sets more.yaml] [--hinter X]` |
+| Regrade / label / resume | `forge grade run --grader G --run <eval>` · `forge judge run --judge J --run <eval>` · `forge eval resume <eval>` |
+| Traces | `forge traces download <eval> [--failed-only]` |
 | Deploy | `forge checkpoints promote --run <run>` then `forge inference deploy --name <n> --run <run>` |
+| New version, no downtime | `forge inference update <n> --run <run>` · `forge inference update <n> --rollback 1` |
 | Serve | `forge serving start` (the worker pauses serving while a job uses the GPU) |
-| Try it | `forge inference chat <n> "hello"` |
+| Try it | `forge inference chat <n> "hello"` · decision models: `forge inference decide <project>/<n> "text"` |
+| Whole pipeline at once | `forge workflow run workflow.yaml -f` (train → eval → gate → approval → promote → deploy), `forge workflow approve <id>` |
 | Improve | `forge inference online-eval <n> --grader G`, then `forge datasets from-conversations --name <ds> --min-score 1` |
+| Route by difficulty | `forge datasets from-conversations --as-decision ...`, train `--method decision --labels a,b`, then `forge routers create --decision-model <dm> --label-target a=<dep> ...` |
+| Organize / cost | `forge collections create/add/show` · `forge train tag <run> --add x` · `forge billing` |
 
-Evals and graders live in a project folder with a `forge.yaml` that registers `Agent`, `Environment` and
-`Grader` classes from `forge_sdk` (see `examples/math` and `examples/stories`). Python scripts can use
+Evals and graders live in a project folder with a `forge.yaml` that registers `Agent`, `Environment`, `Grader`,
+`SimulatedUser`, `Orchestrator`, `Judge`, `Hinter` classes and `pipelines`, plus `harnesses` that bundle
+agent + env + grader by name (see `examples/math`, `examples/stories`, `examples/agentic`). Tools are Environment
+methods marked `@tool` (`forge_sdk.tools`, used by `ToolAgent`); `forge_sdk.sandbox.Sandbox` runs commands;
+`forge_sdk.remote` connects an environment and grader hosted on your own servers. Python scripts can use
 `from forge_sdk import Client`.
+
+The gateway speaks OpenAI (`/v1/chat/completions`, tools included) and Anthropic (`/v1/messages`, x-api-key).
 
 ## 5. Things to know
 
@@ -55,3 +68,5 @@ Evals and graders live in a project folder with a `forge.yaml` that registers `A
 - Small GPUs can't train and serve at once: serving pauses during jobs and resumes after.
 - Stopping a run in the console or with `forge train stop` also stops its process on the GPU.
 - The person rents and stops GPU machines themselves; remind them to stop instances when done.
+- `FORGE_MONTHLY_BUDGET_USD` in `.env` stops new GPU runs once the month's cost estimate reaches it.
+- Org-wide secrets: `forge secrets put-org --key NAME`; a project secret with the same name wins.

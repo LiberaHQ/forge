@@ -84,7 +84,14 @@ class Sandbox:
         except subprocess.TimeoutExpired as e:
             out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
             r = Result(-1, out[-20_000:], f"timed out after {timeout:g}s", round(time.time() - t0, 3), True)
-        self._log("run", command=command, exit_code=r.exit_code, seconds=r.seconds, stdout=r.stdout[:500], stderr=r.stderr[:500])
+        self._log(
+            "run",
+            command=command,
+            exit_code=r.exit_code,
+            seconds=r.seconds,
+            stdout=r.stdout[:500],
+            stderr=r.stderr[:500],
+        )
         return r
 
     def _limits(self) -> None:  # process backend, in the child before exec

@@ -45,8 +45,14 @@ def upstream():
                 label = "hard" if "hard" in text else "easy"
                 labels = body.get("labels") or ["easy", "hard"]
                 state.setdefault("decided", []).append(label)
-                return self._send(200, {"label": label, "probs": {lbl: float(lbl == label) for lbl in labels},
-                                        "usage": {"prompt_tokens": 3}})
+                return self._send(
+                    200,
+                    {
+                        "label": label,
+                        "probs": {lbl: float(lbl == label) for lbl in labels},
+                        "usage": {"prompt_tokens": 3},
+                    },
+                )
             state["asked"].append(body["model"])
             state["bodies"].append(body)
             if body["model"] not in state["loaded"]:

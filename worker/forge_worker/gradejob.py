@@ -128,7 +128,11 @@ def execute_judge(rid: uuid.UUID) -> RunStatus:
             for t in traces
         ]
         with SessionLocal() as db:
-            log(db, db.get(Run, rid), f"judge {spec['judge']} is annotating {len(items)} traces of eval {str(source)[:8]}")
+            log(
+                db,
+                db.get(Run, rid),
+                f"judge {spec['judge']} is annotating {len(items)} traces of eval {str(source)[:8]}",
+            )
         rows = run_grader(
             spec["bundle"],
             spec.get("project_file", "forge.yaml"),

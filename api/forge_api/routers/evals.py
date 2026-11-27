@@ -114,7 +114,8 @@ def metrics(run_id: uuid.UUID, user: User = Depends(current_user), db: Session =
 def _files(prefix: str) -> list[dict]:
     st = get_storage()
     return [
-        {"path": k[len(prefix) :].lstrip("/"), "size": size, "url": st.download_url(k)} for k, size in st.list_keys(prefix)
+        {"path": k[len(prefix) :].lstrip("/"), "size": size, "url": st.download_url(k)}
+        for k, size in st.list_keys(prefix)
     ]
 
 
@@ -151,7 +152,9 @@ def blob(project_id: uuid.UUID, body: BundleIn, user: User = Depends(current_use
 @router.get("/projects/{project_id}/blobs")
 def list_blobs(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
     project_for(db, user, project_id)
-    return [{"ref": f"blob:{k.rsplit('/', 1)[-1]}", "size": n} for k, n in get_storage().list_keys(f"blobs/{project_id}/")]
+    return [
+        {"ref": f"blob:{k.rsplit('/', 1)[-1]}", "size": n} for k, n in get_storage().list_keys(f"blobs/{project_id}/")
+    ]
 
 
 @router.get("/projects/{project_id}/blobs/{sha256}")

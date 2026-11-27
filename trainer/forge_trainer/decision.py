@@ -66,11 +66,25 @@ def main() -> None:
     opt = torch.optim.AdamW(params, lr=spec.learning_rate, weight_decay=spec.weight_decay)
     scaler = torch.amp.GradScaler("cuda", enabled=spec.precision == "fp16" and torch.cuda.is_available())
     bs = spec.per_device_batch_size
-    total = spec.max_steps if spec.max_steps > 0 else max(1, math.ceil(len(train) * spec.epochs / (bs * spec.grad_accum_steps)))
+    total = (
+        spec.max_steps
+        if spec.max_steps > 0
+        else max(1, math.ceil(len(train) * spec.epochs / (bs * spec.grad_accum_steps)))
+    )
 
     def logits_for(batch: list[dict]) -> torch.Tensor:
-        texts = [chat_prompt(tok, decision_messages(str(r.get("input", r.get("prompt"))), labels, spec.instructions)) for r in batch]
-        enc = tok(texts, return_tensors="pt", padding=True, truncation=True, max_length=spec.max_seq_length, add_special_tokens=False).to(model.device)
+        texts = [
+            chat_prompt(tok, decision_messages(str(r.get("input", r.get("prompt"))), labels, spec.instructions))
+            for r in batch
+        ]
+        enc = tok(
+            texts,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=spec.max_seq_length,
+            add_special_tokens=False,
+        ).to(model.device)
         with torch.autocast("cuda", dtype=torch.float16, enabled=spec.precision == "fp16"):
             return model(**enc).logits[:, -1, ids].float()
 
@@ -95,7 +109,13 @@ def main() -> None:
     for step in range(total):
         frac = step / max(1, total)
         for g in opt.param_groups:
-            g["lr"] = spec.learning_rate * (0.5 * (1 + math.cos(math.pi * frac)) if spec.lr_scheduler == "cosine" else 1 - frac if spec.lr_scheduler == "linear" else 1)
+            g["lr"] = spec.learning_rate * (
+                0.5 * (1 + math.cos(math.pi * frac))
+                if spec.lr_scheduler == "cosine"
+                else 1 - frac
+                if spec.lr_scheduler == "linear"
+                else 1
+            )
         opt.zero_grad()
         tot = 0.0
         for _ in range(spec.grad_accum_steps):

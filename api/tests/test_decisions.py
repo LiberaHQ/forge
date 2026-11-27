@@ -13,7 +13,9 @@ def test_decide_and_decision_router(client, queued_run, tmp_path, upstream):  # 
     port, state = upstream
     h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
     ck = client.get(f"/v1/deployments/{ids['v1']}", headers=h).json()["checkpoint_id"]
-    dm = client.post(f"/v1/projects/{pid}/deployments", json={"name": "router-brain", "checkpoint_id": ck}, headers=h).json()
+    dm = client.post(
+        f"/v1/projects/{pid}/deployments", json={"name": "router-brain", "checkpoint_id": ck}, headers=h
+    ).json()
     ServingManager(ServeGPU(tmp_path / "gpu", port), "Qwen/Qwen3-0.6B").tick()
 
     r = client.post("/v1/decide", json={"model": "p/router-brain", "input": "a hard one"}, headers=h).json()
@@ -38,9 +40,13 @@ def test_decide_and_decision_router(client, queued_run, tmp_path, upstream):  # 
         headers=h,
     )
     assert rt.status_code == 201, rt.text
-    easy = client.post("/v1/chat/completions", json={"model": "p/smart", "messages": [{"role": "user", "content": "hi"}]}, headers=h)
+    easy = client.post(
+        "/v1/chat/completions", json={"model": "p/smart", "messages": [{"role": "user", "content": "hi"}]}, headers=h
+    )
     hard = client.post(
-        "/v1/chat/completions", json={"model": "p/smart", "messages": [{"role": "user", "content": "hard math"}]}, headers=h
+        "/v1/chat/completions",
+        json={"model": "p/smart", "messages": [{"role": "user", "content": "hard math"}]},
+        headers=h,
     )
     assert easy.headers["x-forge-routed-to"] == "v1" and hard.headers["x-forge-routed-to"] == "v2"
     assert state["decided"][-2:] == ["easy", "hard"]

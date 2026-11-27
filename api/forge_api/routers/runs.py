@@ -119,7 +119,9 @@ def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) 
         need = ("dataset", "bundle") if merged.get("harness") else ("agent", "env", "grader", "dataset", "bundle")
         missing = [k for k in need if not merged.get(k)]
         if missing:
-            raise HTTPException(422, f"eval spec{' set ' + s['name'] if s.get('name') else ''} needs: {', '.join(missing)}")
+            raise HTTPException(
+                422, f"eval spec{' set ' + s['name'] if s.get('name') else ''} needs: {', '.join(missing)}"
+            )
         if not db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == merged["dataset"])):
             raise HTTPException(422, f"dataset '{merged['dataset']}' not found in this project")
         if merged.get("on_error", "record") not in ("record", "raise"):
@@ -231,7 +233,9 @@ def continue_training(
         else next(
             (
                 c
-                for c in db.scalars(select(Checkpoint).where(Checkpoint.run_id == src.id).order_by(Checkpoint.step.desc()))
+                for c in db.scalars(
+                    select(Checkpoint).where(Checkpoint.run_id == src.id).order_by(Checkpoint.step.desc())
+                )
                 if c.r2_prefix.startswith("runs/")
             ),
             None,
@@ -247,7 +251,9 @@ def continue_training(
     run = Run(project_id=src.project_id, kind=kind, spec=spec)
     db.add(run)
     db.flush()
-    db.add(RunEvent(run_id=run.id, message=f"continues run {str(src.id)[:8]} from step {ck.step} for {body.steps} steps"))
+    db.add(
+        RunEvent(run_id=run.id, message=f"continues run {str(src.id)[:8]} from step {ck.step} for {body.steps} steps")
+    )
     db.commit()
     db.refresh(run)
     return run

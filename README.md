@@ -223,7 +223,40 @@ with `Retry-After`.
 
 **MCP server (Phase 5.5).** `forge mcp install` prints the command that adds a read-only forge MCP server to Claude
 Code (`--run` runs it). Agents can then list projects, runs, logs, metrics, eval scores and traces, compare two evals,
-and read deployments, usage and routers. It cannot start, change or delete anything.
+and read deployments, versions, usage, routers, workflows, collections, code versions and billing. It cannot start, change or delete anything.
+
+**Workflows.** One YAML runs the whole loop: train, evaluate, check a gate (a minimum score, or beat a baseline),
+wait for your approval, promote, deploy. Step outputs feed later steps (`{{steps.train.checkpoint_id}}`); webhooks
+fire on start, each step, success and failure; `forge workflow retry` reruns a failed workflow and reuses the steps that
+already finished. Example: `examples/stories/workflow.yaml`.
+
+```bash
+cd examples/stories && forge workflow run workflow.yaml -f
+forge workflow approve <id>
+```
+
+**More training.** Warm start from a checkpoint (`--from-checkpoint`) or a Hugging Face LoRA adapter (`--from-hf`,
+private repos with `--secret HF_TOKEN`); `forge train continue <run> --steps 50`; dataset mixtures (`--mix name:N`,
+or `mixture: proportional` with weights) and curriculum order (`--in-order`); LR schedules; held-out loss every N
+steps; `--keep-checkpoints N` stores step checkpoints and evaluates each one; `--tensorboard`. GRPO adds loss variants
+(`grpo`, `dr_grpo`, `bnpo`, `dapo`), GSPO, clip bounds, dropping truncated answers, a probe filter that drops prompts
+the model always or never solves, group grading and length-penalty graders. OPSD (`--method opsd`) trains the model to
+answer as if it had a hint (online reverse-KL self-distillation, or offline hinted answers); decision models
+(`--method decision --labels yes,no`) are small classifiers served at `/v1/decide`.
+
+**More evals.** `--num-samples` (pass@k), retries, `--on-error raise`, several eval sets in one job, `--hinter` to
+measure what a hint is worth, structured judges (`forge judge run`) that label traces, trace download, and spans and
+annotations from your own code (`forge_sdk.tracing`). Harnesses bundle agent + environment + grader by name; tool-using
+agents (`@tool`, `ToolAgent`), sandboxes, task files (`blob:<sha256>`), subagents and orchestrators are in
+`examples/agentic`. `forge_sdk.remote` runs an environment and grader on your own servers (bring your own harness).
+
+**Serving extras.** Deployment versions swap a checkpoint without downtime (`forge inference update <n> --run <run>`,
+`--rollback 1`); decision routers send each request to a deployment chosen by a decision model (train it on your traffic
+with `forge datasets from-conversations --as-decision`); `/v1/messages` serves Anthropic-format clients.
+
+**Organizing and cost.** Data pipelines (`forge pipelines run`), collections, run tags, code versions (`forge project
+push/pull/versions`), org-wide secrets, and `forge billing` (GPU cost estimates and inference usage).
+`FORGE_MONTHLY_BUDGET_USD` stops new GPU runs once the month's estimate reaches it.
 
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
