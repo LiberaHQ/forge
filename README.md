@@ -190,6 +190,22 @@ carries an `X-Forge-Trace-Id` header. The gateway is part of the forge API inste
 On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
 `/v1/load_lora_adapter` endpoints the manager uses.
 
+**Routers (Phase 5.1).** One stable model name over several deployments:
+
+```bash
+forge routers create --name chat --target story-v1=90 --target story-v2=10 --rate-limit 60
+```
+
+Clients call `<project>/chat`; each request goes to a ready deployment by weight (the `X-Forge-Routed-To` header says
+which). `forge routers update chat --target story-v1=50 --target story-v2=50` shifts traffic for a gradual rollout.
+`--shadow story-v2 --shadow-fraction 0.1` copies 10% of requests to a deployment and throws its answers away (to test
+it on real traffic). `--rate-limit` caps requests per minute per API key in Redis; over the cap the gateway answers 429
+with `Retry-After`.
+
+**MCP server (Phase 5.5).** `forge mcp install` prints the command that adds a read-only forge MCP server to Claude
+Code (`--run` runs it). Agents can then list projects, runs, logs, metrics, eval scores and traces, compare two evals,
+and read deployments, usage and routers. It cannot start, change or delete anything.
+
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
 (see `.env.example`); for browser uploads also add a CORS rule on the bucket allowing PUT from your console's origin.
