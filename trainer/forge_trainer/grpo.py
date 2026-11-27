@@ -23,7 +23,7 @@ from trl import GRPOConfig, GRPOTrainer
 from .models import gpu_mem_gb, load_base, load_tokenizer
 from .sft import JsonlMetrics
 from .spec import GRPOSpec, load_grpo_spec
-from .train_common import add_adapter, in_order, load_secrets, schedule_args, tensorboard_callbacks
+from .train_common import add_adapter, in_order, load_secrets, schedule_args, short_warmup, tensorboard_callbacks
 
 
 def load_project(spec: GRPOSpec):
@@ -87,9 +87,10 @@ def probe_filter(spec: GRPOSpec, ds, model, tokenizer, grader_entry):
     keep = []
     model.eval()
     for i, row in enumerate(ds):
-        enc = tokenizer.apply_chat_template(
-            row["prompt"], add_generation_prompt=True, return_tensors="pt", enable_thinking=False
-        ).to(model.device)
+        text = tokenizer.apply_chat_template(
+            row["prompt"], add_generation_prompt=True, tokenize=False, enable_thinking=False
+        )
+        enc = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"].to(model.device)
         with torch.no_grad():
             outs = model.generate(
                 enc,
@@ -174,7 +175,7 @@ def main() -> None:
         epsilon_high=spec.clip_high,
         scale_rewards="group" if spec.scale_rewards else "none",
         mask_truncated_completions=spec.filter_truncated,
-        warmup_steps=spec.warmup_steps,
+        warmup_steps=short_warmup(spec),
         **{k: v for k, v in schedule_args(spec).items() if not k.startswith("eval")},
     )
     metrics = JsonlMetrics(

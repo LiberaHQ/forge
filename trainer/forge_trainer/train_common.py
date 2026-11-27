@@ -76,3 +76,10 @@ def tensorboard_callbacks(spec) -> list:
     from transformers.integrations import TensorBoardCallback
 
     return [TensorBoardCallback(tb_writer=SummaryWriter(log_dir=str(Path(spec.output_dir) / "tb")))]
+
+
+def short_warmup(spec) -> int:
+    """Warmup never takes more than a tenth of a run that has a fixed number of steps."""
+    if spec.max_steps and spec.max_steps > 0:
+        return min(spec.warmup_steps, spec.max_steps // 10)
+    return spec.warmup_steps

@@ -26,7 +26,7 @@ from trl import SFTConfig, SFTTrainer
 from .data import load_split
 from .models import gpu_mem_gb, load_base, load_tokenizer
 from .spec import load_spec
-from .train_common import add_adapter, in_order, load_secrets, schedule_args, tensorboard_callbacks
+from .train_common import add_adapter, in_order, load_secrets, schedule_args, short_warmup, tensorboard_callbacks
 
 
 class JsonlMetrics(TrainerCallback):
@@ -89,7 +89,7 @@ def main() -> None:
         per_device_train_batch_size=spec.per_device_batch_size,
         gradient_accumulation_steps=spec.grad_accum_steps,
         learning_rate=spec.learning_rate,
-        warmup_steps=spec.warmup_steps,
+        warmup_steps=short_warmup(spec),
         logging_steps=spec.logging_steps,
         save_strategy="steps" if spec.save_steps > 0 else "no",
         save_steps=spec.save_steps if spec.save_steps > 0 else 500,
