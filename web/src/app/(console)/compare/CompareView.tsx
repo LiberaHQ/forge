@@ -22,7 +22,7 @@ export default function CompareView() {
   const b = params.get("b") ?? "";
   const { data: project } = useApi<Project>(projectId ? `/v1/projects/${projectId}` : null);
   const { data: runs, error } = useApi<Run[]>(projectId ? `/v1/projects/${projectId}/runs` : null);
-  const evals = (runs ?? []).filter((r) => r.kind === "eval" && r.status === "succeeded");
+  const evals = (runs ?? []).filter((r) => (r.kind === "eval" || r.kind === "grade") && r.status === "succeeded");
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 

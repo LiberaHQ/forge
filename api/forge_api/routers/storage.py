@@ -46,7 +46,7 @@ def finalize(dataset_id: uuid.UUID, user: User = Depends(current_user), db: Sess
     if not d.r2_key or not storage.exists(d.r2_key):
         raise HTTPException(409, "nothing uploaded yet: request an upload link and PUT the file first")
     try:
-        d.row_count = validate_lines(storage.iter_lines(d.r2_key))
+        d.row_count = validate_lines(storage.iter_lines(d.r2_key), d.kind.value)
         d.status, d.error = DatasetStatus.ready, None
     except BadLine as e:
         d.row_count, d.status, d.error = None, DatasetStatus.failed, str(e)

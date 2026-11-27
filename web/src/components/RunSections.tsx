@@ -11,7 +11,7 @@ export function EvalSection({ run }: { run: Run }) {
   const { data: scores } = useApi<Score[]>(done ? `/v1/runs/${run.id}/scores` : null);
   const [failedOnly, setFailedOnly] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  if (run.kind !== "eval") return null;
+  if (run.kind !== "eval" && run.kind !== "grade") return null;
   const shown = (scores ?? []).filter((s) => !failedOnly || s.score < 1 || s.error);
   const r = evalResult(run);
   return (

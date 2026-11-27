@@ -75,6 +75,7 @@ class EvalJob:
             with SessionLocal() as db:
                 run = db.get(Run, rid)
                 spec = dict(run.spec)
+                project_id = run.project_id
                 ds = db.scalar(
                     select(Dataset).where(Dataset.project_id == run.project_id, Dataset.name == spec["dataset"])
                 )
@@ -118,6 +119,14 @@ class EvalJob:
                 safe_extract(bundle, code)
                 data = tmp / "tasks.jsonl"
                 self._download(ds.r2_key, data)
+                if spec.get("task_ids"):  # a resumed eval reruns only these tasks
+                    keep = {str(t) for t in spec["task_ids"]}
+                    rows = [
+                        ln
+                        for i, ln in enumerate(data.read_text(encoding="utf-8").splitlines())
+                        if ln.strip() and str(json.loads(ln).get("id", i)) in keep
+                    ]
+                    data.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
                 out, summary = tmp / "traces.jsonl", tmp / "summary.json"
                 cmd = [
                     sys.executable,
@@ -156,7 +165,9 @@ class EvalJob:
                     cmd += ["--user", spec["user"]]
                 if spec.get("limit"):
                     cmd += ["--limit", str(spec["limit"])]
-                total = min(ds.row_count or 0, spec.get("limit") or 10**9)
+                total = min(
+                    len(spec["task_ids"]) if spec.get("task_ids") else (ds.row_count or 0), spec.get("limit") or 10**9
+                )
                 with SessionLocal() as db:
                     run = db.get(Run, rid)
                     log(
@@ -166,11 +177,13 @@ class EvalJob:
                     )
                     transition(db, run, RunStatus.running)
                 stderr = tmp / "stderr.txt"
+                # only the secrets this eval asked for by name (for example an LLM judge's key)
+                env = {**clean_env(tmp), **secret_env(project_id, spec.get("secrets", []))}
                 with stderr.open("w") as err:
                     proc = subprocess.Popen(
                         cmd,
                         cwd=code,
-                        env=clean_env(tmp),
+                        env=env,
                         stdout=subprocess.DEVNULL,
                         stderr=err,
                         stdin=subprocess.DEVNULL,

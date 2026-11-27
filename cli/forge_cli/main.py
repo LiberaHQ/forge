@@ -238,7 +238,7 @@ def datasets_upload(
     if kind not in ("train", "eval"):
         raise fail("--kind must be train or eval")
     try:
-        rows = validate(file)
+        rows = validate(file, kind)
     except BadLine as e:
         raise fail(f"{file}: {e}") from e
     size = file.stat().st_size
@@ -494,6 +494,9 @@ def eval_run(
     concurrency: Annotated[int, typer.Option()] = 4,
     max_tokens: Annotated[int, typer.Option()] = 512,
     pass_threshold: Annotated[float, typer.Option()] = 1.0,
+    secret: Annotated[
+        list[str] | None, typer.Option("--secret", help="Project secret your code may read (e.g. a judge key)")
+    ] = None,
     project: ProjectOpt = None,
 ) -> None:
     """Queue an eval on the GPU: the model is served there and your code scores every task."""
@@ -507,7 +510,7 @@ def eval_run(
             raise fail(f"run {run} has no finished checkpoint yet")
         checkpoint = stored[-1]["id"]
     spec = eval_spec(p, project_file, agent, env, grader, user, dataset)
-    spec.update(concurrency=concurrency, max_tokens=max_tokens, pass_threshold=pass_threshold)
+    spec.update(concurrency=concurrency, max_tokens=max_tokens, pass_threshold=pass_threshold, secrets=secret or [])
     if limit:
         spec["limit"] = limit
     if model:
@@ -596,6 +599,55 @@ def eval_trace(run_id: str, task: str, project: ProjectOpt = None) -> None:
 def eval_stop(run_id: str, project: ProjectOpt = None) -> None:
     """Cancel an eval."""
     train_stop(run_id, project)
+
+
+@eval_app.command("resume")
+def eval_resume(run_id: str, project: ProjectOpt = None) -> None:
+    """Rerun only the tasks of an eval that errored or timed out, as a child eval."""
+    r = resolve_run(run_id, project)
+    child = client.post(f"/v1/runs/{r['id']}/resume")
+    n = len(child["spec"].get("task_ids") or []) or "all"
+    rprint(f"Queued eval [bold]{child['id'][:8]}[/bold] rerunning {n} task(s) of {r['id'][:8]}.")
+
+
+grade_app = typer.Typer(
+    help="Rescore saved eval traces with a grader, without calling the model.", no_args_is_help=True
+)
+app.add_typer(grade_app, name="grade")
+
+
+@grade_app.command("run")
+def grade_run(
+    grader: Annotated[str, typer.Option(help="Grader from your forge.yaml")],
+    run: Annotated[str, typer.Option("--run", help="The eval whose traces to regrade")],
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    secret: Annotated[list[str] | None, typer.Option("--secret")] = None,
+    pass_threshold: Annotated[float, typer.Option()] = 1.0,
+    project: ProjectOpt = None,
+) -> None:
+    """Regrade an eval's saved traces (a new grader, a fixed grader, or a judge). No GPU needed."""
+    p = resolve_project(project)
+    src = resolve_run(run, project)
+    spec = eval_spec(p, project_file, "", "", grader, None, "", need_agent=False, need_env=False)
+    body = {
+        "kind": "grade",
+        "spec": {
+            "source_run": src["id"],
+            "grader": grader,
+            "bundle": spec["bundle"],
+            "project_file": spec["project_file"],
+            "secrets": secret or [],
+            "pass_threshold": pass_threshold,
+            "model": src["spec"].get("model"),
+            "dataset": src["spec"].get("dataset"),
+            **({"checkpoint_id": src["spec"]["checkpoint_id"]} if src["spec"].get("checkpoint_id") else {}),
+        },
+    }
+    r = client.post(f"/v1/projects/{p['id']}/runs", body)
+    rprint(
+        f"Queued regrade [bold]{r['id'][:8]}[/bold] of eval {src['id'][:8]} with {grader}. "
+        f"Follow it with: forge eval logs {r['id'][:8]} -f"
+    )
 
 
 # --- checkpoints & inference ---------------------------------------------------------

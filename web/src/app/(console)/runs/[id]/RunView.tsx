@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Badge, Button, Card, Empty, ErrorNote, ago, duration } from "@/components/ui";
@@ -14,6 +14,7 @@ const ACTIVE = new Set(["queued", "provisioning", "running"]);
 
 export default function RunView() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const { data: run, error, reload } = useApi<Run>(`/v1/runs/${id}`, 5000);
   const { data: checkpoints } = useApi<Checkpoint[]>(`/v1/runs/${id}/checkpoints`, 10000);
   const { data: siblings } = useApi<Run[]>(run ? `/v1/projects/${run.project_id}/runs` : null);
@@ -36,10 +37,12 @@ export default function RunView() {
   if (!run) return <ErrorNote error={error} />;
   const spec = run.spec as Record<string, unknown>;
   const model = String(spec.model ?? "model").split("/").pop()!.toLowerCase();
-  const name = run.kind === "eval" ? `${model}-eval` : `${model}-${run.kind}`;
-  const prefix = run.kind === "eval" ? "eval" : run.kind === "promote" ? "promote" : "train";
+  const name = run.kind === "eval" ? `${model}-eval` : run.kind === "grade" ? `${model}-regrade` : `${model}-${run.kind}`;
+  const prefix = run.kind === "eval" ? "eval" : run.kind === "grade" ? "grade" : run.kind === "promote" ? "promote" : "train";
   const tags = Array.from(new Set([spec.agent, spec.env, spec.grader, spec.dataset,
-    spec.checkpoint_id ? `ckpt ${String(spec.checkpoint_id).slice(0, 8)}` : null].filter(Boolean).map(String)));
+    spec.checkpoint_id ? `ckpt ${String(spec.checkpoint_id).slice(0, 8)}` : null,
+    spec.source_run && run.kind === "grade" ? `regrade of ${String(spec.source_run).slice(0, 8)}` : null,
+    spec.from_run ? `resumes ${String(spec.from_run).slice(0, 8)}` : null].filter(Boolean).map(String)));
   const followUp = (siblings ?? []).find((r) => r.kind === "eval" && r.spec.source_run === run.id);
 
   return (
@@ -61,6 +64,12 @@ export default function RunView() {
           <span>{duration(run.started_at, run.finished_at)}</span>
           {run.cost_estimate_usd != null && <span>· ${run.cost_estimate_usd.toFixed(2)}</span>}
           {ACTIVE.has(run.status) && <Button variant="danger" onClick={cancel}>Cancel run</Button>}
+          {run.kind === "eval" && !ACTIVE.has(run.status) && (evalResult(run)?.errors ?? 1) > 0 && (
+            <Button variant="ghost" onClick={async () => {
+              try { const c = await post<Run>(`/v1/runs/${id}/resume`); router.push(`/runs/${c.id}`); }
+              catch (err) { setCancelError(err instanceof Error ? err.message : String(err)); }
+            }}>Resume failed tasks</Button>
+          )}
         </div>
       </div>
       <ErrorNote error={cancelError ?? run.error} />

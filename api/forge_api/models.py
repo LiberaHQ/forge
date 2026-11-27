@@ -49,6 +49,7 @@ class RunKind(enum.StrEnum):
     grpo = "grpo"
     eval = "eval"
     promote = "promote"  # test-load a checkpoint before it can be deployed
+    grade = "grade"  # rescore an eval's saved traces with a (new) grader, no model calls
 
 
 class PromotionStatus(enum.StrEnum):

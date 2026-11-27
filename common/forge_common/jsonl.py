@@ -1,7 +1,10 @@
 """Dataset format check, shared by the CLI (before upload) and the API (finalize).
 
-Each line must be either a chat example {"messages": [{"role": ..., "content": ...}, ...]}
-or a prompt with an answer {"prompt": ..., "completion" | "answer": ...}."""
+Training rows: a chat example {"messages": [{"role": ..., "content": ...}, ...]} or a prompt with an
+answer {"prompt": ..., "completion" | "answer": ...}.
+
+Eval rows (tasks) may also be just {"prompt": ...}, or AC2-style {"input": [messages], "env_params": {...},
+"grader_params": {...}}: the environment gets env_params, the grader gets grader_params."""
 
 from __future__ import annotations
 
@@ -18,9 +21,32 @@ class BadLine(ValueError):
         self.line = line
 
 
-def check_row(row: object, n: int) -> None:
+def _check_messages(msgs: object, n: int, field: str = "messages") -> None:
+    if not isinstance(msgs, list) or not msgs:
+        raise BadLine(n, f"'{field}' must be a non-empty list")
+    for i, m in enumerate(msgs):
+        if not isinstance(m, dict) or m.get("role") not in ROLES:
+            raise BadLine(n, f"{field}[{i}] needs a role of {sorted(ROLES)}")
+        if not isinstance(m.get("content"), str):
+            raise BadLine(n, f"{field}[{i}] needs text 'content'")
+
+
+def check_row(row: object, n: int, kind: str = "train") -> None:
     if not isinstance(row, dict):
         raise BadLine(n, "not a JSON object")
+    for k in ("env_params", "grader_params"):
+        if k in row and not isinstance(row[k], dict):
+            raise BadLine(n, f"'{k}' must be an object")
+    if kind == "eval":
+        if "input" in row:
+            _check_messages(row["input"], n, "input")
+            return
+        if "messages" in row:
+            _check_messages(row["messages"], n)
+            return
+        if isinstance(row.get("prompt"), str):
+            return
+        raise BadLine(n, "an eval task needs 'prompt', 'messages' or 'input'")
     if "messages" in row:
         msgs = row["messages"]
         if not isinstance(msgs, list) or not msgs:
@@ -36,7 +62,7 @@ def check_row(row: object, n: int) -> None:
     raise BadLine(n, "needs 'messages', or 'prompt' with 'completion' or 'answer'")
 
 
-def validate_lines(lines: Iterable[str | bytes]) -> int:
+def validate_lines(lines: Iterable[str | bytes], kind: str = "train") -> int:
     """Returns the row count, or raises BadLine at the first problem. Blank lines are skipped."""
     count = 0
     for n, raw in enumerate(lines, start=1):
@@ -51,13 +77,13 @@ def validate_lines(lines: Iterable[str | bytes]) -> int:
             row = json.loads(raw)
         except json.JSONDecodeError as e:
             raise BadLine(n, f"not valid JSON ({e.msg})") from e
-        check_row(row, n)
+        check_row(row, n, kind)
         count += 1
     if count == 0:
         raise BadLine(0, "the file has no rows")
     return count
 
 
-def validate(path: Path) -> int:
+def validate(path: Path, kind: str = "train") -> int:
     with path.open("rb") as f:
-        return validate_lines(f)
+        return validate_lines(f, kind)

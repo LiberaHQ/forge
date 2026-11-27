@@ -46,7 +46,7 @@ export function EvalsPage() {
   return (
     <>
       <PageHeader title="Evals" sub="Your agent, environment and grader, scored against a base model or a checkpoint." />
-      <Runs projectId={pid} kinds={["eval"]} title="Eval runs" />
+      <Runs projectId={pid} kinds={["eval", "grade"]} title="Eval runs" />
     </>
   );
 }

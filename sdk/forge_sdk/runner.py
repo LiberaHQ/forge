@@ -48,7 +48,7 @@ def run_episode(
     except Exception as e:  # noqa: BLE001 - a broken episode must not stop the eval
         trace.error = _err("episode", e)
     try:
-        g = grader.grade(trace, task)
+        g = grader.grade(trace, {**task, **(task.get("grader_params") or {})})
         trace.score = max(0.0, min(1.0, float(g.score)))
         trace.explanation = g.explanation
     except Exception as e:  # noqa: BLE001

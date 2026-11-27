@@ -24,6 +24,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
   const { data: all, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
   const runs = all ? all.filter((r) => kinds.includes(r.kind)) : null;
   const isEval = kinds.includes("eval");
+  // eval and regrade ("grade") runs share the Evals page
   const [showNew, setShowNew] = useState(false);
   const [kind, setKind] = useState<Run["kind"]>(kinds[0]);
   const [spec, setSpec] = useState(JSON.stringify(EXAMPLE_SPEC, null, 2));
