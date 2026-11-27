@@ -11,6 +11,7 @@ heartbeat. The gateway stops routing when the heartbeat goes stale.
 from __future__ import annotations
 
 import argparse
+import signal
 import tempfile
 import time
 import uuid
@@ -152,6 +153,7 @@ def main() -> None:
     ap.add_argument("--interval", type=float, default=10.0)
     args = ap.parse_args()
     mgr = ServingManager(SSHProvider(get_worker_settings()), args.base)
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))  # clean stop on kill
     print(f"serving manager: base {args.base}; Ctrl-C to stop (deployments go offline)")
     try:
         while True:
