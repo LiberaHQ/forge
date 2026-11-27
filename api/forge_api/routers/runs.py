@@ -24,6 +24,8 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         raise HTTPException(422, "spec.model is required for training runs")
     if body.kind == RunKind.eval:
         check_eval_spec(db, user, project_id, body.spec)
+    if body.kind == RunKind.promote:
+        raise HTTPException(422, "promote checkpoints with POST /v1/checkpoints/{id}/promote")
     if body.kind == RunKind.grpo:
         missing = [k for k in ("env", "grader", "bundle", "dataset") if not body.spec.get(k)]
         if missing:

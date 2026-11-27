@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -47,6 +48,20 @@ class RunKind(enum.StrEnum):
     sft = "sft"
     grpo = "grpo"
     eval = "eval"
+    promote = "promote"  # test-load a checkpoint before it can be deployed
+
+
+class PromotionStatus(enum.StrEnum):
+    none = "none"
+    pending = "pending"
+    available = "available"
+    failed = "failed"
+
+
+class DeploymentStatus(enum.StrEnum):
+    provisioning = "provisioning"
+    ready = "ready"
+    failed = "failed"
 
 
 class RunStatus(enum.StrEnum):
@@ -180,6 +195,11 @@ class Checkpoint(Base):
     r2_prefix: Mapped[str] = mapped_column(String(500))
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     promoted: Mapped[bool] = mapped_column(Boolean, default=False)
+    promotion_status: Mapped[PromotionStatus] = mapped_column(
+        _enum(PromotionStatus), default=PromotionStatus.none, server_default="none"
+    )
+    promotion_error: Mapped[str | None] = mapped_column(Text)
+    promoted_prefix: Mapped[str | None] = mapped_column(String(500))  # stable copy that deployments use
     created_at: Mapped[datetime] = _created()
 
 
@@ -190,3 +210,46 @@ class RunEvent(Base):
     time: Mapped[datetime] = _created()
     level: Mapped[str] = mapped_column(String(16), default="info")
     message: Mapped[str] = mapped_column(Text)
+
+
+class Deployment(Base):
+    """A promoted checkpoint served behind the gateway as model "<project>/<name>"."""
+
+    __tablename__ = "deployments"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id", ondelete="RESTRICT"))
+    base_model: Mapped[str] = mapped_column(String(200))
+    status: Mapped[DeploymentStatus] = mapped_column(_enum(DeploymentStatus), default=DeploymentStatus.provisioning)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class DeploymentUsage(Base):
+    """Requests and tokens per deployment per day."""
+
+    __tablename__ = "deployment_usage"
+    __table_args__ = (UniqueConstraint("deployment_id", "day"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    deployment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("deployments.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    completion_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ServingNode(Base):
+    """The GPU server the gateway forwards to, kept up to date by the serving manager."""
+
+    __tablename__ = "serving_nodes"
+    id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    url: Mapped[str | None] = mapped_column(String(300))  # reachable from the API, e.g. through an SSH tunnel
+    base_model: Mapped[str] = mapped_column(String(200))
+    healthy: Mapped[bool] = mapped_column(Boolean, default=False)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

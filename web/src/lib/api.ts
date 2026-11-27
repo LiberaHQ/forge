@@ -27,7 +27,13 @@ export interface Trace {
 export interface Checkpoint {
   id: string; run_id: string; step: number; r2_prefix: string;
   metrics: Record<string, unknown>; promoted: boolean; created_at: string;
+  promotion_status: "none" | "pending" | "available" | "failed"; promotion_error: string | null;
 }
+export interface Deployment {
+  id: string; project_id: string; name: string; model: string; checkpoint_id: string; base_model: string;
+  status: "provisioning" | "ready" | "failed"; error: string | null; created_at: string;
+}
+export interface Usage { day: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }
 export interface RunEvent { id: number; time: string; level: string; message: string }
 
 const KEY = "forge.apiKey";

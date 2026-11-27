@@ -31,6 +31,10 @@ app.add_typer(secrets_app, name="secrets")
 app.add_typer(datasets_app, name="datasets")
 app.add_typer(train_app, name="train")
 app.add_typer(eval_app, name="eval")
+checkpoints_app = typer.Typer(help="Promote checkpoints so they can be deployed.", no_args_is_help=True)
+inference_app = typer.Typer(help="Deploy checkpoints behind an OpenAI-compatible endpoint.", no_args_is_help=True)
+app.add_typer(checkpoints_app, name="checkpoints")
+app.add_typer(inference_app, name="inference")
 
 console = Console()
 ACTIVE = {"queued", "provisioning", "running"}
@@ -589,3 +593,132 @@ def eval_trace(run_id: str, task: str, project: ProjectOpt = None) -> None:
 def eval_stop(run_id: str, project: ProjectOpt = None) -> None:
     """Cancel an eval."""
     train_stop(run_id, project)
+
+
+# --- checkpoints & inference ---------------------------------------------------------
+
+
+def final_checkpoint(run_id: str, project: str | None) -> dict:
+    r = resolve_run(run_id, project)
+    stored = [c for c in client.get(f"/v1/runs/{r['id']}/checkpoints") if c["r2_prefix"].startswith("runs/")]
+    if not stored:
+        raise fail(f"run {run_id} has no finished checkpoint")
+    return stored[-1]
+
+
+def pick_checkpoint(checkpoint_id: str | None, run: str | None, project: str | None) -> dict:
+    if bool(checkpoint_id) == bool(run):
+        raise fail("give exactly one of --checkpoint-id or --run")
+    return client.get(f"/v1/checkpoints/{checkpoint_id}") if checkpoint_id else final_checkpoint(run, project)
+
+
+@checkpoints_app.command("promote")
+def checkpoints_promote(
+    checkpoint_id: Annotated[str | None, typer.Option("--checkpoint-id")] = None,
+    run: Annotated[str | None, typer.Option("--run", help="Promote this run's final checkpoint")] = None,
+    wait: Annotated[bool, typer.Option(help="Wait until it is available or failed")] = True,
+    project: ProjectOpt = None,
+) -> None:
+    """Copy the adapter to a stable place and test-load it on the GPU (the worker does this)."""
+    ck = pick_checkpoint(checkpoint_id, run, project)
+    out = client.post(f"/v1/checkpoints/{ck['id']}/promote")
+    if out.get("promotion_status") == "available":
+        rprint(f"Checkpoint {ck['id'][:8]} is already [green]available[/green].")
+        return
+    rprint(f"Promotion queued (job {out['id'][:8]}). The worker test-loads it on the GPU.")
+    if not wait:
+        return
+    with console.status("Waiting for the worker…"):
+        while True:
+            c = client.get(f"/v1/checkpoints/{ck['id']}")
+            if c["promotion_status"] in ("available", "failed"):
+                break
+            time.sleep(3)
+    if c["promotion_status"] == "failed":
+        raise fail(f"promotion failed: {c['promotion_error']}")
+    rprint(
+        f"Checkpoint {ck['id'][:8]} is [green]available[/green]. Deploy it with "
+        f"[bold]forge inference deploy --name <name> --checkpoint-id {ck['id']}[/bold]"
+    )
+
+
+@checkpoints_app.command("get")
+def checkpoints_get(checkpoint_id: str) -> None:
+    """Show a checkpoint and its promotion status."""
+    c = client.get(f"/v1/checkpoints/{checkpoint_id}")
+    rprint(f"[bold]{c['id']}[/bold] step {c['step']}  promotion {status(c['promotion_status'])}  {c['r2_prefix']}")
+    if c.get("promotion_error"):
+        rprint(f"[red]{c['promotion_error']}[/red]")
+
+
+def resolve_deployment(name: str, project: str | None) -> dict:
+    p = resolve_project(project)
+    for d in client.get(f"/v1/projects/{p['id']}/deployments"):
+        if d["name"] == name or d["id"].startswith(name):
+            return d
+    raise fail(f"no deployment '{name}' in project '{p['name']}'")
+
+
+@inference_app.command("deploy")
+def inference_deploy(
+    name: Annotated[str, typer.Option()],
+    checkpoint_id: Annotated[str | None, typer.Option("--checkpoint-id")] = None,
+    run: Annotated[str | None, typer.Option("--run", help="Deploy this run's final checkpoint")] = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Serve a promoted checkpoint as model "<project>/<name>"."""
+    p = resolve_project(project)
+    ck = pick_checkpoint(checkpoint_id, run, project)
+    d = client.post(f"/v1/projects/{p['id']}/deployments", {"name": name, "checkpoint_id": ck["id"]})
+    rprint(
+        f"Deployment [bold]{d['model']}[/bold] is {status(d['status'])}. It turns ready once the serving "
+        "manager loads it (uv run python -m forge_worker.serving)."
+    )
+    _usage_hint(d)
+
+
+def _usage_hint(d: dict) -> None:
+    url = config.api_url()
+    rprint(
+        f'\nCall it:\n  curl {url}/v1/chat/completions -H "Authorization: Bearer $FORGE_API_KEY" '
+        f'-H \'Content-Type: application/json\' -d \'{{"model": "{d["model"]}", "messages": '
+        f'[{{"role": "user", "content": "Hello"}}]}}\''
+    )
+
+
+@inference_app.command("list")
+def inference_list(project: ProjectOpt = None) -> None:
+    """List deployments."""
+    p = resolve_project(project)
+    t = Table("model", "status", "checkpoint", "base", "created")
+    for d in client.get(f"/v1/projects/{p['id']}/deployments"):
+        t.add_row(d["model"], status(d["status"]), d["checkpoint_id"][:8], d["base_model"], ago(d["created_at"]))
+    console.print(t)
+
+
+@inference_app.command("get")
+def inference_get(name: str, project: ProjectOpt = None) -> None:
+    """Show a deployment, its usage, and how to call it."""
+    d = resolve_deployment(name, project)
+    rprint(
+        f"[bold]{d['model']}[/bold]  {status(d['status'])}  checkpoint {d['checkpoint_id'][:8]}  base {d['base_model']}"
+    )
+    if d["error"]:
+        rprint(f"[red]{d['error']}[/red]")
+    use = client.get(f"/v1/deployments/{d['id']}/usage")
+    if use:
+        t = Table("day", "requests", "tokens in", "tokens out", "errors")
+        for u in use:
+            t.add_row(
+                u["day"], str(u["requests"]), f"{u['prompt_tokens']:,}", f"{u['completion_tokens']:,}", str(u["errors"])
+            )
+        console.print(t)
+    _usage_hint(d)
+
+
+@inference_app.command("delete")
+def inference_delete(name: str, project: ProjectOpt = None) -> None:
+    """Take a deployment down."""
+    d = resolve_deployment(name, project)
+    client.delete(f"/v1/deployments/{d['id']}")
+    rprint(f"Deleted {d['model']}. The serving manager unloads it on its next pass.")

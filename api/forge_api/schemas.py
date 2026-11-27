@@ -101,6 +101,8 @@ class CheckpointOut(Out):
     r2_prefix: str
     metrics: dict[str, Any]
     promoted: bool
+    promotion_status: str = "none"
+    promotion_error: str | None = None
     created_at: datetime
 
 

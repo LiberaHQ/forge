@@ -27,7 +27,10 @@ from forge_api.security import new_api_key  # noqa: E402
 from forge_api.settings import get_settings  # noqa: E402
 from forge_api.storage import get_storage  # noqa: E402
 
-TABLES = "run_events, checkpoints, runs, datasets, secrets, projects, api_keys, users, orgs"
+TABLES = (
+    "deployment_usage, deployments, serving_nodes, eval_scores, run_events, checkpoints, runs, datasets, secrets, "
+    "projects, api_keys, users, orgs"
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -56,15 +56,33 @@ def _text(content: Any) -> str:
     return str(content or "")
 
 
+class LoraIn(BaseModel):
+    lora_name: str
+    lora_path: str | None = None
+
+
 def build_app(base_name: str, adapter: str | None, name: str, precision: str) -> FastAPI:
     tokenizer = load_tokenizer(adapter or base_name, padding_side="left")
-    model = load_base(base_name, precision, load_in_4bit=False)
-    if adapter:
-        model = PeftModel.from_pretrained(model, adapter)
-    model.eval()
+    state: dict[str, Any] = {"model": load_base(base_name, precision, load_in_4bit=False), "peft": False}
+    state["model"].eval()
+    adapters: dict[str, str] = {}  # served name -> folder; the base model is always served too
     lock = threading.Lock()
     api_key = os.environ.get("FORGE_SERVE_API_KEY")
-    served = {name: True, base_name: False} if adapter else {base_name: False}
+
+    def load_adapter(lora_name: str, path: str) -> None:
+        with lock:
+            if lora_name in adapters:
+                return
+            if not state["peft"]:
+                state["model"] = PeftModel.from_pretrained(state["model"], path, adapter_name=lora_name)
+                state["peft"] = True
+            else:
+                state["model"].load_adapter(path, adapter_name=lora_name)
+            state["model"].eval()
+            adapters[lora_name] = path
+
+    if adapter:
+        load_adapter(name, adapter)
 
     app = FastAPI(title="forge serve")
 
@@ -72,9 +90,12 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
         if api_key and authorization != f"Bearer {api_key}":
             raise HTTPException(401, "invalid API key")
 
+    def served() -> list[str]:
+        return [base_name, *adapters]
+
     @app.get("/health")
     def health():
-        return {"status": "ok", "models": list(served)}
+        return {"status": "ok", "base": base_name, "models": served()}
 
     @app.get("/v1/models")
     def models(authorization: str | None = Header(None)):
@@ -82,15 +103,41 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
         now = int(time.time())
         return {
             "object": "list",
-            "data": [{"id": m, "object": "model", "created": now, "owned_by": "forge"} for m in served],
+            "data": [{"id": m, "object": "model", "created": now, "owned_by": "forge"} for m in served()],
         }
+
+    # Same endpoints as vLLM's runtime LoRA loading, so the serving manager can drive either.
+    @app.post("/v1/load_lora_adapter")
+    def load_lora(body: LoraIn, authorization: str | None = Header(None)):
+        check_auth(authorization)
+        if not body.lora_path:
+            raise HTTPException(422, "lora_path is required")
+        try:
+            load_adapter(body.lora_name, body.lora_path)
+        except (OSError, ValueError) as e:
+            raise HTTPException(400, f"could not load adapter: {e}") from e
+        return {"status": "ok", "models": served()}
+
+    @app.post("/v1/unload_lora_adapter")
+    def unload_lora(body: LoraIn, authorization: str | None = Header(None)):
+        check_auth(authorization)
+        with lock:
+            if body.lora_name not in adapters:
+                raise HTTPException(404, f"adapter '{body.lora_name}' is not loaded")
+            adapters.pop(body.lora_name)
+            m = state["model"]
+            if body.lora_name in getattr(m, "peft_config", {}) and len(m.peft_config) > 1:
+                if m.active_adapter == body.lora_name:
+                    m.set_adapter(next(n for n in m.peft_config if n != body.lora_name))
+                m.delete_adapter(body.lora_name)
+        return {"status": "ok", "models": served()}
 
     @app.post("/v1/chat/completions")
     def chat(req: ChatRequest, authorization: str | None = Header(None)):
         check_auth(authorization)
-        if req.model not in served:
-            raise HTTPException(404, f"model '{req.model}' not found; have {list(served)}")
-        use_adapter = served[req.model]
+        if req.model not in served():
+            raise HTTPException(404, f"model '{req.model}' not found; have {served()}")
+        model = state["model"]
         msgs = [{"role": m.get("role", "user"), "content": _text(m.get("content"))} for m in req.messages]
         kwargs = req.chat_template_kwargs or {}
         prompt = chat_prompt(tokenizer, msgs, enable_thinking=bool(kwargs.get("enable_thinking", False)))
@@ -111,13 +158,16 @@ def build_app(base_name: str, adapter: str | None, name: str, precision: str) ->
         prompt_tokens = enc["input_ids"].shape[1]
 
         def adapter_ctx():
-            if adapter and not use_adapter:
-                return model.disable_adapter()
-            return nullcontext()
+            """Call with the lock held: picks the adapter (or none) for this request."""
+            if req.model in adapters:
+                model.set_adapter(req.model)
+                return nullcontext()
+            return model.disable_adapter() if state["peft"] else nullcontext()
 
         if not req.stream:
-            with lock, adapter_ctx(), torch.inference_mode():
-                out = model.generate(**gen_kwargs)
+            with lock:
+                with adapter_ctx(), torch.inference_mode():
+                    out = model.generate(**gen_kwargs)
             new = out[0, prompt_tokens:]
             text = tokenizer.decode(new, skip_special_tokens=True).strip()
             finish = "length" if len(new) >= max_new else "stop"

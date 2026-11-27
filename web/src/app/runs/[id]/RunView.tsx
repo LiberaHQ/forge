@@ -68,7 +68,7 @@ export default function RunView() {
             {!checkpoints || checkpoints.length === 0 ? <Empty>No checkpoints yet.</Empty> : (
               <table className="w-full text-sm">
                 <thead className="text-left text-xs uppercase text-zinc-500">
-                  <tr><th className="pb-2">Step</th><th>Metrics</th><th>Location</th><th>Saved</th></tr>
+                  <tr><th className="pb-2">Step</th><th>Metrics</th><th>Location</th><th>Saved</th><th /></tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                   {checkpoints.map((c) => (
@@ -79,6 +79,7 @@ export default function RunView() {
                       </td>
                       <td className="font-mono text-xs text-zinc-500">{c.r2_prefix}</td>
                       <td className="text-zinc-500">{ago(c.created_at)}</td>
+                      <td className="text-right"><CheckpointActions c={c} projectId={run.project_id} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -93,6 +94,34 @@ export default function RunView() {
         </>
       )}
     </div>
+  );
+}
+
+function CheckpointActions({ c, projectId }: { c: Checkpoint; projectId: string }) {
+  const [state, setState] = useState(c.promotion_status);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!c.r2_prefix.startsWith("runs/")) return null; // still on the GPU machine
+  async function promote() {
+    try {
+      await post(`/v1/checkpoints/${c.id}/promote`);
+      setState("pending");
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+  async function deploy() {
+    const name = prompt("Deployment name (clients call it as <project>/<name>):");
+    if (!name) return;
+    try {
+      const d = await post<{ model: string }>(`/v1/projects/${projectId}/deployments`, { name, checkpoint_id: c.id });
+      setMsg(`Deployed as ${d.model}; see the project's Deployments tab.`);
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+  return (
+    <span className="space-x-2 text-xs">
+      {state === "available" ? <button className="font-medium hover:underline" onClick={deploy}>Deploy…</button>
+        : state === "pending" ? <span className="text-zinc-500">promoting…</span>
+        : <button className="font-medium hover:underline" onClick={promote}>{state === "failed" ? "Retry promote" : "Promote"}</button>}
+      {(msg || c.promotion_error) && <span className="block text-zinc-500">{msg ?? c.promotion_error}</span>}
+    </span>
   );
 }
 

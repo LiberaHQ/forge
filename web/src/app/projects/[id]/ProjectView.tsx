@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, Card, Crumbs, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
-import { api, del, post, put, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
+import { api, del, getCreds, post, put, type Deployment, type Usage, type Dataset, type Project, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 const EXAMPLE_SPEC = {
@@ -21,7 +21,7 @@ const EXAMPLE_SPEC = {
   max_seq_length: 512,
 };
 
-type Tab = "runs" | "datasets" | "secrets";
+type Tab = "runs" | "datasets" | "secrets" | "deployments";
 
 export default function ProjectView() {
   const { id } = useParams<{ id: string }>();
@@ -44,7 +44,7 @@ export default function ProjectView() {
         <Button variant="danger" onClick={remove}>Delete project</Button>
       </div>
       <div className="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
-        {(["runs", "datasets", "secrets"] as Tab[]).map((t) => (
+        {(["runs", "datasets", "secrets", "deployments"] as Tab[]).map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={`-mb-px border-b-2 px-4 py-2 text-sm capitalize ${tab === t
               ? "border-zinc-900 font-medium dark:border-zinc-100" : "border-transparent text-zinc-500"}`}>
@@ -55,6 +55,7 @@ export default function ProjectView() {
       {tab === "runs" && <Runs projectId={id} />}
       {tab === "datasets" && <Datasets projectId={id} />}
       {tab === "secrets" && <Secrets projectId={id} />}
+      {tab === "deployments" && <Deployments projectId={id} />}
     </div>
   );
 }
@@ -303,5 +304,62 @@ function Secrets({ projectId }: { projectId: string }) {
         </form>
       </Card>
     </div>
+  );
+}
+
+function Deployments({ projectId }: { projectId: string }) {
+  const { data: deps, error, reload } = useApi<Deployment[]>(`/v1/projects/${projectId}/deployments`, 5000);
+  const [copied, setCopied] = useState<string | null>(null);
+  const url = getCreds().url;
+
+  function curl(d: Deployment) {
+    return `curl ${url}/v1/chat/completions \\\n  -H "Authorization: Bearer $FORGE_API_KEY" -H "Content-Type: application/json" \\\n` +
+      `  -d '{"model": "${d.model}", "messages": [{"role": "user", "content": "Hello"}]}'`;
+  }
+
+  return (
+    <div className="space-y-6">
+      <ErrorNote error={error} />
+      {deps === null ? <Empty>Loading…</Empty> : deps.length === 0 ? (
+        <Card title="Deployments">
+          <Empty>No deployments yet. Promote a run&apos;s final checkpoint on its run page, then deploy it.</Empty>
+        </Card>
+      ) : deps.map((d) => (
+        <Card key={d.id} title={<span className="font-mono normal-case text-zinc-900 dark:text-zinc-100">{d.model}</span>}
+          actions={<div className="flex items-center gap-3"><Badge status={d.status} />
+            <Button variant="danger" onClick={async () => { if (confirm(`Take ${d.model} down?`)) { await del(`/v1/deployments/${d.id}`); reload(); } }}>
+              Delete</Button></div>}>
+          {d.error && <ErrorNote error={d.error} />}
+          <p className="mb-3 text-sm text-zinc-500">
+            Checkpoint <span className="font-mono">{d.checkpoint_id.slice(0, 8)}</span> on {d.base_model} · created {ago(d.created_at)}
+            {d.status === "provisioning" && " · waiting for the serving manager to load it"}
+          </p>
+          <div className="relative">
+            <pre className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs text-zinc-200">{curl(d)}</pre>
+            <button className="absolute right-2 top-2 rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-700"
+              onClick={() => { navigator.clipboard.writeText(curl(d)); setCopied(d.id); setTimeout(() => setCopied(null), 1500); }}>
+              {copied === d.id ? "Copied" : "Copy"}
+            </button>
+          </div>
+          <UsageTable id={d.id} />
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function UsageTable({ id }: { id: string }) {
+  const { data } = useApi<Usage[]>(`/v1/deployments/${id}/usage`, 10000);
+  if (!data?.length) return <p className="mt-3 text-xs text-zinc-500">No requests yet.</p>;
+  return (
+    <table className="mt-3 w-full text-sm">
+      <thead className="text-left text-xs uppercase text-zinc-500">
+        <tr><th className="pb-1">Day</th><th>Requests</th><th>Tokens in</th><th>Tokens out</th><th>Errors</th></tr>
+      </thead>
+      <tbody>{data.map((u) => (
+        <tr key={u.day} className="font-mono tabular-nums"><td>{u.day}</td><td>{u.requests}</td>
+          <td>{u.prompt_tokens.toLocaleString()}</td><td>{u.completion_tokens.toLocaleString()}</td><td>{u.errors}</td></tr>
+      ))}</tbody>
+    </table>
   );
 }

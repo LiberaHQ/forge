@@ -102,7 +102,7 @@ class SSHProvider:
             f"{trainer_dir}/",
             f"{self.target}:{self.workdir}/",
         )
-        ok = self.sh(f"{self.s.python} -c 'import trl, peft, transformers' && echo OK", check=False)
+        ok = self.sh(f"{self.s.python} -c 'import trl, peft, transformers, httpx, yaml' && echo OK", check=False)
         if "OK" not in ok:  # fresh machine: install the trainer's libraries (a few minutes)
             self.sh(
                 f"PATH={shlex.quote(str(Path(self.s.python).parent))}:$PATH bash scripts/setup_gpu.sh", timeout=1800

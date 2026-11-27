@@ -1,0 +1,311 @@
+"""Promotion, deployments, and the OpenAI-compatible gateway."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from datetime import UTC, date, datetime
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..db import SessionLocal, get_db
+from ..models import (
+    Checkpoint,
+    Deployment,
+    DeploymentStatus,
+    DeploymentUsage,
+    Project,
+    PromotionStatus,
+    Run,
+    RunEvent,
+    RunKind,
+    ServingNode,
+    User,
+)
+from ..schemas import CheckpointOut, RunOut
+from ..security import current_user
+from .deps import project_for, run_for
+
+router = APIRouter(prefix="/v1", tags=["deploy"])
+NAME = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$"
+NODE_STALE_SECONDS = 60
+
+
+def checkpoint_for(db: Session, user: User, checkpoint_id: uuid.UUID) -> tuple[Checkpoint, Run]:
+    ck = db.get(Checkpoint, checkpoint_id)
+    if ck is None:
+        raise HTTPException(404, "checkpoint not found")
+    return ck, run_for(db, user, ck.run_id)
+
+
+@router.get("/checkpoints/{checkpoint_id}", response_model=CheckpointOut)
+def get_checkpoint(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return checkpoint_for(db, user, checkpoint_id)[0]
+
+
+@router.post("/checkpoints/{checkpoint_id}/promote", response_model=RunOut | CheckpointOut)
+def promote(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Copy the adapter to a stable place and test-load it on the GPU. Only available checkpoints deploy."""
+    ck, run = checkpoint_for(db, user, checkpoint_id)
+    if not ck.r2_prefix.startswith("runs/"):
+        raise HTTPException(409, "only a run's final checkpoint (stored, not on the GPU machine) can be promoted")
+    if ck.promotion_status == PromotionStatus.available:
+        return ck
+    if ck.promotion_status == PromotionStatus.pending:
+        raise HTTPException(409, "promotion already in progress")
+    ck.promotion_status, ck.promotion_error = PromotionStatus.pending, None
+    job = Run(
+        project_id=run.project_id,
+        kind=RunKind.promote,
+        spec={"checkpoint_id": str(ck.id), "model": run.spec.get("model")},
+    )
+    db.add(job)
+    db.flush()
+    db.add(RunEvent(run_id=job.id, message=f"promotion queued for checkpoint {ck.step} of run {str(run.id)[:8]}"))
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+class DeploymentIn(BaseModel):
+    name: str = Field(pattern=NAME)
+    checkpoint_id: uuid.UUID
+
+
+class DeploymentOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    name: str
+    model: str  # what clients send: "<project>/<name>"
+    checkpoint_id: uuid.UUID
+    base_model: str
+    status: DeploymentStatus
+    error: str | None
+    created_at: datetime
+
+
+def _out(db: Session, d: Deployment) -> DeploymentOut:
+    p = db.get(Project, d.project_id)
+    return DeploymentOut(
+        id=d.id,
+        project_id=d.project_id,
+        name=d.name,
+        model=f"{p.name}/{d.name}",
+        checkpoint_id=d.checkpoint_id,
+        base_model=d.base_model,
+        status=d.status,
+        error=d.error,
+        created_at=d.created_at,
+    )
+
+
+def deployment_for(db: Session, user: User, deployment_id: uuid.UUID) -> Deployment:
+    d = db.get(Deployment, deployment_id)
+    if d is None:
+        raise HTTPException(404, "deployment not found")
+    project_for(db, user, d.project_id)
+    return d
+
+
+@router.post("/projects/{project_id}/deployments", response_model=DeploymentOut, status_code=201)
+def deploy(
+    project_id: uuid.UUID, body: DeploymentIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    project_for(db, user, project_id)
+    ck, run = checkpoint_for(db, user, body.checkpoint_id)
+    if ck.promotion_status != PromotionStatus.available:
+        raise HTTPException(
+            409, f"checkpoint is {ck.promotion_status.value}: promote it first (forge checkpoints promote <id>)"
+        )
+    d = Deployment(project_id=project_id, name=body.name, checkpoint_id=ck.id, base_model=run.spec.get("model", ""))
+    db.add(d)
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(409, f"deployment '{body.name}' already exists in this project") from e
+    db.refresh(d)
+    return _out(db, d)
+
+
+@router.get("/projects/{project_id}/deployments", response_model=list[DeploymentOut])
+def list_deployments(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    project_for(db, user, project_id)
+    rows = db.scalars(select(Deployment).where(Deployment.project_id == project_id).order_by(Deployment.created_at))
+    return [_out(db, d) for d in rows]
+
+
+@router.get("/deployments/{deployment_id}", response_model=DeploymentOut)
+def get_deployment(deployment_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _out(db, deployment_for(db, user, deployment_id))
+
+
+@router.delete("/deployments/{deployment_id}", status_code=204)
+def delete_deployment(deployment_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The serving manager unloads its adapter on its next pass."""
+    db.delete(deployment_for(db, user, deployment_id))
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/deployments/{deployment_id}/usage")
+def usage(deployment_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    deployment_for(db, user, deployment_id)
+    rows = db.scalars(
+        select(DeploymentUsage).where(DeploymentUsage.deployment_id == deployment_id).order_by(DeploymentUsage.day)
+    )
+    return [
+        {
+            "day": r.day.isoformat(),
+            "requests": r.requests,
+            "prompt_tokens": r.prompt_tokens,
+            "completion_tokens": r.completion_tokens,
+            "errors": r.errors,
+        }
+        for r in rows
+    ]
+
+
+# --- gateway ------------------------------------------------------------------------
+
+
+def oai_error(status: int, message: str, retry_after: int | None = None) -> JSONResponse:
+    headers = {"Retry-After": str(retry_after)} if retry_after else None
+    return JSONResponse({"error": {"message": message, "type": "forge_error", "code": status}}, status, headers=headers)
+
+
+def record_usage(deployment_id: uuid.UUID, prompt: int, completion: int, error: bool = False) -> None:
+    with SessionLocal() as db:
+        stmt = insert(DeploymentUsage).values(
+            deployment_id=deployment_id,
+            day=date.today(),
+            requests=1,
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            errors=int(error),
+        )
+        db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["deployment_id", "day"],
+                set_={
+                    "requests": DeploymentUsage.requests + 1,
+                    "prompt_tokens": DeploymentUsage.prompt_tokens + prompt,
+                    "completion_tokens": DeploymentUsage.completion_tokens + completion,
+                    "errors": DeploymentUsage.errors + int(error),
+                },
+            )
+        )
+        db.commit()
+
+
+def _node(db: Session) -> ServingNode | None:
+    n = db.get(ServingNode, "default")
+    if n is None or not n.healthy or not n.url or n.heartbeat_at is None:
+        return None
+    if (datetime.now(UTC) - n.heartbeat_at).total_seconds() > NODE_STALE_SECONDS:
+        return None
+    return n
+
+
+@router.get("/models")
+def gateway_models(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """OpenAI-style list of your ready deployments."""
+    rows = db.execute(
+        select(Deployment, Project)
+        .join(Project, Project.id == Deployment.project_id)
+        .where(Project.org_id == user.org_id, Deployment.status == DeploymentStatus.ready)
+    ).all()
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": f"{p.name}/{d.name}",
+                "object": "model",
+                "created": int(d.created_at.timestamp()),
+                "owned_by": "forge",
+            }
+            for d, p in rows
+        ],
+    }
+
+
+@router.post("/chat/completions")
+async def gateway_chat(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """OpenAI-compatible chat completions for model "<project>/<name>"."""
+    try:
+        body: dict[str, Any] = await request.json()
+    except ValueError:
+        return oai_error(400, "body must be JSON")
+    public = str(body.get("model", ""))
+    proj_name, _, dep_name = public.partition("/")
+    row = db.execute(
+        select(Deployment)
+        .join(Project, Project.id == Deployment.project_id)
+        .where(Project.org_id == user.org_id, Project.name == proj_name, Deployment.name == dep_name)
+    ).scalar_one_or_none()
+    if row is None:
+        return oai_error(404, f"model '{public}' not found; use '<project>/<deployment>' (see GET /v1/models)")
+    if row.status != DeploymentStatus.ready:
+        return oai_error(503, f"deployment is {row.status.value}" + (f": {row.error}" if row.error else ""), 30)
+    node = _node(db)
+    if node is None:
+        return oai_error(503, "no healthy serving machine right now", 30)
+    dep_id, upstream = row.id, f"{node.url}/v1/chat/completions"
+    body["model"] = str(dep_id)
+    trace_id = request.headers.get("x-forge-trace-id") or uuid.uuid4().hex
+    headers = {"X-Forge-Trace-Id": trace_id}
+    client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10))
+
+    if not body.get("stream"):
+        try:
+            r = await client.post(upstream, json=body)
+        except httpx.HTTPError as e:
+            record_usage(dep_id, 0, 0, error=True)
+            return oai_error(502, f"serving machine unreachable: {e.__class__.__name__}")
+        finally:
+            await client.aclose()
+        if r.status_code >= 400:
+            record_usage(dep_id, 0, 0, error=True)
+            return oai_error(502, f"serving machine error {r.status_code}: {r.text[:300]}")
+        data = r.json()
+        data["model"] = public
+        u = data.get("usage") or {}
+        record_usage(dep_id, u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
+        return JSONResponse(data, headers=headers)
+
+    async def relay():
+        pieces = 0
+        ok = False
+        try:
+            async with client.stream("POST", upstream, json=body) as r:
+                if r.status_code >= 400:
+                    err = {"error": {"message": f"serving machine error {r.status_code}", "code": 502}}
+                    yield f"data: {json.dumps(err)}\n\n"
+                    return
+                async for line in r.aiter_lines():
+                    if not line:
+                        continue
+                    if line.startswith("data: {"):
+                        pieces += 1
+                        line = line.replace(f'"model": "{dep_id}"', f'"model": "{public}"')
+                    yield line + "\n\n"
+                ok = True
+        finally:
+            await client.aclose()
+            # Streaming responses carry no usage block: count streamed pieces (about one token each).
+            record_usage(dep_id, 0, max(0, pieces - 2), error=not ok)
+
+    return StreamingResponse(relay(), media_type="text/event-stream", headers=headers)
+
+
+def heartbeat_ok(n: ServingNode) -> bool:
+    return n.heartbeat_at is not None and time.time() - n.heartbeat_at.timestamp() < NODE_STALE_SECONDS

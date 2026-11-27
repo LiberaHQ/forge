@@ -1,0 +1,173 @@
+"""Serving manager: keeps one model server running on the GPU machine and its LoRA adapters in
+line with your deployments, and tells the gateway where to send traffic.
+
+    uv run python -m forge_worker.serving
+
+Every few seconds it: starts (or restarts) the server if it isn't healthy, loads the adapter of
+every deployment that should be live, unloads adapters of deleted deployments, and writes a
+heartbeat. The gateway stops routing when the heartbeat goes stale.
+"""
+
+from __future__ import annotations
+
+import argparse
+import tempfile
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+from sqlalchemy import select
+
+from forge_api.db import SessionLocal
+from forge_api.models import Checkpoint, Deployment, DeploymentStatus, ServingNode
+
+from .promote import copy_prefix
+from .provider import Provider, ProviderError, SSHProvider
+from .runner import TRAINER_DIR
+from .settings import get_worker_settings
+
+SERVE_PORT = 8020
+
+
+class ServingManager:
+    def __init__(self, provider: Provider, base_model: str, node_id: str = "default"):
+        self.p, self.base, self.node_id = provider, base_model, node_id
+        self.pid: int | None = None
+        self.tunnel = None
+        self.url: str | None = None
+        self.loaded: set[str] = set()
+        self.failures = 0
+
+    # -- server lifecycle ---------------------------------------------------------------
+    def _healthy(self) -> bool:
+        if not self.url:
+            return False
+        try:
+            return httpx.get(f"{self.url}/health", timeout=10).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def ensure_server(self) -> None:
+        if self._healthy():
+            self.failures = 0
+            return
+        self.failures += 1
+        if self.pid is not None and self.failures < 3 and self.p.is_alive(self.pid):
+            return  # still starting, or a blip
+        self.stop_server()
+        self._set_node(healthy=False)
+        self.p.prepare(TRAINER_DIR)
+        self.pid = self.p.start(
+            "forge_trainer.serve", ["--base", self.base, "--port", str(SERVE_PORT)], "serving/serve.log"
+        )
+        if not self.p.wait_http(SERVE_PORT, "/health", timeout=600):
+            raise ProviderError("model server did not start; see serving/serve.log on the machine")
+        local, self.tunnel = self.p.tunnel(SERVE_PORT)
+        self.url = f"http://127.0.0.1:{local}"
+        self.loaded.clear()
+        self.failures = 0
+        with SessionLocal() as db:  # everything must be re-loaded into the fresh server
+            for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
+                d.status = DeploymentStatus.provisioning
+            db.commit()
+
+    def stop_server(self) -> None:
+        self.p.close_tunnel(self.tunnel)
+        self.tunnel, self.url = None, None
+        if self.pid is not None:
+            self.p.kill(self.pid)
+            self.pid = None
+
+    def _set_node(self, healthy: bool) -> None:
+        with SessionLocal() as db:
+            n = db.get(ServingNode, self.node_id) or ServingNode(id=self.node_id, base_model=self.base)
+            n.url, n.base_model, n.healthy = self.url, self.base, healthy
+            n.heartbeat_at = datetime.now(UTC)
+            db.merge(n)
+            db.commit()
+
+    # -- adapters ---------------------------------------------------------------------------
+    def reconcile(self) -> None:
+        with SessionLocal() as db:
+            rows = db.execute(
+                select(Deployment, Checkpoint)
+                .join(Checkpoint, Checkpoint.id == Deployment.checkpoint_id)
+                .where(Deployment.status != DeploymentStatus.failed)
+            ).all()
+            wanted: dict[str, str] = {}
+            for d, ck in rows:
+                if d.base_model != self.base:
+                    d.status, d.error = (
+                        DeploymentStatus.failed,
+                        (f"this serving machine runs {self.base}; the checkpoint was trained on {d.base_model}"),
+                    )
+                elif not ck.promoted_prefix:
+                    d.status, d.error = DeploymentStatus.failed, "checkpoint is not promoted"
+                else:
+                    wanted[str(d.id)] = ck.promoted_prefix
+            db.commit()
+
+        for name in sorted(self.loaded - set(wanted)):  # deleted deployments
+            self._post("/v1/unload_lora_adapter", {"lora_name": name})
+            self.p.remove(f"serving/adapters/{name}")
+            self.loaded.discard(name)
+
+        for name, prefix in wanted.items():
+            if name in self.loaded:
+                continue
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    local = Path(tmp) / "adapter"
+                    copy_prefix(prefix, None, local)
+                    self.p.put_dir(local, f"serving/adapters/{name}")
+                r = self._post("/v1/load_lora_adapter", {"lora_name": name, "lora_path": f"serving/adapters/{name}"})
+                ok, err = r.status_code == 200, r.text[:500]
+            except (ProviderError, OSError, httpx.HTTPError, Exception) as e:  # noqa: BLE001
+                ok, err = False, str(e)[:500]
+            with SessionLocal() as db:
+                d = db.get(Deployment, uuid.UUID(name))
+                if d is None:
+                    continue
+                if ok:
+                    self.loaded.add(name)
+                    d.status, d.error = DeploymentStatus.ready, None
+                else:
+                    d.status, d.error = DeploymentStatus.failed, f"could not load adapter: {err}"
+                db.commit()
+
+    def _post(self, path: str, body: dict) -> httpx.Response:
+        return httpx.post(f"{self.url}{path}", json=body, timeout=300)
+
+    def tick(self) -> None:
+        self.ensure_server()
+        self.reconcile()
+        self._set_node(healthy=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", default="Qwen/Qwen3-0.6B", help="base model the serving machine runs")
+    ap.add_argument("--interval", type=float, default=10.0)
+    args = ap.parse_args()
+    mgr = ServingManager(SSHProvider(get_worker_settings()), args.base)
+    print(f"serving manager: base {args.base}; Ctrl-C to stop (deployments go offline)")
+    try:
+        while True:
+            try:
+                mgr.tick()
+            except ProviderError as e:
+                print(f"serving machine problem, retrying: {e}")
+                mgr._set_node(healthy=False)
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        mgr.stop_server()
+        mgr._set_node(healthy=False)
+        print("stopped; deployments are offline")
+
+
+if __name__ == "__main__":
+    main()

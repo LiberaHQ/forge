@@ -94,6 +94,7 @@ class GRPOSpec(SFTSpec):
     Rollouts are single turn: Environment.reset(task) gives the user message, the model answers once."""
 
     output_dir: str = "outputs/grpo-qwen3-0.6b"
+    load_in_4bit: bool = False  # generation dominates GRPO time; 4-bit makes it slower
     project_dir: str = ""  # folder holding forge.yaml and your classes (the worker fills this in)
     project_file: str = "forge.yaml"
     env: str = ""

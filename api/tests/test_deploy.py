@@ -1,0 +1,184 @@
+"""Phase 4 end to end with fakes: promote -> deploy -> serving manager loads the adapter -> gateway."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from test_worker import SETTINGS, FakeGPU, queued_run  # noqa: F401
+
+from forge_api import db
+from forge_api.models import Checkpoint, Deployment, DeploymentUsage, ServingNode
+from forge_worker.runner import Runner, claim_next
+from forge_worker.serving import ServingManager
+
+
+@pytest.fixture
+def upstream():
+    """Stands in for forge_trainer.serve on the GPU: LoRA load/unload + chat."""
+    state = {"loaded": set(), "asked": []}
+
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, obj=None, raw=None, ctype="application/json"):
+            data = raw if raw is not None else json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._send(200, {"status": "ok"})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/v1/load_lora_adapter":
+                state["loaded"].add(body["lora_name"])
+                return self._send(200, {"status": "ok"})
+            if self.path == "/v1/unload_lora_adapter":
+                state["loaded"].discard(body["lora_name"])
+                return self._send(200, {"status": "ok"})
+            state["asked"].append(body["model"])
+            if body["model"] not in state["loaded"]:
+                return self._send(404, {"detail": "not loaded"})
+            if body.get("stream"):
+                chunks = [{"model": body["model"], "choices": [{"delta": {"content": w}}]} for w in ("Hel", "lo")]
+                raw = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+                return self._send(200, raw=raw.encode(), ctype="text/event-stream")
+            return self._send(
+                200,
+                {
+                    "model": body["model"],
+                    "choices": [{"message": {"role": "assistant", "content": "Hello!"}}],
+                    "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+                },
+            )
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1], state
+    srv.shutdown()
+
+
+class ServeGPU(FakeGPU):
+    def __init__(self, root, port):
+        super().__init__(root)
+        self.port = port
+
+    def start(self, module, args, log_rel):
+        if module == "forge_trainer.serve":
+            return 555
+        return super().start(module, args, log_rel)
+
+    def is_alive(self, pid):
+        return True if pid == 555 else super().is_alive(pid)
+
+    def put_dir(self, local, remote_rel):
+        import shutil
+
+        shutil.copytree(local, self._p(remote_rel), dirs_exist_ok=True)
+
+    def wait_http(self, port, path, timeout):
+        return True
+
+    def tunnel(self, remote_port):
+        return self.port, None
+
+    def close_tunnel(self, handle):
+        pass
+
+    def sh(self, cmd, timeout=120, check=True):  # the promotion's sample request
+        return json.dumps({"choices": [{"message": {"content": "Hello there"}}]})
+
+
+def trained_checkpoint(client, qr, tmp_path):
+    run, h = qr
+    rid = claim_next()
+    assert Runner(FakeGPU(tmp_path / "train"), SETTINGS, sleep=lambda s: None).execute(rid).value == "succeeded"
+    ck = client.get(f"/v1/runs/{rid}/checkpoints", headers=h).json()[-1]
+    return ck, h, run["project_id"]
+
+
+def test_promote_deploy_and_call(client, queued_run, tmp_path, upstream):  # noqa: F811
+    port, state = upstream
+    ck, h, pid = trained_checkpoint(client, queued_run, tmp_path)
+
+    r = client.post(f"/v1/projects/{pid}/deployments", json={"name": "my-model", "checkpoint_id": ck["id"]}, headers=h)
+    assert r.status_code == 409 and "promote it first" in r.json()["detail"]
+
+    job = client.post(f"/v1/checkpoints/{ck['id']}/promote", headers=h).json()
+    assert job["kind"] == "promote"
+    assert client.get(f"/v1/checkpoints/{ck['id']}", headers=h).json()["promotion_status"] == "pending"
+    gpu = ServeGPU(tmp_path / "gpu", port)
+    assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(claim_next()).value == "succeeded"
+    got = client.get(f"/v1/checkpoints/{ck['id']}", headers=h).json()
+    assert got["promotion_status"] == "available"
+
+    dep = client.post(
+        f"/v1/projects/{pid}/deployments", json={"name": "my-model", "checkpoint_id": ck["id"]}, headers=h
+    ).json()
+    assert dep["status"] == "provisioning" and dep["model"] == "p/my-model"
+    body = {"model": "p/my-model", "messages": [{"role": "user", "content": "hi"}]}
+    r = client.post("/v1/chat/completions", json=body, headers=h)
+    assert r.status_code == 503 and r.headers["retry-after"] == "30"
+
+    mgr = ServingManager(gpu, "Qwen/Qwen3-0.6B")
+    mgr.tick()
+    assert dep["id"] in state["loaded"]
+    assert client.get(f"/v1/deployments/{dep['id']}", headers=h).json()["status"] == "ready"
+    assert [m["id"] for m in client.get("/v1/models", headers=h).json()["data"]] == ["p/my-model"]
+
+    r = client.post("/v1/chat/completions", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["choices"][0]["message"]["content"] == "Hello!" and r.json()["model"] == "p/my-model"
+    assert r.headers["x-forge-trace-id"]
+    with client.stream("POST", "/v1/chat/completions", json={**body, "stream": True}, headers=h) as s:
+        text = "".join(s.iter_text())
+    assert '"model": "p/my-model"' in text and "[DONE]" in text and dep["id"] not in text
+    use = client.get(f"/v1/deployments/{dep['id']}/usage", headers=h).json()
+    assert use[0]["requests"] == 2 and use[0]["prompt_tokens"] == 7 and use[0]["completion_tokens"] >= 2
+
+    assert client.post("/v1/chat/completions", json={**body, "model": "p/nope"}, headers=h).status_code == 404
+    assert client.post("/v1/chat/completions", json=body).status_code == 401
+
+    client.delete(f"/v1/deployments/{dep['id']}", headers=h)
+    mgr.tick()
+    assert dep["id"] not in state["loaded"]
+
+
+def test_other_base_model_fails_clearly(client, queued_run, tmp_path, upstream):  # noqa: F811
+    port, _ = upstream
+    ck, h, pid = trained_checkpoint(client, queued_run, tmp_path)
+    with db.SessionLocal() as s:
+        c = s.get(Checkpoint, ck["id"])
+        c.promotion_status, c.promoted_prefix = "available", c.r2_prefix
+        s.commit()
+    dep = client.post(
+        f"/v1/projects/{pid}/deployments", json={"name": "m", "checkpoint_id": ck["id"]}, headers=h
+    ).json()
+    ServingManager(ServeGPU(tmp_path / "gpu", port), "Qwen/Qwen3-1.7B").tick()
+    d = client.get(f"/v1/deployments/{dep['id']}", headers=h).json()
+    assert d["status"] == "failed" and "runs Qwen/Qwen3-1.7B" in d["error"]
+
+
+def test_stale_heartbeat_means_503(client, queued_run, tmp_path, upstream):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    port, _ = upstream
+    ck, h, pid = trained_checkpoint(client, queued_run, tmp_path)
+    with db.SessionLocal() as s:
+        c = s.get(Checkpoint, ck["id"])
+        c.promotion_status, c.promoted_prefix = "available", c.r2_prefix
+        s.commit()
+    client.post(f"/v1/projects/{pid}/deployments", json={"name": "m", "checkpoint_id": ck["id"]}, headers=h)
+    ServingManager(ServeGPU(tmp_path / "gpu", port), "Qwen/Qwen3-0.6B").tick()
+    with db.SessionLocal() as s:
+        s.get(ServingNode, "default").heartbeat_at = datetime.now(UTC) - timedelta(minutes=5)
+        s.commit()
+    r = client.post("/v1/chat/completions", json={"model": "p/m", "messages": []}, headers=h)
+    assert r.status_code == 503 and "no healthy serving machine" in r.json()["error"]["message"]
+    with db.SessionLocal() as s:
+        assert s.query(Deployment).count() == 1 and s.query(DeploymentUsage).count() == 0
