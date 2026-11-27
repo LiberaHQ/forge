@@ -258,6 +258,21 @@ with `forge datasets from-conversations --as-decision`); `/v1/messages` serves A
 push/pull/versions`), org-wide secrets, and `forge billing` (GPU cost estimates and inference usage).
 `FORGE_MONTHLY_BUDGET_USD` stops new GPU runs once the month's estimate reaches it.
 
+**Teams and where things run.** Roles (owner, admin, member, viewer: viewers can call models but change nothing),
+invites (`forge org invite a@b.com --role viewer`), personal API keys (`forge org new-key laptop`), single sign-on with
+any OpenID Connect provider (`FORGE_OIDC_ISSUER`, `FORGE_OIDC_CLIENT_ID`, `FORGE_OIDC_CLIENT_SECRET`, callback
+`<api>/v1/auth/oidc/callback`), SCIM user provisioning at `<api>/scim/v2` (`FORGE_SCIM_TOKEN`), and an org-wide zero
+data retention default (`forge org zdr-default --on`). More GPU machines: `forge compute add big --ssh root@host:port`,
+start `uv run python -m forge_worker --compute big`, and send a project there with `forge project settings --compute
+big`. Hosted harnesses: `forge harnesses create mine --env E --grader G` runs your environment and grader as a service
+at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `forge_sdk.remote` and your forge key). Base models deploy
+without training: `forge inference deploy --name base --model Qwen/Qwen3-0.6B`. Monthly statements:
+`forge billing statement 2026-11 --csv nov.csv` (token prices: `FORGE_PRICE_INPUT_PER_MTOK_USD`,
+`FORGE_PRICE_OUTPUT_PER_MTOK_USD`). Workflow `check` steps poll your own function (`checks:` in forge.yaml) and gates
+can check any step output (`gate: {field: result.rows, min: 500}`). GRPO adds `entropy_bonus`,
+`top_entropy_quantile`, `generation_batch_size`, `steps_per_generation`; OPSD adds `one_step` and `eval` modes;
+`forge train tensorboard <run> -f` follows a run live. Gateway trace ids also come from `traceparent` or `X-Trace-Id`.
+
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
 (see `.env.example`); for browser uploads also add a CORS rule on the bucket allowing PUT from your console's origin.

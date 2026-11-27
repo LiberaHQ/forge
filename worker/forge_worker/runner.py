@@ -425,6 +425,10 @@ class Runner:
                     raise RunFailed(f"stopped: cost estimate passed the ${self.s.max_cost_usd} limit")
             if not alive:
                 return self._finish(rid, out_rel)
+            polls = getattr(self, "_polls", 0) + 1
+            self._polls = polls
+            if polls % 6 == 0:  # about every minute: TensorBoard files go to storage while training runs
+                self._sync_tensorboard(rid, out_rel)
             self.sleep(self.s.poll_seconds)
 
     def _finish(self, rid: uuid.UUID, out_rel: str) -> RunStatus:
@@ -507,6 +511,19 @@ class Runner:
                 ):
                     self._queue_followup_eval(db, run, step_ck)
         return RunStatus.succeeded
+
+    def _sync_tensorboard(self, rid: uuid.UUID, out_rel: str) -> None:
+        try:
+            if not self.p.list_dir(f"{out_rel}/tb"):
+                return
+            with tempfile.TemporaryDirectory() as tmp:
+                tb = Path(tmp) / "tb"
+                self.p.fetch_dir(f"{out_rel}/tb", tb)
+                for f in sorted(tb.rglob("*")):
+                    if f.is_file():
+                        get_storage().put_file(f"runs/{rid}/tensorboard/{f.relative_to(tb)}", f)
+        except (ProviderError, OSError):
+            pass  # next time
 
     def _store_step_checkpoints(self, rid: uuid.UUID, out_rel: str, tmp: Path) -> list[int]:
         """With keep_checkpoints > 1, store the adapters of the kept step checkpoints too (so each can be

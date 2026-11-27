@@ -145,6 +145,11 @@ class GRPOSpec(SFTSpec):
     min_passrate: float = 0.0
     max_passrate: float = 1.0
     pass_threshold: float = 1.0
+    # Rollout knobs
+    entropy_bonus: float = 0.0  # loss -= bonus * mean token entropy of the answers (keeps exploring)
+    top_entropy_quantile: float = 1.0  # < 1: learn only from the most uncertain tokens (e.g. 0.2 = top 20%)
+    generation_batch_size: int = 0  # answers generated per rollout round (0 = TRL's default)
+    steps_per_generation: int = 0  # optimizer steps per rollout round (0 = TRL's default)
 
 
 def load_grpo_spec(path: str | None, overrides: list[str] | None = None) -> GRPOSpec:

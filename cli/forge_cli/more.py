@@ -233,16 +233,29 @@ def train_continue(
 def train_tensorboard(
     run_id: str,
     output: Annotated[Path | None, typer.Option(help="Folder (default ~/.forge/tensorboard/<run>)")] = None,
+    follow: Annotated[bool, typer.Option("--follow", "-f", help="Keep downloading new data while it trains")] = False,
     project: ProjectOpt = None,
 ) -> None:
-    """Download a run's TensorBoard logs (train with --tensorboard), then: tensorboard --logdir <folder>."""
+    """Download a run's TensorBoard logs (train with --tensorboard), then: tensorboard --logdir <folder>.
+    With --follow, run tensorboard in another terminal and watch the charts update during training."""
     r = resolve_run(run_id, project)
-    files = client.get(f"/v1/runs/{r['id']}/files", params={"prefix": "tensorboard"})
-    if not files:
-        raise fail("no TensorBoard logs for this run (train with --tensorboard)")
     dest = output or Path.home() / ".forge" / "tensorboard" / r["id"]
-    n = _download(files, dest)
-    rprint(f"Saved {n} files to {dest}\nOpen them with: [bold]tensorboard --logdir {dest}[/bold]")
+    sizes: dict[str, int] = {}
+    while True:
+        files = client.get(f"/v1/runs/{r['id']}/files", params={"prefix": "tensorboard"})
+        fresh = [f for f in files if sizes.get(f["path"]) != f["size"]]
+        if fresh:
+            _download(fresh, dest)
+            sizes.update({f["path"]: f["size"] for f in fresh})
+            rprint(f"Saved {len(fresh)} file(s) to {dest}  (tensorboard --logdir {dest})")
+        if not follow:
+            if not files:
+                raise fail("no TensorBoard logs for this run (train with --tensorboard)")
+            return
+        if client.get(f"/v1/runs/{r['id']}")["status"] in ("succeeded", "failed", "cancelled") and not fresh:
+            rprint("Run finished.")
+            return
+        time.sleep(15)
 
 
 @checkpoints_app.command("download")

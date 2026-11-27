@@ -51,7 +51,10 @@ versions, usage, routers, workflows, collections, code versions and billing. The
 | Whole pipeline at once | `forge workflow run workflow.yaml -f` (train → eval → gate → approval → promote → deploy), `forge workflow approve <id>` |
 | Improve | `forge inference online-eval <n> --grader G`, then `forge datasets from-conversations --name <ds> --min-score 1` |
 | Route by difficulty | `forge datasets from-conversations --as-decision ...`, train `--method decision --labels a,b`, then `forge routers create --decision-model <dm> --label-target a=<dep> ...` |
-| Organize / cost | `forge collections create/add/show` · `forge train tag <run> --add x` · `forge billing` |
+| Organize / cost | `forge collections create/add/show` · `forge train tag <run> --add x` · `forge billing` · `forge billing statement` |
+| Team | `forge org members` · `forge org invite a@b.com --role viewer` · `forge org new-key laptop` |
+| Where it runs | `forge compute add big --ssh root@host:port` then `forge project settings --compute big` · `forge harnesses create mine --env E --grader G` |
+| Base model | `forge inference deploy --name base --model Qwen/Qwen3-0.6B` |
 
 Evals and graders live in a project folder with a `forge.yaml` that registers `Agent`, `Environment`, `Grader`,
 `SimulatedUser`, `Orchestrator`, `Judge`, `Hinter` classes and `pipelines`, plus `harnesses` that bundle

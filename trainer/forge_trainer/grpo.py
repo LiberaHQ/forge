@@ -52,6 +52,23 @@ def build_dataset(spec: GRPOSpec, env_entry):
     return ds.map(to_prompt, remove_columns=ds.column_names)
 
 
+def drop_long_prompts(ds, tokenizer, max_len: int):
+    """Prompts longer than max_prompt_length tokens are left out (rather than cut mid-question)."""
+    if not max_len:
+        return ds
+
+    def fits(row):
+        text = tokenizer.apply_chat_template(
+            row["prompt"], add_generation_prompt=True, tokenize=False, enable_thinking=False
+        )
+        return len(tokenizer(text, add_special_tokens=False)["input_ids"]) <= max_len
+
+    kept = ds.filter(fits)
+    if len(kept) < len(ds):
+        print(f"left out {len(ds) - len(kept)} prompts longer than {max_len} tokens", flush=True)
+    return kept
+
+
 def make_reward(grader_entry, group_size: int):
     """Your grader as the reward. If it has grade_group (e.g. a length penalty), each prompt's answers are
     scored together; GRPO hands them over in consecutive groups of num_generations."""
@@ -76,6 +93,35 @@ def make_reward(grader_entry, group_size: int):
         return [max(0.0, min(1.0, g.score)) for g in grade_all(grader, traces, tasks, group_size)]
 
     return grader_reward
+
+
+def with_entropy_bonus(trainer_cls, coef: float):
+    """GRPO plus an entropy bonus: loss -= coef * mean entropy of the answer tokens, so the policy keeps
+    exploring instead of collapsing onto one answer. TRL computes per-token entropies in its forward pass; we
+    keep the last ones and add the term to its loss."""
+
+    class EntropyBonus(trainer_cls):
+        def _get_per_token_logps_and_entropies(self, *args, **kwargs):
+            out = super()._get_per_token_logps_and_entropies(*args, **kwargs)
+            if kwargs.get("compute_entropy"):
+                self._last_entropies = out[1]
+            return out
+
+        def _compute_loss(self, model, inputs):
+            self._last_entropies = None
+            loss = super()._compute_loss(model, inputs)
+            ent = self._last_entropies
+            if ent is not None and ent.requires_grad:
+                mask = inputs["completion_mask"].to(ent.dtype)
+                mean_ent = (ent * mask).sum() / mask.sum().clamp(min=1)
+                loss = loss - coef * mean_ent
+                self._metrics["train"].setdefault("entropy_bonus", []).append(float(coef * mean_ent))
+            elif not getattr(self, "_warned_entropy", False):
+                print("entropy_bonus: TRL gave no differentiable entropies; the bonus is off", flush=True)
+                self._warned_entropy = True
+            return loss
+
+    return EntropyBonus
 
 
 def probe_filter(spec: GRPOSpec, ds, model, tokenizer, grader_entry):
@@ -146,7 +192,7 @@ def main() -> None:
     model = load_base(spec.model, spec.precision, spec.load_in_4bit)
     model.config.use_cache = True
     model = add_adapter(model, spec)
-    train_ds = build_dataset(spec, env_entry)
+    train_ds = drop_long_prompts(build_dataset(spec, env_entry), tokenizer, spec.max_prompt_length)
     if spec.probe_samples > 0:
         train_ds = probe_filter(spec, train_ds, model, tokenizer, grader_entry)
     print(f"GRPO on {len(train_ds)} prompts x {spec.num_generations} answers, grader '{spec.grader}'")
@@ -175,6 +221,9 @@ def main() -> None:
         epsilon_high=spec.clip_high,
         scale_rewards="group" if spec.scale_rewards else "none",
         mask_truncated_completions=spec.filter_truncated,
+        top_entropy_quantile=spec.top_entropy_quantile,
+        **({"generation_batch_size": spec.generation_batch_size} if spec.generation_batch_size else {}),
+        **({"steps_per_generation": spec.steps_per_generation} if spec.steps_per_generation else {}),
         warmup_steps=short_warmup(spec),
         **{k: v for k, v in schedule_args(spec).items() if not k.startswith("eval")},
     )
@@ -182,7 +231,10 @@ def main() -> None:
         out / "metrics.jsonl",
         append=bool(get_last_checkpoint(cfg.output_dir) if Path(cfg.output_dir).is_dir() else None),
     )
-    trainer = (GRPOTrainer if spec.shuffle else in_order(GRPOTrainer))(
+    trainer_cls = GRPOTrainer if spec.shuffle else in_order(GRPOTrainer)
+    if spec.entropy_bonus:
+        trainer_cls = with_entropy_bonus(trainer_cls, spec.entropy_bonus)
+    trainer = trainer_cls(
         model=model,
         reward_funcs=[make_reward(grader_entry, spec.num_generations)],
         args=cfg,
