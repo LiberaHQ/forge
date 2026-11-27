@@ -483,3 +483,123 @@ def revoke_key(key_id: uuid.UUID, user: User = Depends(current_user), db: Sessio
     k.revoked_at = datetime.now(UTC)
     db.commit()
     return Response(status_code=204)
+
+
+# --- monthly statements ---------------------------------------------------------------------------
+
+
+def _month_bounds(month: str) -> tuple[datetime, datetime]:
+    try:
+        start = datetime.strptime(month, "%Y-%m").replace(tzinfo=UTC)
+    except ValueError as e:
+        raise HTTPException(422, "month is YYYY-MM") from e
+    end = (start + timedelta(days=32)).replace(day=1)
+    return start, end
+
+
+def statement(db: Session, org_id: uuid.UUID, month: str) -> dict:
+    """Line items for one month: every GPU run (its cost estimate) and each deployment's tokens at your prices."""
+    s = get_settings()
+    start, end = _month_bounds(month)
+    lines = []
+    rows = db.execute(
+        select(Run, Project.name)
+        .join(Project, Project.id == Run.project_id)
+        .where(Project.org_id == org_id, Run.created_at >= start, Run.created_at < end)
+        .order_by(Run.created_at)
+    ).all()
+    for r, pname in rows:
+        if not r.cost_estimate_usd:
+            continue
+        minutes = (r.finished_at - r.started_at).total_seconds() / 60 if (r.started_at and r.finished_at) else None
+        lines.append(
+            {
+                "date": r.created_at.date().isoformat(),
+                "type": "gpu",
+                "project": pname,
+                "item": f"{r.kind.value} run {str(r.id)[:8]}",
+                "quantity": round(minutes, 1) if minutes else None,
+                "unit": "GPU minutes",
+                "amount_usd": round(float(r.cost_estimate_usd), 4),
+            }
+        )
+    usage = db.execute(
+        select(
+            Deployment.name,
+            Project.name,
+            func.sum(DeploymentUsage.prompt_tokens),
+            func.sum(DeploymentUsage.completion_tokens),
+            func.sum(DeploymentUsage.requests),
+        )
+        .join(Deployment, Deployment.id == DeploymentUsage.deployment_id)
+        .join(Project, Project.id == Deployment.project_id)
+        .where(Project.org_id == org_id, DeploymentUsage.day >= start.date(), DeploymentUsage.day < end.date())
+        .group_by(Deployment.name, Project.name)
+    ).all()
+    for dname, pname, pt, ct, req in usage:
+        for kind, n, price in (
+            ("input", int(pt or 0), s.price_input_per_mtok_usd),
+            ("output", int(ct or 0), s.price_output_per_mtok_usd),
+        ):
+            if n:
+                lines.append(
+                    {
+                        "date": None,
+                        "type": "inference",
+                        "project": pname,
+                        "item": f"{dname} {kind} tokens ({req} requests)",
+                        "quantity": n,
+                        "unit": "tokens",
+                        "amount_usd": round(n / 1e6 * price, 4),
+                    }
+                )
+    gpu = round(sum(x["amount_usd"] for x in lines if x["type"] == "gpu"), 4)
+    inf = round(sum(x["amount_usd"] for x in lines if x["type"] == "inference"), 4)
+    return {
+        "month": month,
+        "status": "open" if datetime.now(UTC) < end else "closed",
+        "gpu_usd": gpu,
+        "inference_usd": inf,
+        "total_usd": round(gpu + inf, 4),
+        "prices": {
+            "input_per_mtok_usd": s.price_input_per_mtok_usd,
+            "output_per_mtok_usd": s.price_output_per_mtok_usd,
+        },
+        "note": "Estimates from your GPU hourly price and token prices; forge does not charge a card.",
+        "lines": lines,
+    }
+
+
+@router.get("/billing/statements")
+def statements(months: int = 6, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    now = datetime.now(UTC).replace(day=1)
+    out = []
+    for i in range(max(1, min(months, 36))):
+        m = (now - timedelta(days=1)).replace(day=1) if i else now
+        now = m
+        st = statement(db, user.org_id, m.strftime("%Y-%m"))
+        out.append({k: v for k, v in st.items() if k != "lines"} | {"lines": len(st["lines"])})
+    return out
+
+
+@router.get("/billing/statements/{month}")
+def get_statement(month: str, format: str = "json", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    st = statement(db, user.org_id, month)
+    if format != "csv":
+        return st
+    import csv
+    import io
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["date", "type", "project", "item", "quantity", "unit", "amount_usd"])
+    for x in st["lines"]:
+        w.writerow(
+            [x["date"] or "", x["type"], x["project"], x["item"], x["quantity"] or "", x["unit"], x["amount_usd"]]
+        )
+    w.writerow(["", "", "", "total", "", "", st["total_usd"]])
+    return Response(
+        buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="forge-statement-{month}.csv"'},
+    )

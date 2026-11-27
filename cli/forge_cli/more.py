@@ -632,7 +632,9 @@ billing_app = typer.Typer(help="What runs cost and how much inference you used."
 
 
 @billing_app.callback()
-def billing_show(days: int = 30) -> None:
+def billing_show(ctx: typer.Context, days: int = 30) -> None:
+    if ctx.invoked_subcommand:
+        return
     b = client.get("/v1/billing", params={"days": days})
     r = b["runs"]
     rprint(
@@ -797,3 +799,45 @@ def org_revoke_key(key_id: str) -> None:
         raise fail("no such key")
     client.call("DELETE", f"/v1/keys/{full}")
     rprint("Revoked.")
+
+
+@billing_app.command("statement")
+def billing_statement(
+    month: Annotated[str | None, typer.Argument(help="YYYY-MM (default: this month)")] = None,
+    csv: Annotated[Path | None, typer.Option(help="Save as CSV")] = None,
+) -> None:
+    """A month's line items: GPU runs and inference tokens at your prices."""
+    from datetime import UTC, datetime
+
+    month = month or datetime.now(UTC).strftime("%Y-%m")
+    if csv:
+        import httpx
+
+        from . import config
+
+        r = httpx.get(
+            f"{config.api_url()}/v1/billing/statements/{month}",
+            params={"format": "csv"},
+            headers={"Authorization": f"Bearer {config.api_key()}"},
+            timeout=60,
+        )
+        r.raise_for_status()
+        csv.write_text(r.text)
+        rprint(f"Saved {csv}")
+        return
+    st = client.get(f"/v1/billing/statements/{month}")
+    t = Table("DATE", "TYPE", "PROJECT", "ITEM", "QTY", "USD")
+    for x in st["lines"]:
+        t.add_row(
+            x["date"] or "",
+            x["type"],
+            x["project"],
+            x["item"],
+            f"{x['quantity'] or ''} {x['unit']}",
+            f"{x['amount_usd']:.4f}",
+        )
+    console.print(t)
+    rprint(
+        f"[bold]{month} ({st['status']}): ${st['total_usd']:.2f}[/bold]  (GPU ${st['gpu_usd']:.2f}, inference ${st['inference_usd']:.2f})"
+    )
+    rprint(f"[dim]{st['note']}[/dim]")

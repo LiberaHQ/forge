@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     scim_token: str = ""
     # Spend limit per calendar month (run cost estimates). 0 = no limit. Queued runs fail once it's reached.
     monthly_budget_usd: float = 0.0
+    # Prices for statements: hosted inference per million tokens (GPU runs use the worker's hourly price)
+    price_input_per_mtok_usd: float = 0.0
+    price_output_per_mtok_usd: float = 0.0
 
 
 @lru_cache

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
-import { api, del, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
+import { api, del, getCreds, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { PageHeader } from "./pages";
 
@@ -345,6 +345,7 @@ export function BillingPage() {
             <Card title="By project">{Object.entries(data.runs.by_project).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
             <Card title="By run type">{Object.entries(data.runs.by_kind).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
           </div>
+          <Statements />
           <Card title="Inference">
             {data.inference.length === 0 ? <Empty>No inference traffic in this period.</Empty> : (
               <table className="w-full text-sm">
@@ -557,5 +558,41 @@ export function OrgPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+interface Statement { month: string; status: string; gpu_usd: number; inference_usd: number; total_usd: number; lines: number; note: string }
+
+function Statements() {
+  const { data } = useApi<Statement[]>("/v1/billing/statements?months=6");
+  async function download(month: string) {
+    const { url, key } = { url: getCreds().url, key: getCreds().key };
+    const r = await fetch(`${url}/v1/billing/statements/${month}?format=csv`, { headers: { Authorization: `Bearer ${key}` } });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = `forge-statement-${month}.csv`;
+    a.click();
+  }
+  return (
+    <Card title="Monthly statements">
+      {!data ? <Empty>Loading…</Empty> : (
+        <>
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Month</th><th>GPU</th><th>Inference</th><th>Total</th><th>Lines</th><th /></tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {data.map((s) => (
+                <tr key={s.month}>
+                  <td className="py-2">{s.month} <span className="text-xs text-zinc-400">{s.status}</span></td>
+                  <td className="font-mono">${s.gpu_usd.toFixed(2)}</td><td className="font-mono">${s.inference_usd.toFixed(2)}</td>
+                  <td className="font-mono font-semibold">${s.total_usd.toFixed(2)}</td><td>{s.lines}</td>
+                  <td className="text-right"><button className="text-ember-500 hover:underline" onClick={() => download(s.month)}>CSV</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-2 text-xs text-zinc-500">{data[0]?.note} Token prices: FORGE_PRICE_INPUT_PER_MTOK_USD / FORGE_PRICE_OUTPUT_PER_MTOK_USD.</p>
+        </>
+      )}
+    </Card>
   );
 }

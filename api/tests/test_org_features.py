@@ -118,3 +118,24 @@ def test_collections_tags_versions_billing_budget(client, make_user, tmp_path, m
     assert "monthly budget" in client.get(f"/v1/runs/{run['id']}", headers=h).json()["error"]
     assert client.get("/v1/org/secrets", headers=h).json() == []
     json.dumps(b)
+
+
+def test_statements(client, make_user, tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    h, pid, key, _ = _project(client, make_user, tmp_path)
+    monkeypatch.setattr(get_settings(), "price_output_per_mtok_usd", 2.0)
+    run = client.post(
+        f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": {"model": "m", "dataset": "src"}}, headers=h
+    ).json()
+    with db.SessionLocal() as s:
+        s.get(Run, run["id"]).cost_estimate_usd = 0.25
+        s.commit()
+    month = datetime.now(UTC).strftime("%Y-%m")
+    st = client.get(f"/v1/billing/statements/{month}", headers=h).json()
+    assert st["gpu_usd"] == 0.25 and st["status"] == "open" and st["lines"][0]["item"].startswith("sft run")
+    csv = client.get(f"/v1/billing/statements/{month}?format=csv", headers=h)
+    assert csv.headers["content-type"].startswith("text/csv") and "total" in csv.text
+    lst = client.get("/v1/billing/statements?months=3", headers=h).json()
+    assert len(lst) == 3 and lst[0]["month"] == month and lst[0]["total_usd"] == 0.25
+    assert client.get("/v1/billing/statements/2026-13", headers=h).status_code == 422
