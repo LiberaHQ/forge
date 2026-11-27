@@ -650,3 +650,68 @@ def billing_show(days: int = 30) -> None:
             u["model"], str(u["requests"]), str(u["prompt_tokens"]), str(u["completion_tokens"]), str(u["errors"])
         )
     console.print(t)
+
+
+# --- hosted harnesses -----------------------------------------------------------------------------
+
+harnesses_app = typer.Typer(help="Run your environment + grader as a hosted service.", no_args_is_help=True)
+
+
+def _harness(name: str, project: str | None) -> dict:
+    p = resolve_project(project)
+    h = next((x for x in client.get(f"/v1/projects/{p['id']}/harnesses") if x["name"] == name), None)
+    if h is None:
+        raise fail(f"no hosted harness '{name}'")
+    return h
+
+
+@harnesses_app.command("create")
+def harnesses_create(
+    name: str,
+    env: Annotated[str, typer.Option(help="Environment from forge.yaml")],
+    grader: Annotated[str, typer.Option(help="Grader from forge.yaml")],
+    secret: Annotated[list[str] | None, typer.Option("--secret")] = None,
+    project_file: Annotated[Path, typer.Option()] = Path("forge.yaml"),
+    project: ProjectOpt = None,
+) -> None:
+    """Host your environment and grader (the worker runs them). Use the printed URL with forge_sdk.remote."""
+    from forge_sdk import ForgeProject, ProjectError
+
+    try:
+        proj = ForgeProject(project_file)
+        proj.get("environments", env)
+        proj.get("graders", grader)
+    except ProjectError as e:
+        raise fail(str(e)) from e
+    p = resolve_project(project)
+    body = {"name": name, "env": env, "grader": grader, "secrets": secret or [],
+            "bundle": upload_bundle(p, project_file), "project_file": project_file.name}
+    h = client.post(f"/v1/projects/{p['id']}/harnesses", body)
+    rprint(f"Hosted harness [bold]{name}[/bold] is {h['status']}.\n  url: {h['url']}\n"
+           "  forge.yaml: environments: {mine: {class: forge_sdk.remote:HttpEnvironment, "
+           f"config: {{url: {h['url']}, api_key_env: FORGE_API_KEY}}}}}}")
+
+
+@harnesses_app.command("list")
+def harnesses_list(project: ProjectOpt = None) -> None:
+    p = resolve_project(project)
+    t = Table("NAME", "ENV", "GRADER", "STATUS", "URL")
+    for h in client.get(f"/v1/projects/{p['id']}/harnesses"):
+        t.add_row(h["name"], h["env"], h["grader"], status(h["status"]), h["url"])
+    console.print(t)
+
+
+@harnesses_app.command("start")
+def harnesses_start(name: str, project: ProjectOpt = None) -> None:
+    rprint(f"{name}: {client.post(f'/v1/harnesses/{_harness(name, project)['id']}/start')['status']}")
+
+
+@harnesses_app.command("stop")
+def harnesses_stop(name: str, project: ProjectOpt = None) -> None:
+    rprint(f"{name}: {client.post(f'/v1/harnesses/{_harness(name, project)['id']}/stop')['status']}")
+
+
+@harnesses_app.command("delete")
+def harnesses_delete(name: str, project: ProjectOpt = None) -> None:
+    client.call("DELETE", f"/v1/harnesses/{_harness(name, project)['id']}")
+    rprint(f"Deleted {name}.")

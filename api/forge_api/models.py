@@ -413,3 +413,26 @@ class OrgSecret(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class HostedHarness(Base):
+    """Your environment + grader from a code bundle, run by the platform as an HTTP service
+    (forge_sdk.remote protocol), reachable through the API at /v1/harnesses/{id}/h/..."""
+
+    __tablename__ = "hosted_harnesses"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    bundle: Mapped[str] = mapped_column(String(500))
+    project_file: Mapped[str] = mapped_column(String(200), default="forge.yaml")
+    env: Mapped[str] = mapped_column(String(100))
+    grader: Mapped[str] = mapped_column(String(100))
+    secrets: Mapped[list] = mapped_column(JSON, default=list)
+    desired: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(20), default="starting")  # starting, running, stopped, failed
+    port: Mapped[int | None] = mapped_column(Integer)
+    internal_key_encrypted: Mapped[bytes] = mapped_column(LargeBinary)  # the worker's server checks it
+    error: Mapped[str | None] = mapped_column(Text)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()

@@ -29,7 +29,7 @@ from forge_api.settings import get_settings  # noqa: E402
 from forge_api.storage import get_storage  # noqa: E402
 
 TABLES = (
-    "org_secrets, project_versions, collections, workflows, deployment_versions, routers, deployment_usage, "
+    "hosted_harnesses, org_secrets, project_versions, collections, workflows, deployment_versions, routers, deployment_usage, "
     "deployments, serving_nodes, eval_scores, run_events, checkpoints, runs, "
     "datasets, secrets, projects, api_keys, users, orgs"
 )

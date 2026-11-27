@@ -20,6 +20,7 @@ from forge_api.models import Run, ServingNode
 from forge_api.workflows import advance as advance_workflows
 
 from .checks import run_check
+from .harnesses import HarnessManager
 from .online import score_conversations
 from .provider import ProviderError, SSHProvider
 from .runner import Runner, claim_next, orphaned_runs, reap, reap_job_servers
@@ -46,6 +47,7 @@ def main() -> None:
     provider = SSHProvider(s)
     runner = Runner(provider, s)
     mgr: ServingManager | None = None
+    harness_mgr = HarnessManager()
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(
         f"forge worker: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, waiting for jobs"
@@ -91,6 +93,11 @@ def main() -> None:
                     print("serving: stopped")
 
             try:
+                harness_mgr.tick()
+            except Exception as e:  # noqa: BLE001 - hosted harnesses must never stop the worker
+                print(f"hosted harness problem: {e}")
+
+            try:
                 with SessionLocal() as db:
                     if n := advance_workflows(db, run_check):
                         print(f"workflows: {n} step change(s)")
@@ -125,6 +132,7 @@ def main() -> None:
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+        harness_mgr.stop_all()
         if mgr is not None:
             mgr.stop_server()
             mgr._set_node(healthy=False, message="worker stopped")
