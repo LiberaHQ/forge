@@ -80,6 +80,7 @@ class RunOut(Out):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    result: dict[str, Any] | None = None
 
 
 class RunStatusIn(BaseModel):

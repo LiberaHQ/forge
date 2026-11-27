@@ -33,7 +33,8 @@ class FakeGPU:
         self._p(remote_rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(local, self._p(remote_rel))
 
-    def start(self, spec_rel, log_rel):
+    def start(self, module, args, log_rel):
+        spec_rel = args[args.index("--config") + 1]
         self.spec = json.loads(self._p(spec_rel).read_text())
         self.out = self._p(self.spec["output_dir"])
         (self.out / "trainer_state").mkdir(parents=True)

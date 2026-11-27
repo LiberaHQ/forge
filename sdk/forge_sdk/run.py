@@ -1,0 +1,76 @@
+"""Run one eval from the command line. The forge worker starts this in its own process,
+with no platform secrets in its environment, so user code can't read them.
+
+    python -m forge_sdk.run --project forge.yaml --agent math --env math --grader math \\
+        --dataset tasks.jsonl --base-url http://localhost:8000/v1 --model my-model --out traces.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .model import ChatModel
+from .project import ForgeProject, ProjectError
+from .runner import run_eval
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--agent", required=True)
+    ap.add_argument("--env", required=True)
+    ap.add_argument("--grader", required=True)
+    ap.add_argument("--user")
+    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--summary")
+    ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--limit", type=int)
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--max-tokens", type=int, default=512)
+    ap.add_argument("--pass-threshold", type=float, default=1.0)
+    ap.add_argument("--episode-timeout", type=float, default=300)
+    a = ap.parse_args(argv)
+
+    try:
+        proj = ForgeProject(a.project)
+        agent, env, grader = proj.get("agents", a.agent), proj.get("environments", a.env), proj.get("graders", a.grader)
+        user = proj.get("users", a.user) if a.user else None
+    except ProjectError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    tasks = [json.loads(ln) for ln in Path(a.dataset).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    tasks = tasks[: a.limit] if a.limit else tasks
+    chat = ChatModel(a.base_url, a.model, temperature=a.temperature, max_tokens=a.max_tokens, timeout=a.episode_timeout)
+
+    with open(a.out, "w") as f:
+
+        def save(t):
+            f.write(json.dumps(t.to_dict(), ensure_ascii=False, default=str) + "\n")
+            f.flush()
+
+        result = run_eval(
+            tasks,
+            lambda: agent.make(chat),
+            env.make,
+            grader.make,
+            (lambda: user.make(chat)) if user else None,
+            concurrency=a.concurrency,
+            pass_threshold=a.pass_threshold,
+            on_trace=save,
+            episode_timeout=a.episode_timeout,
+        )
+    summary = result.summary()
+    if a.summary:
+        Path(a.summary).write_text(json.dumps(summary))
+    print(json.dumps(summary))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

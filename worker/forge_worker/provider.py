@@ -5,9 +5,11 @@ the same methods later."""
 from __future__ import annotations
 
 import shlex
+import socket
 import subprocess
+import time
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from .settings import WorkerSettings
 
@@ -21,7 +23,11 @@ class Provider(Protocol):
 
     def prepare(self, trainer_dir: Path) -> None: ...
     def put_file(self, local: Path, remote_rel: str) -> None: ...
-    def start(self, spec_rel: str, log_rel: str) -> int: ...
+    def start(self, module: str, args: list[str], log_rel: str) -> int: ...
+    def put_dir(self, local: Path, remote_rel: str) -> None: ...
+    def wait_http(self, port: int, path: str, timeout: float) -> bool: ...
+    def tunnel(self, remote_port: int) -> tuple[int, Any]: ...
+    def close_tunnel(self, handle: Any) -> None: ...
     def is_alive(self, pid: int) -> bool: ...
     def kill(self, pid: int) -> None: ...
     def read_lines(self, remote_rel: str, start: int) -> list[str]: ...
@@ -106,13 +112,68 @@ class SSHProvider:
         self.sh(f"mkdir -p {shlex.quote(str(Path(remote_rel).parent))}")
         self._rsync(str(local), f"{self.target}:{self.workdir}/{remote_rel}")
 
-    def start(self, spec_rel: str, log_rel: str) -> int:
+    def start(self, module: str, args: list[str], log_rel: str) -> int:
+        """Start `python -m module args...` in the background on the machine; returns its pid."""
         hf = shlex.quote(f"{self.s.remote_dir.rstrip('/')}/hf_cache")
+        argv = " ".join(shlex.quote(a) for a in args)
         out = self.sh(
-            f"HF_HOME={hf} setsid nohup {self.s.python} -m forge_trainer.sft --config {shlex.quote(spec_rel)} "
-            f"> {shlex.quote(log_rel)} 2>&1 < /dev/null & echo $!"
+            f"mkdir -p {shlex.quote(str(Path(log_rel).parent))}; HF_HOME={hf} setsid nohup {self.s.python} -m "
+            f"{module} {argv} > {shlex.quote(log_rel)} 2>&1 < /dev/null & echo $!"
         )
         return int(out.strip().splitlines()[-1])
+
+    def put_dir(self, local: Path, remote_rel: str) -> None:
+        self.sh(f"mkdir -p {shlex.quote(remote_rel)}")
+        self._rsync(f"{local}/", f"{self.target}:{self.workdir}/{remote_rel}/")
+
+    def wait_http(self, port: int, path: str, timeout: float) -> bool:
+        """Wait (on the machine) until http://localhost:port/path answers."""
+        tries = max(1, int(timeout / 3))
+        out = self.sh(
+            f"for i in $(seq 1 {tries}); do curl -sf localhost:{port}{path} >/dev/null && echo READY && break; "
+            f"sleep 3; done",
+            timeout=timeout + 60,
+            check=False,
+        )
+        return "READY" in out
+
+    def tunnel(self, remote_port: int) -> tuple[int, Any]:
+        """Forward a free local port to the machine's remote_port; returns (local_port, handle)."""
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            local = sock.getsockname()[1]
+        proc = subprocess.Popen(
+            [
+                *self.ssh_base,
+                "-N",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-L",
+                f"{local}:localhost:{remote_port}",
+                self.target,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        for _ in range(100):  # until the forward accepts connections
+            if proc.poll() is not None:
+                raise ProviderError(f"ssh tunnel failed: {proc.stderr.read().decode()[-300:]}")
+            try:
+                socket.create_connection(("127.0.0.1", local), timeout=1).close()
+                return local, proc
+            except OSError:
+                time.sleep(0.2)
+        proc.terminate()
+        raise ProviderError("ssh tunnel did not come up")
+
+    def close_tunnel(self, handle: Any) -> None:
+        if handle is not None and handle.poll() is None:
+            handle.terminate()
+            try:
+                handle.wait(5)
+            except subprocess.TimeoutExpired:
+                handle.kill()
 
     def is_alive(self, pid: int) -> bool:
         return "ALIVE" in self.sh(f"kill -0 {pid} 2>/dev/null && echo ALIVE", check=False)

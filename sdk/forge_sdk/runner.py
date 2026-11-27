@@ -6,6 +6,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
 from typing import Any
 
@@ -95,20 +96,48 @@ def run_eval(
     max_turns: int = 10,
     pass_threshold: float = 1.0,
     on_trace: Callable[[Trace], None] | None = None,
+    episode_timeout: float | None = None,
 ) -> EvalResult:
-    """Fresh agent/environment/grader per episode, so classes may keep per-episode state."""
+    """Fresh agent/environment/grader per episode, so classes may keep per-episode state.
+    An episode that passes episode_timeout seconds scores 0 with a timeout error."""
     tasks = list(tasks)
 
     def one(i: int) -> Trace:
         task = tasks[i]
-        tid = str(task.get("id", i))
-        t = run_episode(
-            task, tid, make_agent(), make_env(), make_grader(), make_user() if make_user else None, max_turns
+        return run_episode(
+            task,
+            str(task.get("id", i)),
+            make_agent(),
+            make_env(),
+            make_grader(),
+            make_user() if make_user else None,
+            max_turns,
         )
+
+    pool = ThreadPoolExecutor(max_workers=max(1, concurrency))
+    futures = [pool.submit(one, i) for i in range(len(tasks))]
+    traces: list[Trace] = []
+    deadline_start = time.time()
+    for i, fut in enumerate(futures):
+        try:
+            # Tasks run in parallel, so each one's deadline counts from when the eval began,
+            # plus one timeout per wave of `concurrency` tasks before it.
+            wait = None
+            if episode_timeout:
+                wave = i // max(1, concurrency) + 1
+                wait = max(0.0, deadline_start + wave * episode_timeout - time.time())
+            t = fut.result(timeout=wait)
+        except FuturesTimeout:
+            task = tasks[i]
+            t = Trace(
+                task_id=str(task.get("id", i)),
+                task=task,
+                score=0.0,
+                explanation="timed out",
+                error=f"episode: timed out after {episode_timeout:g}s",
+            )
         if on_trace:
             on_trace(t)
-        return t
-
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        traces = list(pool.map(one, range(len(tasks))))
+        traces.append(t)
+    pool.shutdown(wait=False, cancel_futures=True)
     return EvalResult(traces=traces, pass_threshold=pass_threshold)

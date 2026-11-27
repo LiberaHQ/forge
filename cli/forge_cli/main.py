@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 from pathlib import Path
 from typing import Annotated, Any
@@ -13,8 +14,10 @@ from rich.console import Console
 from rich.table import Table
 
 from forge_common.jsonl import BadLine, validate
+from forge_sdk import ForgeProject, ProjectError
 
 from . import client, config
+from .bundle import make_bundle
 from .client import fail
 from .evals import eval_app
 
@@ -316,9 +319,13 @@ def train_run(
         typer.Option("--config", exists=True, dir_okay=False, help="JSON spec, like trainer/configs/*.json"),
     ] = None,
     set_: Annotated[list[str] | None, typer.Option("--set", help="Override a spec field, key=value")] = None,
+    agent: Annotated[str | None, typer.Option(help="With --eval-dataset: eval the result with this agent")] = None,
+    env: Annotated[str | None, typer.Option(help="With --eval-dataset: environment")] = None,
+    grader: Annotated[str | None, typer.Option(help="With --eval-dataset: grader")] = None,
+    project_file: Annotated[Path, typer.Option(help="forge.yaml that registers agent/env/grader")] = Path("forge.yaml"),
     project: ProjectOpt = None,
 ) -> None:
-    """Queue a training run."""
+    """Queue a training run. With --eval-dataset and --agent/--env/--grader, the final checkpoint is evaluated."""
     if method not in ("sft", "grpo"):
         raise fail("--method must be sft or grpo")
     p = resolve_project(project)
@@ -331,6 +338,10 @@ def train_run(
     spec.update(model=model, dataset=train_dataset)
     if eval_dataset:
         spec["eval_dataset"] = eval_dataset
+        if agent and env and grader:
+            spec["eval"] = eval_spec(p, project_file, agent, env, grader, None, eval_dataset)
+        elif agent or env or grader:
+            raise fail("give all of --agent, --env and --grader to evaluate the trained model")
     spec.update(_parse_set(set_ or []))
     run = client.post(f"/v1/projects/{p['id']}/runs", {"kind": method, "spec": spec})
     rprint(f"Queued {method} run [bold]{run['id'][:8]}[/bold] on {model} with dataset {train_dataset}.")
@@ -402,3 +413,163 @@ def train_stop(run_id: str, project: ProjectOpt = None) -> None:
 
 if __name__ == "__main__":
     app()
+
+
+# --- evals on the platform -------------------------------------------------------
+
+
+def upload_bundle(p: dict, project_file: Path) -> str:
+    """Upload the code next to forge.yaml (once per unique content); returns its storage key."""
+    blob, sha, skipped = make_bundle(project_file.resolve().parent)
+    for name in skipped:
+        rprint(f"[yellow]skipped {name} (over 20 MB; code bundles are for code)[/yellow]")
+    b = client.post(f"/v1/projects/{p['id']}/bundles", {"sha256": sha})
+    if not b["exists"]:
+        with tempfile.NamedTemporaryFile(suffix=".tgz") as f:
+            f.write(blob)
+            f.flush()
+            client.upload_file(b["upload_url"], f.name, len(blob))
+        rprint(f"Uploaded code bundle {sha[:12]} ({len(blob) / 1024:.0f} KB)")
+    return b["key"]
+
+
+def eval_spec(p: dict, project_file: Path, agent: str, env: str, grader: str, user: str | None, dataset: str) -> dict:
+    if not project_file.exists():
+        raise fail(f"{project_file} not found. Pass --project-file path/to/forge.yaml")
+    try:  # catch typos before anything is uploaded
+        proj = ForgeProject(project_file)
+        proj.get("agents", agent), proj.get("environments", env), proj.get("graders", grader)
+        if user:
+            proj.get("users", user)
+    except ProjectError as e:
+        raise fail(str(e)) from e
+    spec = {
+        "agent": agent,
+        "env": env,
+        "grader": grader,
+        "dataset": dataset,
+        "bundle": upload_bundle(p, project_file),
+        "project_file": project_file.name,
+    }
+    if user:
+        spec["user"] = user
+    return spec
+
+
+@eval_app.command("run")
+def eval_run(
+    agent: Annotated[str, typer.Option()],
+    env: Annotated[str, typer.Option()],
+    grader: Annotated[str, typer.Option()],
+    dataset: Annotated[str, typer.Option(help="Dataset name in this project")],
+    model: Annotated[str | None, typer.Option(help="Base model, e.g. Qwen/Qwen3-0.6B")] = None,
+    checkpoint: Annotated[str | None, typer.Option(help="Checkpoint id to evaluate")] = None,
+    run: Annotated[str | None, typer.Option("--run", help="Evaluate this training run's final checkpoint")] = None,
+    user: Annotated[str | None, typer.Option(help="Simulated user for multi-turn tasks")] = None,
+    project_file: Annotated[Path, typer.Option(help="forge.yaml that registers the classes")] = Path("forge.yaml"),
+    limit: Annotated[int | None, typer.Option(help="Only the first N tasks")] = None,
+    concurrency: Annotated[int, typer.Option()] = 4,
+    max_tokens: Annotated[int, typer.Option()] = 512,
+    pass_threshold: Annotated[float, typer.Option()] = 1.0,
+    project: ProjectOpt = None,
+) -> None:
+    """Queue an eval on the GPU: the model is served there and your code scores every task."""
+    if sum(x is not None for x in (model, checkpoint, run)) != 1:
+        raise fail("give exactly one of --model, --checkpoint or --run")
+    p = resolve_project(project)
+    if run:
+        r = resolve_run(run, project)
+        stored = [c for c in client.get(f"/v1/runs/{r['id']}/checkpoints") if c["r2_prefix"].startswith("runs/")]
+        if not stored:
+            raise fail(f"run {run} has no finished checkpoint yet")
+        checkpoint = stored[-1]["id"]
+    spec = eval_spec(p, project_file, agent, env, grader, user, dataset)
+    spec.update(concurrency=concurrency, max_tokens=max_tokens, pass_threshold=pass_threshold)
+    if limit:
+        spec["limit"] = limit
+    if model:
+        spec["model"] = model
+    if checkpoint:
+        spec["checkpoint_id"] = checkpoint
+    r = client.post(f"/v1/projects/{p['id']}/runs", {"kind": "eval", "spec": spec})
+    target = f"checkpoint {checkpoint[:8]}" if checkpoint else model
+    rprint(f"Queued eval [bold]{r['id'][:8]}[/bold] of {target} on dataset {dataset}.")
+    rprint(f"Follow it with: [bold]forge eval logs {r['id'][:8]} -f[/bold]")
+
+
+@eval_app.command("list")
+def eval_list(project: ProjectOpt = None) -> None:
+    """List eval runs with their scores."""
+    p = resolve_project(project)
+    t = Table("eval", "model / checkpoint", "dataset", "status", "mean", "pass", "created")
+    for r in client.get(f"/v1/projects/{p['id']}/runs"):
+        if r["kind"] != "eval":
+            continue
+        res = r.get("result") or {}
+        target = f"ckpt {r['spec']['checkpoint_id'][:8]}" if r["spec"].get("checkpoint_id") else r["spec"].get("model")
+        t.add_row(
+            r["id"][:8],
+            str(target),
+            r["spec"].get("dataset", ""),
+            status(r["status"]),
+            f"{res['mean_score']:.3f}" if res else "—",
+            f"{res['pass_rate']:.0%}" if res else "—",
+            ago(r["created_at"]),
+        )
+    console.print(t)
+
+
+@eval_app.command("get")
+def eval_get(run_id: str, project: ProjectOpt = None) -> None:
+    """Show an eval's result and spec."""
+    train_get(run_id, project)
+    res = resolve_run(run_id, project).get("result")
+    if res:
+        rprint(
+            f"[bold]mean score {res['mean_score']:.3f}[/bold]  pass rate {res['pass_rate']:.1%}  "
+            f"errors {res['errors']}  tasks {res['tasks']}"
+        )
+
+
+@eval_app.command("logs")
+def eval_logs(
+    run_id: str, follow: Annotated[bool, typer.Option("--follow", "-f")] = False, project: ProjectOpt = None
+) -> None:
+    """Print an eval's log events."""
+    train_logs(run_id, follow, project)
+
+
+@eval_app.command("scores")
+def eval_scores(
+    run_id: str, failed: Annotated[bool, typer.Option(help="Only tasks below 1.0")] = False, project: ProjectOpt = None
+) -> None:
+    """Per-task scores of an eval."""
+    r = resolve_run(run_id, project)
+    t = Table("task", "score", "why")
+    for s_ in client.get(f"/v1/runs/{r['id']}/scores"):
+        if failed and s_["score"] >= 1:
+            continue
+        why = (s_["error"] or "").splitlines()[0] if s_["error"] else s_["explanation"]
+        t.add_row(s_["task_id"], f"{s_['score']:.2f}", why[:100])
+    console.print(t)
+
+
+@eval_app.command("trace")
+def eval_trace(run_id: str, task: str, project: ProjectOpt = None) -> None:
+    """Show one task's full trace: every message, the score and the grader's reason."""
+    r = resolve_run(run_id, project)
+    rows = client.get(f"/v1/runs/{r['id']}/traces", params={"task_id": task})["traces"]
+    if not rows:
+        raise fail(f"no trace for task {task}")
+    tr = rows[0]
+    for m in tr["messages"]:
+        rprint(f"[bold]{m['role']}[/bold]: {m['content']}\n")
+    rprint(f"score [bold]{tr['score']}[/bold]: {tr['explanation']}")
+    if tr.get("error"):
+        rprint(f"[red]{tr['error']}[/red]")
+
+
+@eval_app.command("stop")
+def eval_stop(run_id: str, project: ProjectOpt = None) -> None:
+    """Cancel an eval."""
+    train_stop(run_id, project)

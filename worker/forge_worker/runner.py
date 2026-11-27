@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from forge_api.db import SessionLocal
-from forge_api.models import Checkpoint, Dataset, DatasetStatus, Run, RunKind, RunStatus
+from forge_api.models import Checkpoint, Dataset, DatasetStatus, Run, RunEvent, RunKind, RunStatus
 from forge_api.services import log, transition
 from forge_api.settings import REPO_ROOT
 from forge_api.storage import get_storage
@@ -26,7 +26,7 @@ from .provider import Provider, ProviderError
 from .settings import WorkerSettings
 
 TRAINER_DIR = REPO_ROOT / "trainer"
-SUPPORTED = {RunKind.sft}
+SUPPORTED = {RunKind.sft, RunKind.eval}
 
 
 class RunFailed(Exception):
@@ -67,14 +67,14 @@ def build_spec(platform_spec: dict, run_id: uuid.UUID, allowed: set[str]) -> tup
     """Platform spec -> the trainer's spec. Returns (spec, warnings about dropped keys)."""
     out, dropped = {}, []
     for k, v in platform_spec.items():
-        if k in ("dataset", "eval_dataset", "output_dir"):
+        if k in ("dataset", "eval_dataset", "output_dir", "eval"):
             continue
         (out.__setitem__(k, v) if k in allowed else dropped.append(k))
     out["dataset"] = f"runs/{run_id}/train.jsonl"
     out["output_dir"] = f"outputs/run-{run_id}"
     warnings = [f"ignored spec keys the trainer doesn't know: {', '.join(sorted(dropped))}"] if dropped else []
-    if "eval_dataset" in platform_spec:
-        warnings.append("eval_dataset is not used yet (evals arrive in Phase 3); a held-out slice is used instead")
+    if "eval_dataset" in platform_spec and "eval" not in platform_spec:
+        warnings.append("eval_dataset was given without --agent/--env/--grader, so no eval will run afterwards")
     return out, warnings
 
 
@@ -93,6 +93,15 @@ class Runner:
         self.sleep = sleep
 
     def execute(self, run_id: uuid.UUID) -> RunStatus:
+        with SessionLocal() as db:
+            kind = db.get(Run, run_id).kind
+        if kind == RunKind.eval:
+            from .evaljob import EvalJob
+
+            return EvalJob(self.p, self.s, TRAINER_DIR, self.sleep).execute(run_id)
+        return self._train(run_id)
+
+    def _train(self, run_id: uuid.UUID) -> RunStatus:
         pid = None
         rid = run_id
         out_rel = f"outputs/run-{rid}"
@@ -124,7 +133,7 @@ class Runner:
                 run = db.get(Run, rid)
                 if run.status == RunStatus.cancelled:
                     return RunStatus.cancelled
-                pid = self.p.start(f"runs/{rid}/spec.json", f"runs/{rid}/train.log")
+                pid = self.p.start("forge_trainer.sft", ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
                 log(db, run, f"training started (pid {pid}, {ds.row_count:,} examples of {ds.name})")
                 transition(db, run, RunStatus.running)
 
@@ -244,7 +253,22 @@ class Runner:
                 f"{info.get('last_loss', 0):.2f}, {info.get('runtime_min')} min)",
             )
             transition(db, run, RunStatus.succeeded)
+            self._queue_followup_eval(db, run, ck)
         return RunStatus.succeeded
+
+    @staticmethod
+    def _queue_followup_eval(db, run: Run, ck: Checkpoint) -> None:
+        """A training run started with an eval set gets an eval run on its final checkpoint."""
+        ev = run.spec.get("eval")
+        if not ev:
+            return
+        spec = {**ev, "checkpoint_id": str(ck.id), "model": run.spec.get("model"), "source_run": str(run.id)}
+        follow = Run(project_id=run.project_id, kind=RunKind.eval, spec=spec)
+        db.add(follow)
+        db.flush()
+        db.add(RunEvent(run_id=follow.id, message=f"eval run queued for checkpoint {ck.step} of run {str(run.id)[:8]}"))
+        db.commit()
+        log(db, run, f"queued eval run {str(follow.id)[:8]} on the final checkpoint")
 
     def _fail(self, rid: uuid.UUID, pid: int | None, msg: str) -> RunStatus:
         if pid is not None:

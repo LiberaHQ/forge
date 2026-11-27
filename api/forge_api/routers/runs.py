@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Checkpoint, Run, RunEvent, RunKind, RunStatus, User
+from ..models import Checkpoint, Dataset, Run, RunEvent, RunKind, RunStatus, User
 from ..schemas import CheckpointIn, CheckpointOut, EventIn, EventOut, RunIn, RunOut, RunStatusIn
 from ..security import current_user
 from ..services import transition
@@ -22,6 +22,8 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
     project_for(db, user, project_id)
     if body.kind in (RunKind.sft, RunKind.grpo) and not body.spec.get("model"):
         raise HTTPException(422, "spec.model is required for training runs")
+    if body.kind == RunKind.eval:
+        check_eval_spec(db, user, project_id, body.spec)
     run = Run(project_id=project_id, kind=body.kind, spec=body.spec, cost_estimate_usd=body.cost_estimate_usd)
     db.add(run)
     db.flush()
@@ -29,6 +31,28 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
     db.commit()
     db.refresh(run)
     return run
+
+
+def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) -> None:
+    """Fills spec.model from the checkpoint's run when only a checkpoint is given."""
+    missing = [k for k in ("agent", "env", "grader", "dataset", "bundle") if not spec.get(k)]
+    if missing:
+        raise HTTPException(422, f"eval spec needs: {', '.join(missing)}")
+    if not db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == spec["dataset"])):
+        raise HTTPException(422, f"dataset '{spec['dataset']}' not found in this project")
+    if spec.get("checkpoint_id"):
+        try:
+            ck = db.get(Checkpoint, uuid.UUID(str(spec["checkpoint_id"])))
+        except ValueError:
+            ck = None
+        if ck is None:
+            raise HTTPException(422, "checkpoint not found")
+        source = run_for(db, user, ck.run_id)
+        if not ck.r2_prefix.startswith("runs/"):
+            raise HTTPException(422, "that checkpoint is still on the GPU machine; evaluate the run's final checkpoint")
+        spec.setdefault("model", source.spec.get("model"))
+    if not spec.get("model"):
+        raise HTTPException(422, "give spec.model (a base model) or spec.checkpoint_id")
 
 
 @router.get("/projects/{project_id}/runs", response_model=list[RunOut])

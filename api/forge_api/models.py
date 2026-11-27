@@ -153,6 +153,22 @@ class Run(Base):
     created_at: Mapped[datetime] = _created()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Outcome numbers, e.g. an eval's {"mean_score", "pass_rate", "tasks", "errors"}
+    result: Mapped[dict | None] = mapped_column(JSON)
+
+
+class EvalScore(Base):
+    """One row per task of an eval run, so scores can be compared across runs in SQL."""
+
+    __tablename__ = "eval_scores"
+    __table_args__ = (UniqueConstraint("run_id", "task_id"),)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    task_id: Mapped[str] = mapped_column(String(200))
+    score: Mapped[float] = mapped_column(Float)
+    error: Mapped[str | None] = mapped_column(Text)
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
 
 
 class Checkpoint(Base):

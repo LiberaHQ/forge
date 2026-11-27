@@ -1,0 +1,103 @@
+"""Code bundles, eval scores, traces and training metrics."""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import EvalScore, User
+from ..security import current_user
+from ..storage import LINK_TTL, get_storage
+from .deps import project_for, run_for
+
+router = APIRouter(prefix="/v1", tags=["evals"])
+
+
+class BundleIn(BaseModel):
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class BundleOut(BaseModel):
+    key: str
+    exists: bool
+    upload_url: str | None = None
+    expires_in: int | None = None
+
+
+def bundle_key(project_id: uuid.UUID, sha256: str) -> str:
+    return f"bundles/{project_id}/{sha256}.tgz"
+
+
+@router.post("/projects/{project_id}/bundles", response_model=BundleOut)
+def bundle(project_id: uuid.UUID, body: BundleIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Your project code (agents, environments, graders) as a tarball named by its hash.
+    Uploaded once; later runs with the same code reuse it."""
+    project_for(db, user, project_id)
+    key = bundle_key(project_id, body.sha256)
+    st = get_storage()
+    if st.exists(key):
+        return BundleOut(key=key, exists=True)
+    return BundleOut(key=key, exists=False, upload_url=st.upload_url(key), expires_in=LINK_TTL)
+
+
+class ScoreOut(BaseModel):
+    task_id: str
+    score: float
+    error: str | None
+    explanation: str
+    seconds: float
+
+
+@router.get("/runs/{run_id}/scores", response_model=list[ScoreOut])
+def scores(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    run_for(db, user, run_id)
+    rows = db.scalars(select(EvalScore).where(EvalScore.run_id == run_id)).all()
+
+    def natural(s: EvalScore):  # "2" before "10"
+        return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s.task_id)]
+
+    return [
+        ScoreOut(task_id=r.task_id, score=r.score, error=r.error, explanation=r.explanation, seconds=r.seconds)
+        for r in sorted(rows, key=natural)
+    ]
+
+
+def _jsonl(key: str) -> list[dict]:
+    st = get_storage()
+    if not st.exists(key):
+        return []
+    return [json.loads(ln) for ln in st.iter_lines(key) if ln.strip()]
+
+
+@router.get("/runs/{run_id}/traces")
+def traces(
+    run_id: uuid.UUID,
+    failed_only: bool = False,
+    task_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Full traces of an eval run: every message, model call, score and error."""
+    run_for(db, user, run_id)
+    rows = _jsonl(f"runs/{run_id}/traces.jsonl")
+    if task_id is not None:
+        rows = [t for t in rows if t.get("task_id") == task_id]
+    if failed_only:
+        rows = [t for t in rows if (t.get("score") or 0) < 1 or t.get("error")]
+    return {"total": len(rows), "traces": rows[offset : offset + max(1, min(limit, 200))]}
+
+
+@router.get("/runs/{run_id}/metrics")
+def metrics(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    """Training metrics (loss, learning rate, ...) logged by the trainer, one row per logging step."""
+    run_for(db, user, run_id)
+    return _jsonl(f"runs/{run_id}/metrics.jsonl")

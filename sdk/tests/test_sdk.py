@@ -158,3 +158,17 @@ def test_cli_eval_local(tmp_path, monkeypatch):
 
 def test_grade_type():
     assert Grade(1.0).explanation == ""
+
+
+def test_slow_episode_times_out_but_eval_finishes():
+    import time
+
+    def slow(q):
+        if "muffins" in q:
+            time.sleep(2)
+        return f"Answer: {ANSWERS[q]}"
+
+    m = model(slow)
+    r = run_eval(TASKS[:3], lambda: MathAgent(m), MathEnvironment, MathGrader, concurrency=3, episode_timeout=0.5)
+    assert len(r.traces) == 3
+    assert r.traces[0].error.startswith("episode: timed out") and r.traces[1].score == 1.0

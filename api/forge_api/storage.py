@@ -27,6 +27,7 @@ class Storage(Protocol):
     def exists(self, key: str) -> bool: ...
     def delete(self, key: str) -> None: ...
     def put_file(self, key: str, path: Path) -> None: ...
+    def get_file(self, key: str, path: Path) -> None: ...
 
 
 # --- local disk ---------------------------------------------------------------
@@ -90,6 +91,9 @@ class LocalStorage:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
 
+    def get_file(self, key: str, path: Path) -> None:
+        shutil.copyfile(self.path(key), path)
+
 
 # --- S3 / R2 -----------------------------------------------------------------
 
@@ -139,6 +143,9 @@ class S3Storage:
 
     def put_file(self, key: str, path: Path) -> None:
         self.s3.upload_file(str(path), self.bucket, key)
+
+    def get_file(self, key: str, path: Path) -> None:
+        self.s3.download_file(self.bucket, key, str(path))
 
 
 @lru_cache
