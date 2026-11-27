@@ -1226,9 +1226,11 @@ def inference_chat(
     console.print(f"[dim]{model} · {' · '.join(parts)}[/dim]")
 
 
-from .more import workflow_app  # noqa: E402  (registers more inference commands too)
+if __name__ == "__main__":  # python -m forge_cli.main: use the imported module so more.py registers once
+    from forge_cli.main import app as _app
 
-app.add_typer(workflow_app, name="workflow")
+    _app()
+else:
+    from .more import workflow_app  # noqa: E402  (also adds inference update/versions)
 
-if __name__ == "__main__":
-    app()
+    app.add_typer(workflow_app, name="workflow")
