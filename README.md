@@ -196,6 +196,10 @@ application" with redirect URI `http://localhost:8800/v1/auth/google/callback`) 
 `FORGE_DEFAULT_ORG`, sessions last 7 days and **Log out** ends them. API keys still work for the CLI, scripts and the
 "Use an API key instead" link.
 
+**Coding agents.** Point Claude Code or Cursor at `http://localhost:3000/agents.md` ("Fetch
+http://localhost:3000/agents.md and follow it"): it checks the API, signs in the CLI, connects the
+read-only MCP server and explains the everyday commands.
+
 **Playground.** Try any ready deployment or router with your forge key: the console's **Playground** (top bar, or
 **Try it** on a deployment) streams answers, can send the same prompt to two models side by side, shows latency, time
 to first token, tokens, which deployment a router picked and the trace id, and gives the same request as Python and
