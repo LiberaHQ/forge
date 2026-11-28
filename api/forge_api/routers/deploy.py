@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
+from .. import credits
 from ..db import SessionLocal, get_db
 from ..models import (
     Checkpoint,
@@ -201,6 +202,9 @@ def deploy(
     project_id: uuid.UUID, body: DeploymentIn, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     project_for(db, user, project_id)
+    ok, why = credits.can_deploy(db, user)
+    if not ok:
+        raise HTTPException(402, why)
     if (body.checkpoint_id is None) == (body.model is None):
         raise HTTPException(422, "give checkpoint_id (a promoted checkpoint) or model (a base model), not both")
     zdr = bool(user.org.zdr_default)
@@ -216,6 +220,7 @@ def deploy(
             project_id=project_id, name=body.name, checkpoint_id=ck.id, base_model=run.spec.get("model", ""), zdr=zdr
         )
     db.add(d)
+    credits.charge_deploy(db, user, body.name)
     try:
         db.commit()
     except IntegrityError as e:
@@ -271,8 +276,14 @@ def oai_error(status: int, message: str, retry_after: int | None = None) -> JSON
     return JSONResponse({"error": {"message": message, "type": "forge_error", "code": status}}, status, headers=headers)
 
 
-def record_usage(deployment_id: uuid.UUID, prompt: int, completion: int, error: bool = False) -> None:
+def record_usage(
+    deployment_id: uuid.UUID, prompt: int, completion: int, error: bool = False, user_id: uuid.UUID | None = None
+) -> None:
+    """Count a request; with user_id, also charge that person's credit for its tokens."""
     with SessionLocal() as db:
+        if user_id is not None and prompt + completion > 0:
+            d = db.get(Deployment, deployment_id)
+            credits.charge_tokens(db, user_id, deployment_id, d.name if d else "deployment", prompt + completion)
         stmt = insert(DeploymentUsage).values(
             deployment_id=deployment_id,
             day=date.today(),
@@ -389,6 +400,9 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
     )
     if row is None:
         return oai_error(404, f"deployment '{body.get('model')}' not found")
+    ok, why = credits.can_use(db, user)
+    if not ok:
+        return oai_error(402, why)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}", 30)
     node = _node(db)
@@ -404,7 +418,7 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
     except httpx.HTTPError as e:
         record_usage(row.id, 0, 0, error=True)
         return oai_error(502, f"serving machine error: {e}")
-    record_usage(row.id, out.get("usage", {}).get("prompt_tokens", 0), 0)
+    record_usage(row.id, out.get("usage", {}).get("prompt_tokens", 0), 0, user_id=user.id)
     return {**out, "model": public}
 
 
@@ -480,6 +494,10 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
                 shadow_to = deps[rt.shadow]
     if row is None:
         return oai_error(404, f"model '{public}' not found; use '<project>/<deployment or router>' (GET /v1/models)")
+    ok, why = credits.can_use(db, user)
+    if not ok:
+        return oai_error(402, why)
+    payer = user.id
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}" + (f": {row.error}" if row.error else ""), 30)
     node = _node(db)
@@ -527,7 +545,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
         data = r.json()
         data["model"] = public
         u = data.get("usage") or {}
-        record_usage(dep_id, u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
+        record_usage(dep_id, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), user_id=payer)
         text = (data.get("choices") or [{}])[0].get("message", {}).get("content")
         log(text, 200, t0, prompt_tokens=u.get("prompt_tokens", 0), completion_tokens=u.get("completion_tokens", 0))
         return JSONResponse(data, headers=headers, background=shadow)
@@ -559,7 +577,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
         finally:
             await client.aclose()
             # Streaming responses carry no usage block: count streamed pieces (about one token each).
-            record_usage(dep_id, 0, len(pieces), error=not ok)
+            record_usage(dep_id, 0, len(pieces), error=not ok, user_id=payer)
             log(
                 "".join(pieces) if ok else None,
                 200 if ok else 502,

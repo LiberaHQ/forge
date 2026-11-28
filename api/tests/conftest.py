@@ -20,6 +20,7 @@ os.environ["FORGE_MASTER_KEY"] = Fernet.generate_key().decode()
 os.environ["FORGE_PUBLIC_URL"] = "http://testserver"
 os.environ["FORGE_REDIS_URL"] = os.environ.get("FORGE_TEST_REDIS_URL", "redis://localhost:6379/15")  # not your db 0
 os.environ["FORGE_STORAGE_BACKEND"] = "local"
+os.environ["FORGE_CREDITS_ENABLED"] = "false"  # tests that need credits turn them on themselves
 os.environ["FORGE_STORAGE_DIR"] = tempfile.mkdtemp(prefix="forge-test-storage-")
 
 from forge_api import db  # noqa: E402

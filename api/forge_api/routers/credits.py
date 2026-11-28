@@ -73,6 +73,12 @@ def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)
         "min_start_usd": s.credit_min_start_usd,
         "min_deposit_usd": s.credit_min_purchase_usd,
         "charged_kinds": sorted(k.strip() for k in s.credit_kinds.split(",") if k.strip()),
+        "prices": {
+            "training": f"GPU cost x {s.credit_markup:g}",
+            "deploy_usd": s.credit_deploy_usd,
+            "per_mtok_usd": s.credit_per_mtok_usd,
+            "serving_hour_usd": s.credit_serving_hour_usd,
+        },
         "usdc": {
             "enabled": base_chain.enabled(),
             "network": s.base_network,

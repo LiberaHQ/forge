@@ -320,6 +320,9 @@ class ServingNode(Base):
     # What the user asked for (the console's Start/Stop) and what the worker is doing about it.
     desired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     message: Mapped[str | None] = mapped_column(Text)
+    # Who started serving pays for its uptime (credits); billed_at is how far it has been charged.
+    started_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Router(Base):
@@ -520,9 +523,13 @@ class CreditEntry(Base):
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     cents: Mapped[int] = mapped_column(BigInteger)  # + purchase/grant/refund, - charge
-    kind: Mapped[str] = mapped_column(String(20))  # purchase, grant, charge, refund, adjust
+    kind: Mapped[str] = mapped_column(String(20))  # purchase, grant, charge, deploy, inference, serving, adjust
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
     deposit_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("deposits.id", ondelete="SET NULL"))
+    # Metered charges (inference tokens, serving seconds) add up in one row per person, thing and day:
+    # ref names it ("inference:<deployment>:<day>"), qty is the running amount the cents are computed from.
+    ref: Mapped[str | None] = mapped_column(String(160), index=True)
+    qty: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     note: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(320), default="")
     created_at: Mapped[datetime] = _created()

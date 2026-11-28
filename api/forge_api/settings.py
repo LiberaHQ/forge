@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     credit_min_start_usd: float = 1.0  # balance needed to start a run
     credit_min_purchase_usd: float = 1.0  # smaller deposits are recorded but not credited
     credit_kinds: str = "sft,grpo,distill,opsd,decision"  # run kinds that use credit (add eval to charge evals)
+    credit_exempt_admins: bool = False  # true: owners/admins of the main org are never charged
+    credit_deploy_usd: float = 0.50  # one-time charge for creating a deployment
+    credit_per_mtok_usd: float = 1.00  # inference through the gateway, per million tokens (prompt + completion)
+    credit_serving_hour_usd: float = 1.00  # per hour the serving machine is up, paid by whoever started it
 
     # USDC on Base: people send USDC to your address from a wallet they linked; the chain is the receipt.
     usdc_deposit_address: str = ""  # your Base address that receives USDC

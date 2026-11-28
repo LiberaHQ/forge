@@ -37,6 +37,7 @@ def serving_switch() -> tuple[bool, str]:
 
 
 _last_chain_scan = 0.0
+_last_serving_bill = 0.0
 
 
 def background_duties(harness_mgr: HarnessManager) -> None:
@@ -61,6 +62,18 @@ def background_duties(harness_mgr: HarnessManager) -> None:
                     print(f"credits: {n} USDC deposit(s) found on Base")
     except Exception as e:  # noqa: BLE001 - a node hiccup must never stop jobs
         print(f"USDC deposit watcher problem: {e}")
+    try:
+        from forge_api.credits import bill_serving
+
+        global _last_serving_bill
+        if time.time() - _last_serving_bill > 60:
+            _last_serving_bill = time.time()
+            with SessionLocal() as db:
+                node = db.get(ServingNode, NODE)
+                if node is not None and (msg := bill_serving(db, node)):
+                    print(f"serving: {msg}")
+    except Exception as e:  # noqa: BLE001 - billing must never stop jobs
+        print(f"serving billing problem: {e}")
     try:
         if n := score_conversations():
             print(f"online eval: scored {n} conversation(s)")

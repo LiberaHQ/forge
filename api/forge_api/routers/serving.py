@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -78,7 +78,14 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
 @router.post("/serving/start")
 def start(body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
     """Ask the worker to keep the model server running. It pauses for jobs that need the GPU and resumes after."""
+    from .. import credits
+
+    ok, why = credits.can_use(db, user)
+    if not ok:
+        raise HTTPException(402, why)
     n = _node(db)
+    if not n.desired or n.started_by is None:
+        n.started_by = user.id  # whoever turns it on pays for its uptime
     n.desired = True
     if body and body.base_model:
         n.base_model = body.base_model
@@ -91,6 +98,7 @@ def start(body: ServingIn | None = None, user: User = Depends(require_full_key),
 def stop(user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
     n = _node(db)
     n.desired = False
+    n.started_by = None
     n.message = "stop requested"
     db.commit()
     return _status(db, n)

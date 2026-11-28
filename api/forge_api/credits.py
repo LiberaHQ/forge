@@ -1,11 +1,14 @@
 """Credits: a balance per person in USD cents. Training (and any run kind in FORGE_CREDIT_KINDS) needs credit to
 start, is charged GPU cost x FORGE_CREDIT_MARKUP when it ends, and is stopped if it runs out mid-way.
-Owners and admins of the main org never pay."""
+Creating a deployment costs FORGE_CREDIT_DEPLOY_USD, gateway requests are metered per token, and the serving
+machine is charged per hour to whoever started it. With FORGE_CREDIT_EXEMPT_ADMINS, owners and admins of the main
+org never pay."""
 
 from __future__ import annotations
 
 import math
 import uuid
+from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,7 +24,13 @@ def kinds() -> set[str]:
 def exempt(user: User | None) -> bool:
     if user is None:
         return True  # made by the platform itself
-    return user.org.name == get_settings().default_org and user.role in ("owner", "admin")
+    s = get_settings()
+    return s.credit_exempt_admins and user.org.name == s.default_org and user.role in ("owner", "admin")
+
+
+def charges(user: User | None) -> bool:
+    """Whether this person pays for what they use."""
+    return get_settings().credits_enabled and not exempt(user)
 
 
 def applies(db: Session, run: Run) -> bool:
@@ -72,3 +81,97 @@ def settle(db: Session, run: Run) -> None:
 def over_budget(db: Session, run: Run) -> bool:
     """True when a running job has used more credit than its owner has."""
     return applies(db, run) and cost_cents(run) > balance(db, run.user_id)
+
+
+# --- deployments, inference and serving -----------------------------------------------------------------------------
+
+
+def deploy_fee_cents() -> int:
+    return math.ceil(get_settings().credit_deploy_usd * 100)
+
+
+def can_deploy(db: Session, user: User) -> tuple[bool, str]:
+    fee = deploy_fee_cents()
+    if not charges(user) or fee <= 0:
+        return True, ""
+    have = balance(db, user.id)
+    if have < fee:
+        return False, f"not enough credit: a deployment costs ${fee / 100:.2f}, you have ${have / 100:.2f}"
+    return True, ""
+
+
+def charge_deploy(db: Session, user: User, name: str) -> None:
+    """No commit here; the caller commits with the deployment."""
+    fee = deploy_fee_cents()
+    if charges(user) and fee > 0:
+        db.add(CreditEntry(user_id=user.id, cents=-fee, kind="deploy", note=f"deployment {name}"))
+
+
+def can_use(db: Session, user: User) -> tuple[bool, str]:
+    """Metered use (gateway requests, serving) needs a positive balance."""
+    if not charges(user):
+        return True, ""
+    if balance(db, user.id) <= 0:
+        return False, "out of credit: add credit on the Credits page to keep using deployments"
+    return True, ""
+
+
+def meter(db: Session, user_id: uuid.UUID, kind: str, ref: str, note: str, add: int, cents_for) -> None:
+    """Add `add` units to this person's running row for `ref` and re-price it (no commit)."""
+    row = db.scalar(select(CreditEntry).where(CreditEntry.user_id == user_id, CreditEntry.ref == ref).with_for_update())
+    if row is None:
+        row = CreditEntry(user_id=user_id, kind=kind, ref=ref, note=note, qty=0, cents=0)
+        db.add(row)
+    row.qty = (row.qty or 0) + add
+    row.cents = -cents_for(row.qty)
+
+
+def charge_tokens(db: Session, user_id: uuid.UUID, deployment_id: uuid.UUID, name: str, tokens: int) -> None:
+    rate = get_settings().credit_per_mtok_usd
+    if tokens <= 0 or rate <= 0:
+        return
+    user = db.get(User, user_id)
+    if not charges(user):
+        return
+    day = date.today().isoformat()
+    meter(
+        db,
+        user_id,
+        "inference",
+        f"inference:{deployment_id}:{day}",
+        f"{name} requests on {day}",
+        tokens,
+        lambda q: math.ceil(q * rate / 1e6 * 100),
+    )
+
+
+def bill_serving(db: Session, node) -> str | None:
+    """Charge the serving machine's uptime since the last call to whoever started it. Returns a message when it
+    had to be stopped for lack of credit. Commits."""
+    now = datetime.now(UTC)
+    rate = get_settings().credit_serving_hour_usd
+    user = db.get(User, node.started_by) if node.started_by else None
+    if not (node.healthy and node.desired) or user is None or not charges(user) or rate <= 0:
+        node.billed_at = now if node.healthy else None
+        db.commit()
+        return None
+    secs = int((now - node.billed_at).total_seconds()) if node.billed_at else 0
+    node.billed_at = now
+    if secs > 0:
+        day = date.today().isoformat()
+        meter(
+            db,
+            user.id,
+            "serving",
+            f"serving:{node.id}:{day}",
+            f"serving machine up on {day}",
+            secs,
+            lambda q: math.ceil(q / 3600 * rate * 100),
+        )
+    stopped = None
+    db.flush()
+    if balance(db, user.id) <= 0:
+        node.desired = False
+        node.message = stopped = f"stopped: {user.email} is out of credit"
+    db.commit()
+    return stopped

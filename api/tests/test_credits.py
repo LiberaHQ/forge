@@ -68,6 +68,7 @@ def chain(monkeypatch):
     s = get_settings()
     for k, v in {
         "credits_enabled": True,
+        "credit_exempt_admins": True,
         "credit_markup": 2.0,
         "credit_min_start_usd": 1.0,
         "credit_min_purchase_usd": 1.0,

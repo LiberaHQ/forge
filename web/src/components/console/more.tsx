@@ -877,6 +877,7 @@ interface Dep { id: string; tx_hash: string; from: string; usdc: number; status:
 interface CreditInfo {
   enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_deposit_usd: number;
   charged_kinds: string[]; wallets: string[]; deposits: Dep[];
+  prices: { training: string; deploy_usd: number; per_mtok_usd: number; serving_hour_usd: number };
   usdc: { enabled: boolean; network: string; network_name: string; chain_id: number; token: string; deposit_address: string | null; confirmations: number; explorer: string };
   entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; created_at: string }[];
 }
@@ -942,14 +943,24 @@ export function CreditsPage() {
   return (
     <>
       <PageHeader title="Credits" sub={data.enabled
-        ? `Training uses credit: GPU time is charged at ${data.markup}x its cost, and you need $${data.min_start_usd.toFixed(2)} to start a run. 1 USDC = $1 of credit.`
+        ? `Training, deployments and serving use credit. 1 USDC = $1 of credit.`
         : "Credits are off on this server: runs aren't charged."} />
       <div className="space-y-6">
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="rounded-xl border border-zinc-200 bg-white p-5">
             <div className="text-xs uppercase text-zinc-500">Balance</div>
-            <div className="mt-1 text-3xl font-semibold tabular-nums">{data.exempt ? "∞" : `$${data.balance_usd.toFixed(2)}`}</div>
-            {data.exempt && <div className="mt-1 text-xs text-zinc-500">Owners and admins aren&apos;t charged</div>}
+            <div className={`mt-1 text-3xl font-semibold tabular-nums ${data.balance_usd <= 0 && !data.exempt ? "text-red-600" : ""}`}>${data.balance_usd.toFixed(2)}</div>
+            {data.exempt && <div className="mt-1 text-xs text-zinc-500">You aren&apos;t charged (owner/admin)</div>}
+            {data.enabled && (
+              <table className="mt-4 w-full text-sm">
+                <tbody className="divide-y divide-zinc-100">
+                  <tr><td className="py-1.5 text-zinc-500">Training run</td><td className="text-right">{data.prices.training}<div className="text-xs text-zinc-400">${data.min_start_usd.toFixed(2)} needed to start</div></td></tr>
+                  <tr><td className="py-1.5 text-zinc-500">New deployment</td><td className="text-right">${data.prices.deploy_usd.toFixed(2)} once</td></tr>
+                  <tr><td className="py-1.5 text-zinc-500">Requests</td><td className="text-right">${data.prices.per_mtok_usd.toFixed(2)} / 1M tokens</td></tr>
+                  <tr><td className="py-1.5 text-zinc-500">Serving machine</td><td className="text-right">${data.prices.serving_hour_usd.toFixed(2)} / hour<div className="text-xs text-zinc-400">paid by whoever starts it</div></td></tr>
+                </tbody>
+              </table>
+            )}
           </div>
           <div className="rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2">
             <div className="mb-1 text-sm font-medium">Add credit with USDC on {u.network_name}</div>
@@ -1059,7 +1070,7 @@ export function AdminCredits() {
               {data.people.map((p) => (
                 <tr key={p.user_id}>
                   <td className="py-2">{p.email} <span className="text-xs text-zinc-400">{p.workspace}</span></td>
-                  <td className="font-mono">{p.exempt ? "not charged" : `$${p.balance_usd.toFixed(2)}`}</td>
+                  <td className="font-mono">${p.balance_usd.toFixed(2)}{p.exempt && <span className="ml-1 font-sans text-xs text-zinc-400">not charged</span>}</td>
                   <td className="text-right">
                     {grantTo === p.user_id ? (
                       <span className="flex items-center justify-end gap-2">
@@ -1071,7 +1082,7 @@ export function AdminCredits() {
                         }}>Save</Button>
                         <Button variant="ghost" onClick={() => setGrantTo(null)}>Cancel</Button>
                       </span>
-                    ) : !p.exempt && <button className="text-xs text-ember-500 hover:underline" onClick={() => setGrantTo(p.user_id)}>Add / remove credit</button>}
+                    ) : <button className="text-xs text-ember-500 hover:underline" onClick={() => setGrantTo(p.user_id)}>Add / remove credit</button>}
                   </td>
                 </tr>
               ))}
@@ -1088,7 +1099,7 @@ export function AdminCredits() {
                     <span className="flex items-center gap-2">
                       <select value={assign[d.id] ?? ""} onChange={(e) => setAssign({ ...assign, [d.id]: e.target.value })} className={`${inputCls} w-56`}>
                         <option value="">Credit it to…</option>
-                        {data.people.filter((p) => !p.exempt).map((p) => <option key={p.user_id} value={p.user_id}>{p.email}</option>)}
+                        {data.people.map((p) => <option key={p.user_id} value={p.user_id}>{p.email}</option>)}
                       </select>
                       <Button disabled={!assign[d.id]} onClick={async () => {
                         try { await post(`/v1/org/credits/deposits/${d.id}/assign`, { user_id: assign[d.id] }); reload(); } catch (x) { setErr(msg(x)); }
