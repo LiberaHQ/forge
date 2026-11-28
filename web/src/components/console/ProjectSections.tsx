@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
@@ -22,6 +22,11 @@ const EXAMPLE_SPEC = {
   max_seq_length: 512,
 };
 
+interface Estimate {
+  estimate: { steps: number; seconds: number; gpu_usd: number; credit_usd: number; basis: string } | null;
+  charged: boolean; balance_usd: number; blocked: string | null;
+}
+
 export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Run["kind"][]; title: string }) {
   const { data: all, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
   const runs = all ? all.filter((r) => kinds.includes(r.kind)) : null;
@@ -31,6 +36,17 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
   const [kind, setKind] = useState<Run["kind"]>(kinds[0]);
   const [spec, setSpec] = useState(JSON.stringify(EXAMPLE_SPEC, null, 2));
   const [formError, setFormError] = useState<string | null>(null);
+  const [est, setEst] = useState<Estimate | null>(null);
+
+  useEffect(() => {
+    if (!showNew) return;
+    const t = setTimeout(async () => {
+      try {
+        setEst(await post<Estimate>(`/v1/projects/${projectId}/runs/estimate`, { kind, spec: JSON.parse(spec) }));
+      } catch { setEst(null); }
+    }, 500);
+    return () => clearTimeout(t);
+  }, [showNew, kind, spec, projectId]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -107,8 +123,17 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           </select>
           <textarea className={`${inputCls} h-64 font-mono text-xs`} value={spec}
             onChange={(e) => setSpec(e.target.value)} spellCheck={false} />
+          {est?.estimate && (
+            <div className={`rounded-lg border px-3 py-2 text-sm ${est.blocked ? "border-red-200 bg-red-50 text-red-800" : "border-zinc-200 bg-zinc-50 text-zinc-700"}`}>
+              Estimated: <b>{est.estimate.steps} steps</b>, about <b>{Math.max(1, Math.round(est.estimate.seconds / 60))} min</b> of GPU
+              {est.charged ? <> = <b>${est.estimate.credit_usd.toFixed(2)}</b> of credit (you have ${est.balance_usd.toFixed(2)})</>
+                : est.estimate.gpu_usd > 0 ? <> (${est.estimate.gpu_usd.toFixed(3)} GPU cost)</> : null}
+              <div className="text-xs text-zinc-500">{est.estimate.basis}</div>
+              {est.blocked && <div className="mt-1">{est.blocked}</div>}
+            </div>
+          )}
           <ErrorNote error={formError} />
-          <Button type="submit">Queue run</Button>
+          <Button type="submit" disabled={Boolean(est?.blocked)}>Queue run</Button>
         </form>
       </Card>}
     </div>

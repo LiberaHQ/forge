@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, clearCreds, getCreds, type Me, type Project } from "@/lib/api";
 import { rememberProject, setLocal, useLastProject, useLocal } from "@/lib/project";
+import { useApi } from "@/lib/hooks";
 import { Icons } from "./icons";
 
 type NavItem = { label: string; href: (pid: string) => string; icon: keyof typeof Icons; match: RegExp; external?: boolean };
@@ -143,6 +144,7 @@ export default function Shell({ children }: { children: ReactNode }) {
               <button onClick={() => setNeedProject(null)} aria-label="Dismiss" className="text-amber-700 hover:text-amber-950">✕</button>
             </div>
           )}
+          {pathname !== "/credits" && <CreditBanner />}
           {children}
         </main>
       </div>
@@ -186,6 +188,24 @@ function ProjectSwitcher({ projects, current }: { projects: Project[]; current?:
           </Link>
         </div>
       )}
+    </div>
+  );
+}
+
+function CreditBanner() {
+  const { data } = useApi<{ enabled: boolean; exempt: boolean; balance_usd: number; low_usd: number }>("/v1/credits", 60000);
+  if (!data || !data.enabled || data.exempt || data.balance_usd >= data.low_usd) return null;
+  const out = data.balance_usd <= 0;
+  return (
+    <div role="status" className={`mb-6 flex items-center gap-3 rounded-xl border px-4 py-3 text-[15px] ${out
+      ? "border-red-200 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+      : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"}`}>
+      <span>{out ? "⛔" : "⚠"}</span>
+      <div className="flex-1">
+        {out ? <><b>You&apos;re out of credit.</b> New runs, requests and serving are refused until you add some.</>
+          : <><b>Your credit is low: ${data.balance_usd.toFixed(2)}.</b> Runs, requests and serving stop at $0.</>}
+      </div>
+      <Link href="/credits" className="font-medium underline underline-offset-2">Add credit</Link>
     </div>
   );
 }

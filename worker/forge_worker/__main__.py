@@ -72,6 +72,10 @@ def background_duties(harness_mgr: HarnessManager) -> None:
                 node = db.get(ServingNode, NODE)
                 if node is not None and (msg := bill_serving(db, node)):
                     print(f"serving: {msg}")
+                from forge_api.credits import low_balance_sweep
+
+                if n := low_balance_sweep(db):
+                    print(f"credits: low-balance alert sent to {n} person(s)")
     except Exception as e:  # noqa: BLE001 - billing must never stop jobs
         print(f"serving billing problem: {e}")
     try:

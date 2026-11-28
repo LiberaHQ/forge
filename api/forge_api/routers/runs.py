@@ -18,6 +18,53 @@ from .deps import project_for, run_for
 router = APIRouter(prefix="/v1", tags=["runs"])
 
 
+def too_expensive(db: Session, user: User, project_id: uuid.UUID, kind: RunKind, spec: dict) -> str | None:
+    """Refuse a run whose estimate clearly exceeds the balance (FORGE_CREDIT_BLOCK_FACTOR of it already does)."""
+    from .. import credits
+    from ..estimate import estimate
+    from ..settings import get_settings
+
+    if not credits.charges(user) or kind.value not in credits.kinds():
+        return None
+    est = estimate(db, project_id, kind, spec)
+    if est is None:
+        return None
+    have = credits.balance(db, user.id) / 100
+    if est["credit_usd"] * get_settings().credit_block_factor > have:
+        return (
+            f"this run is estimated at ${est['credit_usd']:.2f} of credit ({est['steps']} steps, about "
+            f"{est['seconds'] // 60} min) and you have ${have:.2f}; add credit or make the run smaller (max_steps)"
+        )
+    return None
+
+
+class EstimateIn(BaseModel):
+    kind: RunKind
+    spec: dict
+
+
+@router.post("/projects/{project_id}/runs/estimate")
+def estimate_run(
+    project_id: uuid.UUID, body: EstimateIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> dict:
+    """What a run would probably cost, without queuing it."""
+    from .. import credits
+    from ..estimate import estimate
+
+    project_for(db, user, project_id)
+    spec = dict(body.spec)
+    if body.kind in TRAINING_KINDS:
+        check_training_spec(db, user, project_id, spec)
+    est = estimate(db, project_id, body.kind, spec)
+    charged = credits.charges(user) and body.kind.value in credits.kinds()
+    return {
+        "estimate": est,
+        "charged": charged,
+        "balance_usd": credits.balance(db, user.id) / 100,
+        "blocked": too_expensive(db, user, project_id, body.kind, spec),
+    }
+
+
 @router.post("/projects/{project_id}/runs", response_model=RunOut, status_code=201)
 def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project_for(db, user, project_id)
@@ -67,6 +114,9 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         raise HTTPException(402, why)
     if body.kind not in (RunKind.grade, RunKind.judge, RunKind.pipeline):  # these need no GPU
         attach_compute(db, user, project_id, body.spec)
+    why = too_expensive(db, user, project_id, body.kind, body.spec)
+    if why:
+        raise HTTPException(402, why)
     tags = body.tags or body.spec.get("tags")
     run = Run(
         project_id=project_id,

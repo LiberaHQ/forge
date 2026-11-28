@@ -115,6 +115,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default="member", server_default="member")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")  # SCIM can switch it off
     external_id: Mapped[str | None] = mapped_column(String(200))  # the identity provider's id (SCIM)
+    credit_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last low-credit alert
     created_at: Mapped[datetime] = _created()
     org: Mapped[Org] = relationship()
 

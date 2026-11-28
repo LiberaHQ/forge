@@ -286,6 +286,8 @@ class EvalJob:
             with SessionLocal() as db:
                 run = db.get(Run, rid)
                 if run.status in (RunStatus.provisioning, RunStatus.running):
+                    if isinstance(e, (ProviderError, OSError)):  # our machine, not their eval: refunded
+                        run.result = {**(run.result or {}), "platform_failure": True}
                     transition(db, run, RunStatus.failed, str(e))
                 return run.status
         finally:

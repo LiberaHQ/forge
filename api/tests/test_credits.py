@@ -221,3 +221,65 @@ def test_training_needs_credit_and_is_charged(client, make_user, chain, tmp_path
         ).status_code
         == 201
     )
+
+
+def test_estimate_block_refund_and_alerts(client, make_user, chain, tmp_path, monkeypatch):
+    from forge_api import credits, notify
+    from forge_worker.provider import ProviderError
+
+    sent = []
+    monkeypatch.setattr(notify, "channels", lambda: ["webhook"])
+    monkeypatch.setattr(notify, "_send", lambda *a: sent.append(a))
+    monkeypatch.setattr(
+        notify.threading, "Thread", lambda target, args, daemon: type("T", (), {"start": lambda self: target(*args)})()
+    )
+    s = get_settings()
+    monkeypatch.setattr(s, "credit_exempt_admins", False)
+    monkeypatch.setattr(s, "gpu_hourly_usd", 3.6)  # $0.001 a second
+
+    admin, h = _customer(client, make_user)
+    pid = client.post("/v1/projects", json={"name": "e"}, headers=h).json()["id"]
+    d = client.post(f"/v1/projects/{pid}/datasets", json={"name": "wp", "kind": "train"}, headers=h).json()
+    client.put(
+        client.post(f"/v1/datasets/{d['id']}/upload", headers=h).json()["url"],
+        content=("\n".join(json.dumps(CHAT) for _ in range(160)) + "\n").encode(),
+    )
+    client.post(f"/v1/datasets/{d['id']}/finalize", headers=h)
+    uid = client.get("/v1/me", headers=h).json()["user_id"]
+    client.post("/v1/org/credits/grant", json={"user_id": uid, "usd": 1.5}, headers=admin)
+
+    # 160 rows / (2 x 8) = 10 steps; no history for model "m-1B": 40 s/step guess -> 490 s -> $0.49 GPU -> $0.98 credit
+    spec = {"model": "m-1B", "dataset": "wp"}
+    e = client.post(f"/v1/projects/{pid}/runs/estimate", json={"kind": "sft", "spec": spec}, headers=h).json()
+    assert e["charged"] and e["estimate"]["steps"] == 10 and e["estimate"]["credit_usd"] == pytest.approx(0.98)
+    assert e["blocked"] is None and "rough guess" in e["estimate"]["basis"]
+    big = {**spec, "epochs": 4}  # 90 s + 40 x 40 s = $1.69 GPU, $3.38 credit; 75% of it > $1.50
+    e = client.post(f"/v1/projects/{pid}/runs/estimate", json={"kind": "sft", "spec": big}, headers=h).json()
+    assert e["blocked"] and "estimated at $3.38" in e["blocked"]
+    r = client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": big}, headers=h)
+    assert r.status_code == 402 and "estimated" in r.json()["detail"]
+
+    # the GPU machine drops off mid-run: the person is charged and refunded in full
+    class Flaky(FakeGPU):
+        def is_alive(self, pid):
+            if self.n >= 1:
+                raise ProviderError("ssh connection failed: no route to host")
+            time.sleep(0.1)  # some GPU time passes, so there is something to charge
+            return super().is_alive(pid)
+
+    run = client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": spec}, headers=h).json()
+    pricey = SETTINGS.model_copy(update={"hourly_usd": 3600.0})
+    assert Runner(Flaky(tmp_path / "f"), pricey, sleep=lambda s: None).execute(claim_next()).value == "failed"
+    entries = [x for x in client.get("/v1/credits", headers=h).json()["entries"] if x["run_id"] == run["id"]]
+    charge = next(x for x in entries if x["kind"] == "charge")
+    refund = next(x for x in entries if x["kind"] == "refund")
+    assert refund["usd"] == -charge["usd"] > 0
+    assert any(a[0] == "run_refunded" for a in sent)
+
+    # balance under $2 -> one low-credit alert, not a second one the same day
+    with db.SessionLocal() as ses:
+        assert credits.low_balance_sweep(ses) == 1
+        assert credits.low_balance_sweep(ses) == 0
+    assert any(a[0] == "credit_low" and a[1] == "cus@example.com" for a in sent)
+    banner = client.get("/v1/credits", headers=h).json()
+    assert banner["low_usd"] == 2.0 and banner["balance_usd"] < 2.0 and banner["alerts"] == ["webhook"]

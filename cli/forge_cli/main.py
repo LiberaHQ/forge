@@ -443,6 +443,13 @@ def train_run(
     }
     spec.update({k: v for k, v in extra.items() if v is not None})
     spec.update(_parse_set(set_ or []))
+    try:
+        e = client.post(f"/v1/projects/{p['id']}/runs/estimate", {"kind": method, "spec": spec})
+    except Exception:  # noqa: BLE001 - an estimate is a courtesy; the run request below says what's wrong
+        e = {}
+    if est := e.get("estimate"):
+        cost = f"${est['credit_usd']:.2f} of credit" if e.get("charged") else f"${est['gpu_usd']:.3f} GPU cost"
+        rprint(f"Estimated: {est['steps']} steps, about {max(1, est['seconds'] // 60)} min, {cost} ({est['basis']}).")
     run = client.post(f"/v1/projects/{p['id']}/runs", {"kind": method, "spec": spec})
     rprint(f"Queued {method} run [bold]{run['id'][:8]}[/bold] on {model} with dataset {train_dataset}.")
     rprint(f"Follow it with: [bold]forge train logs {run['id'][:8]} -f[/bold]")

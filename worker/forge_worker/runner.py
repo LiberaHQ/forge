@@ -338,9 +338,11 @@ class Runner:
 
             return self._watch(rid, pid, out_rel, "reward" if kind == RunKind.grpo else "loss")
         except (RunFailed, ProviderError, OSError) as e:
-            return self._fail(rid, pid, str(e))
+            # the GPU machine or the connection to it, not the person's training: refunded (see credits.settle)
+            platform = not isinstance(e, RunFailed) or isinstance(e.__cause__, ProviderError)
+            return self._fail(rid, pid, str(e), platform=platform)
         except Exception as e:  # noqa: BLE001 - a worker bug must fail the run, not leave it 'running'
-            return self._fail(rid, pid, f"worker error: {e.__class__.__name__}: {e}")
+            return self._fail(rid, pid, f"worker error: {e.__class__.__name__}: {e}", platform=True)
         finally:
             self._cleanup(rid, out_rel)
             if pid is not None:
@@ -589,7 +591,7 @@ class Runner:
         db.commit()
         log(db, run, f"queued eval run {str(follow.id)[:8]} on the final checkpoint")
 
-    def _fail(self, rid: uuid.UUID, pid: int | None, msg: str) -> RunStatus:
+    def _fail(self, rid: uuid.UUID, pid: int | None, msg: str, platform: bool = False) -> RunStatus:
         if pid is not None:
             try:
                 self.p.kill(pid)
@@ -598,6 +600,8 @@ class Runner:
         with SessionLocal() as db:
             run = db.get(Run, rid)
             if run.status in (RunStatus.provisioning, RunStatus.running):
+                if platform:
+                    run.result = {**(run.result or {}), "platform_failure": True}
                 transition(db, run, RunStatus.failed, msg)
             return run.status
 

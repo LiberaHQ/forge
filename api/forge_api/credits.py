@@ -13,7 +13,8 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import CreditEntry, Run, RunKind, User
+from . import notify
+from .models import CreditEntry, Run, RunKind, RunStatus, User
 from .settings import get_settings
 
 
@@ -98,15 +99,41 @@ def settle(db: Session, run: Run) -> None:
     if live is not None:
         db.delete(live)
     cents = cost_cents(run)
+    short = f"{run.kind.value} run {str(run.id)[:8]}"
     if cents > 0:
         db.add(
             CreditEntry(
-                user_id=run.user_id,
-                cents=-cents,
-                kind="charge",
-                run_id=run.id,
-                note=f"{run.kind.value} run {str(run.id)[:8]} ({run.status.value})",
+                user_id=run.user_id, cents=-cents, kind="charge", run_id=run.id, note=f"{short} ({run.status.value})"
             )
+        )
+    user = db.get(User, run.user_id)
+    if run.status == RunStatus.failed and (run.result or {}).get("platform_failure") and cents > 0:
+        # The GPU machine or the worker failed, not the person's code: they don't pay for it.
+        db.add(
+            CreditEntry(
+                user_id=run.user_id,
+                cents=cents,
+                kind="refund",
+                run_id=run.id,
+                note=f"refund: {short} failed on our side",
+            )
+        )
+        notify.alert(
+            user,
+            "run_refunded",
+            f"forge: {short} failed and was refunded",
+            f"Your {short} failed because of a problem on our side ({run.error}). "
+            f"The ${cents / 100:.2f} it used has been refunded to your credit.",
+            run_id=str(run.id),
+        )
+    err = run.error or ""
+    if run.status == RunStatus.failed and ("out of credit" in err or "not enough credit" in err):
+        notify.alert(
+            user,
+            "run_stopped_no_credit",
+            f"forge: {short} stopped, out of credit",
+            f"Your {short} was stopped: {err}. Add credit on the Credits page, then continue the run.",
+            run_id=str(run.id),
         )
 
 
@@ -209,5 +236,49 @@ def bill_serving(db: Session, node) -> str | None:
     if balance(db, user.id) <= 0:
         node.desired = False
         node.message = stopped = f"stopped: {user.email} is out of credit"
+        notify.alert(
+            user,
+            "serving_stopped_no_credit",
+            "forge: serving stopped, out of credit",
+            "The serving machine you started was stopped because your credit ran out. Your deployments "
+            "answer 503 until serving is started again; add credit on the Credits page first.",
+        )
     db.commit()
     return stopped
+
+
+def low_balance_sweep(db: Session) -> int:
+    """Alert people whose balance dropped under FORGE_CREDIT_LOW_USD, at most once a day; re-arm once they're back
+    above it. Looks only at people with ledger activity in the last two hours. Commits."""
+    from datetime import timedelta
+
+    s = get_settings()
+    if not s.credits_enabled:
+        return 0
+    now = datetime.now(UTC)
+    ids = set(db.scalars(select(CreditEntry.user_id).where(CreditEntry.created_at >= now - timedelta(hours=2))))
+    ids |= set(db.scalars(select(User.id).where(User.credit_alert_at.is_not(None))))
+    sent = 0
+    low = int(s.credit_low_usd * 100)
+    for uid in ids:
+        user = db.get(User, uid)
+        if user is None or not charges(user):
+            continue
+        have = balance(db, uid)
+        if have >= low:
+            user.credit_alert_at = None
+            continue
+        if user.credit_alert_at and now - user.credit_alert_at < timedelta(days=1):
+            continue
+        user.credit_alert_at = now
+        notify.alert(
+            user,
+            "credit_low",
+            f"forge: your credit is low (${have / 100:.2f})",
+            f"Your forge credit is ${have / 100:.2f}. Runs, requests and serving stop at $0; "
+            "add credit with USDC on the Credits page.",
+            balance_usd=have / 100,
+        )
+        sent += 1
+    db.commit()
+    return sent

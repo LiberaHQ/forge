@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import base_chain
+from .. import base_chain, notify
 from ..credits import balance, exempt
 from ..db import get_db
 from ..models import CreditEntry, Deposit, User, Wallet
@@ -72,6 +72,8 @@ def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)
         "markup": s.credit_markup,
         "min_start_usd": s.credit_min_start_usd,
         "min_deposit_usd": s.credit_min_purchase_usd,
+        "low_usd": s.credit_low_usd,
+        "alerts": notify.channels(),
         "charged_kinds": sorted(k.strip() for k in s.credit_kinds.split(",") if k.strip()),
         "prices": {
             "training": f"GPU cost x {s.credit_markup:g}",

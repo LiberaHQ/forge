@@ -68,6 +68,18 @@ class Settings(BaseSettings):
     credit_deploy_usd: float = 0.50  # one-time charge for creating a deployment
     credit_per_mtok_usd: float = 1.00  # inference through the gateway, per million tokens (prompt + completion)
     credit_serving_hour_usd: float = 1.00  # per hour the serving machine is up, paid by whoever started it
+    credit_low_usd: float = 2.0  # below this: a banner in the console and one alert a day
+    credit_block_factor: float = 0.75  # refuse a run when even this share of its cost estimate exceeds the balance
+    gpu_hourly_usd: float = 0.0  # FORGE_GPU_HOURLY_USD, the worker's machine price, also used for estimates
+
+    # Alerts (low credit, runs or serving stopped for lack of credit): email when SMTP is set, and/or a webhook.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_tls: bool = True  # STARTTLS (port 587); set false and port 465 is not supported, use 587
+    alert_webhook_url: str = ""  # gets {"event", "email", "user_id", "message", ...} as JSON
 
     # USDC on Base: people send USDC to your address from a wallet they linked; the chain is the receipt.
     usdc_deposit_address: str = ""  # your Base address that receives USDC
