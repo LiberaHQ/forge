@@ -1049,3 +1049,54 @@ def org_edit_key(
 def org_remove_key(key: Annotated[str, typer.Argument(help="Key id or prefix")]) -> None:
     client.call("DELETE", f"/v1/org/keys/{_org_key_id(key)}")
     rprint("Removed.")
+
+
+# --- credits ------------------------------------------------------------------------------------------
+
+credits_app = typer.Typer(
+    help="Your credit balance, buying credit, and (admins) granting it.", invoke_without_command=True
+)
+
+
+@credits_app.callback()
+def credits_show(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand:
+        return
+    c = client.get("/v1/credits")
+    if not c["enabled"]:
+        rprint("Credits are off on this server; runs aren't charged.")
+        return
+    bal = "not charged (owner/admin)" if c["exempt"] else f"${c['balance_usd']:.2f}"
+    rprint(
+        f"Balance: [bold]{bal}[/bold]  "
+        f"(training is charged at {c['markup']}x GPU cost; ${c['min_start_usd']:.2f} needed to start)"
+    )
+    for e in c["entries"][:10]:
+        rprint(f"  {ago(e['created_at']):>8}  {e['kind']:<8} {e['usd']:+.2f}  {e['note']}")
+
+
+@credits_app.command("buy")
+def credits_buy(
+    usd: Annotated[float, typer.Argument(help="Amount in USD")],
+    method: Annotated[str, typer.Option(help="card or crypto")] = "card",
+) -> None:
+    """Opens Alchemy Pay's checkout; credit lands when they confirm the payment."""
+    p = client.post("/v1/credits/checkout", {"amount_usd": usd, "method": method})
+    rprint(f"Pay ${p['usd']:.2f} by {method} here:\n  {p['checkout_url']}")
+    try:
+        import webbrowser
+
+        webbrowser.open(p["checkout_url"])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@org_app.command("grant")
+def org_grant(email: str, usd: float, note: str = "") -> None:
+    """Add credit to someone (negative takes it away)."""
+    people = client.get("/v1/org/credits")["people"]
+    target = next((p for p in people if p["email"] == email.lower()), None)
+    if target is None:
+        raise fail(f"no one called {email}")
+    r = client.post("/v1/org/credits/grant", {"user_id": target["user_id"], "usd": usd, "note": note})
+    rprint(f"{email}: balance ${r['balance_usd']:.2f}")

@@ -29,6 +29,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Analysis", items: [
     { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },
     { label: "Compare", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
+    { label: "Credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
     { label: "Usage & billing", href: () => "/billing", icon: "building", match: /^\/billing/ },
     { label: "Organization", href: () => "/org", icon: "secrets", match: /^\/org$/ },
   ] },

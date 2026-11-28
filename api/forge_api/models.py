@@ -198,6 +198,8 @@ class Run(Base):
     # even if the worker that started it crashed. Cleared once the process is known to be gone.
     gpu_pid: Mapped[int | None] = mapped_column(Integer)
     tags: Mapped[list | None] = mapped_column(JSON)
+    # who started it (pays for it when credits are on); runs the platform makes from it inherit it
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
 
 
 class EvalScore(Base):
@@ -366,6 +368,7 @@ class Workflow(Base):
     state: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list | None] = mapped_column(JSON)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _created()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -508,3 +511,40 @@ class AccessRequest(Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
+
+
+class CreditEntry(Base):
+    """The credit ledger: one row per change, in USD cents. A person's balance is the sum of their rows."""
+
+    __tablename__ = "credit_entries"
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    cents: Mapped[int] = mapped_column(BigInteger)  # + purchase/grant/refund, - charge
+    kind: Mapped[str] = mapped_column(String(20))  # purchase, grant, charge, refund, adjust
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("payments.id", ondelete="SET NULL"))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(320), default="")
+    created_at: Mapped[datetime] = _created()
+
+
+class Payment(Base):
+    """A credit purchase through a payment provider (card or crypto)."""
+
+    __tablename__ = "payments"
+    __table_args__ = (UniqueConstraint("provider", "merchant_order_no"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(30))  # alchemy_ramp (card), alchemy_crypto (crypto)
+    method: Mapped[str] = mapped_column(String(10))  # card, crypto
+    amount_cents: Mapped[int] = mapped_column(BigInteger)  # what the buyer chose to pay, USD cents
+    credited_cents: Mapped[int | None] = mapped_column(BigInteger)  # what landed on their balance
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, paid, failed, expired
+    merchant_order_no: Mapped[str] = mapped_column(String(64))
+    provider_order_no: Mapped[str | None] = mapped_column(String(128))
+    checkout_url: Mapped[str | None] = mapped_column(Text)
+    detail: Mapped[dict | None] = mapped_column(JSON)  # the provider's last report
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

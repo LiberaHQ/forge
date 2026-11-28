@@ -235,7 +235,7 @@ def _start_run(db: Session, wf: Workflow, st: dict) -> Run:
             raise WorkflowError(f"step '{st['name']}': checkpoint not found")
         spec["model"] = db.get(Run, ck.run_id).spec.get("model")
     kind = RunKind(typ)
-    run = Run(project_id=wf.project_id, kind=kind, spec={**spec, "workflow_id": str(wf.id)})
+    run = Run(project_id=wf.project_id, kind=kind, spec={**spec, "workflow_id": str(wf.id)}, user_id=wf.user_id)
     db.add(run)
     db.flush()
     db.add(RunEvent(run_id=run.id, message=f"{typ} run queued by workflow {wf.name} (step {st['name']})"))
@@ -346,6 +346,7 @@ def _advance_one(db: Session, wf: Workflow, run_check=None) -> bool:
                 ck.promotion_status, ck.promotion_error = PromotionStatus.pending, None
                 job = Run(
                     project_id=wf.project_id,
+                    user_id=wf.user_id,
                     kind=RunKind.promote,
                     spec={"checkpoint_id": str(ck.id), "model": run.spec.get("model"), "workflow_id": str(wf.id)},
                 )
@@ -408,7 +409,9 @@ def advance(db: Session, run_check=None) -> int:
     return changed
 
 
-def start(db: Session, project_id: uuid.UUID, spec: dict, name: str | None = None) -> Workflow:
+def start(
+    db: Session, project_id: uuid.UUID, spec: dict, name: str | None = None, user_id: uuid.UUID | None = None
+) -> Workflow:
     validate(spec)
     for st in spec["steps"]:
         ds = (st.get("spec") or {}).get("dataset")
@@ -421,6 +424,7 @@ def start(db: Session, project_id: uuid.UUID, spec: dict, name: str | None = Non
         spec=spec,
         state={},
         tags=spec.get("tags"),
+        user_id=user_id,
     )
     db.add(wf)
     db.commit()

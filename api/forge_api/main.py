@@ -13,6 +13,7 @@ from .routers import (
     access,
     auth,
     conversations,
+    credits,
     deploy,
     evals,
     harnesses,
@@ -59,6 +60,7 @@ app.include_router(org.router)
 app.include_router(harnesses.router)
 app.include_router(scim.router)
 app.include_router(access.router)
+app.include_router(credits.router)
 
 
 @app.get("/health")

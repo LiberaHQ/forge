@@ -325,6 +325,11 @@ class EvalJob:
                     proc.kill()
                     log(db, run, "stopped the eval after cancel")
                     return RunStatus.cancelled
+                from forge_api.credits import over_budget
+
+                if over_budget(db, run):
+                    proc.kill()
+                    raise EvalFailed("stopped: out of credit")
                 if minutes > self.s.max_runtime_min:
                     proc.kill()
                     raise EvalFailed(f"stopped: ran longer than the {self.s.max_runtime_min} min limit")

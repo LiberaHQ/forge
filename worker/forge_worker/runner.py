@@ -92,6 +92,11 @@ def claim_next(compute: str | None = None) -> uuid.UUID | None:
             if spent >= budget:
                 transition(db, run, RunStatus.failed, f"monthly budget reached (${spent:.2f} of ${budget:.2f})")
                 return None
+        from forge_api.credits import applies, balance
+
+        if applies(db, run) and balance(db, run.user_id) < int(get_settings().credit_min_start_usd * 100):
+            transition(db, run, RunStatus.failed, "not enough credit to start; buy credit and run it again")
+            return None
         transition(db, run, RunStatus.provisioning)
         return run.id
 
@@ -417,6 +422,11 @@ class Runner:
                     self.p.kill(pid)
                     log(db, run, "stopped the training process after cancel")
                     return RunStatus.cancelled
+                from forge_api.credits import over_budget
+
+                if over_budget(db, run):
+                    self.p.kill(pid)
+                    raise RunFailed("stopped: out of credit (buy more and continue the run)")
                 if hours * 60 > self.s.max_runtime_min:
                     self.p.kill(pid)
                     raise RunFailed(f"stopped: ran longer than the {self.s.max_runtime_min} min limit")
@@ -569,7 +579,7 @@ class Runner:
         spec = {**ev, "checkpoint_id": str(ck.id), "model": run.spec.get("model"), "source_run": str(run.id)}
         if run.spec.get("compute"):
             spec["compute"] = run.spec["compute"]  # evaluate on the machine that trained it
-        follow = Run(project_id=run.project_id, kind=RunKind.eval, spec=spec)
+        follow = Run(project_id=run.project_id, kind=RunKind.eval, spec=spec, user_id=run.user_id)
         db.add(follow)
         db.flush()
         db.add(RunEvent(run_id=follow.id, message=f"eval run queued for checkpoint {ck.step} of run {str(run.id)[:8]}"))

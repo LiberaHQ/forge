@@ -131,6 +131,7 @@ def promote(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Se
     ck.promotion_status, ck.promotion_error = PromotionStatus.pending, None
     job = Run(
         project_id=run.project_id,
+        user_id=user.id,
         kind=RunKind.promote,
         spec={"checkpoint_id": str(ck.id), "model": run.spec.get("model")},
     )

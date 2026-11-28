@@ -23,6 +23,9 @@ def transition(db: Session, run: Run, new: RunStatus, error: str | None = None) 
         run.started_at = now
     if new in TERMINAL:
         run.finished_at = now
+        from .credits import settle
+
+        settle(db, run)
     run.status = new
     run.error = error or run.error
     db.add(

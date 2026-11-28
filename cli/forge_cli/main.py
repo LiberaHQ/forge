@@ -1372,6 +1372,7 @@ else:
         blobs_app,
         collections_app,
         compute_app,
+        credits_app,
         harnesses_app,
         hints_app,
         judge_app,
@@ -1392,3 +1393,4 @@ else:
     app.add_typer(harnesses_app, name="harnesses")
     app.add_typer(org_app, name="org")
     app.add_typer(compute_app, name="compute")
+    app.add_typer(credits_app, name="credits")

@@ -58,6 +58,26 @@ class Settings(BaseSettings):
     price_input_per_mtok_usd: float = 0.0
     price_output_per_mtok_usd: float = 0.0
 
+    # Credits: training needs a positive balance and is charged for GPU time. Owners/admins of the main org are free.
+    credits_enabled: bool = False
+    credit_markup: float = 2.0  # charge = GPU cost estimate x this
+    credit_min_start_usd: float = 1.0  # balance needed to start a run
+    credit_min_purchase_usd: float = 5.0
+    credit_max_purchase_usd: float = 1000.0
+    credit_kinds: str = "sft,grpo,distill,opsd,decision"  # run kinds that use credit (add eval to charge evals)
+
+    # Alchemy Pay On-Ramp (card): the buyer's card buys USDT that's sent to your wallet; credit = USDT received.
+    alchemy_ramp_app_id: str = ""
+    alchemy_ramp_secret: str = ""
+    alchemy_ramp_url: str = "https://ramptest.alchemypay.org"  # prod: https://ramp.alchemypay.org
+    alchemy_wallet_address: str = ""  # your USDT address
+    alchemy_wallet_network: str = "TRX"  # TRX, BSC, ETH ...
+    # Alchemy Pay Crypto Payment (crypto): USD-priced orders paid in USDT/USDC.
+    alchemy_crypto_app_id: str = ""
+    alchemy_crypto_secret: str = ""
+    alchemy_crypto_url: str = "https://crypto-payment-sbx.alchemytech.cc"  # prod: https://crypto-payment.alchemytech.cc
+    alchemy_crypto_tokens: str = "USDT,USDC"
+
 
 @lru_cache
 def get_settings() -> Settings:

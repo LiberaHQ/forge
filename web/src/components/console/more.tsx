@@ -523,6 +523,7 @@ export function OrgPage() {
           </table>
         </Card>}
         {admin && <AdminKeys />}
+        {admin && <AdminCredits />}
         {admin && (
           <Card title="Invite someone">
             <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => { await post("/v1/org/invites", { email, role }); setEmail(""); reloadInvites(); }); }}>
@@ -867,5 +868,164 @@ export function AdminKeys() {
         </Card>
       )}
     </section>
+  );
+}
+
+// --- credits -----------------------------------------------------------------------------------
+
+interface CreditInfo {
+  enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_purchase_usd: number;
+  max_purchase_usd: number; charged_kinds: string[]; methods: { card: boolean; crypto: boolean };
+  entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; created_at: string }[];
+}
+interface PaymentRow { id: string; method: string; usd: number; credited_usd: number | null; status: string; checkout_url: string | null; created_at: string }
+
+export function CreditsPage() {
+  const { data, reload } = useApi<CreditInfo>("/v1/credits", 15000);
+  const { data: pays, reload: reloadPays } = useApi<PaymentRow[]>("/v1/credits/payments", 15000);
+  const [amount, setAmount] = useState("20");
+  const [method, setMethod] = useState<"card" | "crypto">("card");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function buy() {
+    setBusy(true); setErr(null);
+    try {
+      const p = await post<PaymentRow>("/v1/credits/checkout", { amount_usd: Number(amount), method });
+      reloadPays();
+      if (p.checkout_url) window.open(p.checkout_url, "_blank", "noopener");
+    } catch (e) { setErr(msg(e)); } finally { setBusy(false); }
+  }
+  async function refresh(p: PaymentRow) {
+    try { await post(`/v1/credits/payments/${p.id}/refresh`); reloadPays(); reload(); } catch (e) { setErr(msg(e)); }
+  }
+  if (!data) return <Empty>Loading…</Empty>;
+  return (
+    <>
+      <PageHeader title="Credits" sub={data.enabled
+        ? `Training uses credit: GPU time is charged at ${data.markup}x its cost. You need at least $${data.min_start_usd.toFixed(2)} to start a run.`
+        : "Credits are off on this server: runs aren't charged."} />
+      <div className="space-y-6">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="rounded-xl border border-zinc-200 bg-white p-5">
+            <div className="text-xs uppercase text-zinc-500">Balance</div>
+            <div className="mt-1 text-3xl font-semibold tabular-nums">{data.exempt ? "∞" : `$${data.balance_usd.toFixed(2)}`}</div>
+            {data.exempt && <div className="mt-1 text-xs text-zinc-500">Owners and admins aren&apos;t charged</div>}
+          </div>
+          <div className="rounded-xl border border-zinc-200 bg-white p-5 sm:col-span-2">
+            <div className="mb-3 text-sm font-medium">Buy credit</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-zinc-500">$</span>
+              <input type="number" min={data.min_purchase_usd} max={data.max_purchase_usd} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} w-28`} />
+              {[10, 20, 50, 100].map((v) => (
+                <button key={v} onClick={() => setAmount(String(v))} className="rounded-lg border border-zinc-200 px-2.5 py-1 text-sm hover:bg-zinc-50">${v}</button>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {(["card", "crypto"] as const).map((m) => (
+                <button key={m} onClick={() => setMethod(m)} disabled={!data.methods[m]}
+                  className={`rounded-xl border px-4 py-2 text-left text-sm disabled:opacity-40 ${method === m ? "border-ember-500 bg-ember-50" : "border-zinc-200"}`}>
+                  <div className="font-medium">{m === "card" ? "Card" : "Crypto"}</div>
+                  <div className="text-xs text-zinc-500">{m === "card" ? "Visa, Mastercard, Apple/Google Pay" : "USDT or USDC"}{!data.methods[m] && " · not set up"}</div>
+                </button>
+              ))}
+              <Button onClick={buy} disabled={busy || !data.methods[method]}>{busy ? "Opening…" : `Pay $${Number(amount || 0).toFixed(2)}`}</Button>
+            </div>
+            <p className="mt-2 text-xs text-zinc-500">Payments go through Alchemy Pay in a new tab. Credit appears here once they confirm it
+              {method === "card" ? " (card payments may ask for ID checks above about $20)." : "."}</p>
+            <ErrorNote error={err} />
+          </div>
+        </div>
+        <Card title="Purchases">
+          {!pays || pays.length === 0 ? <Empty>No purchases yet.</Empty> : (
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">When</th><th>Method</th><th>Amount</th><th>Credited</th><th>Status</th><th /></tr></thead>
+              <tbody className="divide-y divide-zinc-100">
+                {pays.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2 text-zinc-500">{ago(p.created_at)}</td><td>{p.method}</td><td className="font-mono">${p.usd.toFixed(2)}</td>
+                    <td className="font-mono">{p.credited_usd != null ? `$${p.credited_usd.toFixed(2)}` : "—"}</td>
+                    <td><Badge status={p.status === "paid" ? "succeeded" : p.status === "pending" ? "pending" : "failed"} /></td>
+                    <td className="space-x-3 text-right">
+                      {p.checkout_url && <a href={p.checkout_url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">Pay</a>}
+                      {p.status === "pending" && p.method === "crypto" && <button onClick={() => refresh(p)} className="text-xs text-zinc-600 hover:underline">Check</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+        <Card title="History">
+          {data.entries.length === 0 ? <Empty>No credit changes yet.</Empty> : (
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-zinc-100">
+                {data.entries.map((e) => (
+                  <tr key={e.id}>
+                    <td className="py-2 text-zinc-500">{ago(e.created_at)}</td>
+                    <td>{e.kind}</td>
+                    <td>{e.run_id ? <Link className="text-ember-500 hover:underline" href={`/runs/${e.run_id}`}>{e.note}</Link> : e.note}</td>
+                    <td className={`text-right font-mono ${e.usd < 0 ? "text-red-600" : "text-green-700"}`}>{e.usd < 0 ? "-" : "+"}${Math.abs(e.usd).toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+export function AdminCredits() {
+  const { data, error, reload } = useApi<{ people: { user_id: string; email: string; workspace: string; exempt: boolean; balance_usd: number }[];
+    payments: (PaymentRow & { email: string })[] }>("/v1/org/credits", 30000);
+  const [grantTo, setGrantTo] = useState<string | null>(null);
+  const [usd, setUsd] = useState("10");
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  if (error) return null;
+  return (
+    <Card title="Credits">
+      <ErrorNote error={err} />
+      {!data ? <Empty>Loading…</Empty> : (
+        <>
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Person</th><th>Balance</th><th /></tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {data.people.map((p) => (
+                <tr key={p.user_id}>
+                  <td className="py-2">{p.email} <span className="text-xs text-zinc-400">{p.workspace}</span></td>
+                  <td className="font-mono">{p.exempt ? "not charged" : `$${p.balance_usd.toFixed(2)}`}</td>
+                  <td className="text-right">
+                    {grantTo === p.user_id ? (
+                      <span className="flex items-center justify-end gap-2">
+                        <input value={usd} onChange={(e) => setUsd(e.target.value)} className={`${inputCls} w-20`} title="negative takes credit away" />
+                        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="note" className={`${inputCls} w-40`} />
+                        <Button onClick={async () => {
+                          try { await post("/v1/org/credits/grant", { user_id: p.user_id, usd: Number(usd), note }); setGrantTo(null); setNote(""); reload(); }
+                          catch (x) { setErr(msg(x)); }
+                        }}>Save</Button>
+                        <Button variant="ghost" onClick={() => setGrantTo(null)}>Cancel</Button>
+                      </span>
+                    ) : !p.exempt && <button className="text-xs text-ember-500 hover:underline" onClick={() => setGrantTo(p.user_id)}>Add / remove credit</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {data.payments.length > 0 && (
+            <div className="mt-4 text-sm">
+              <div className="mb-1 font-medium">Recent purchases</div>
+              {data.payments.slice(0, 10).map((p) => (
+                <div key={p.id} className="flex justify-between border-t border-zinc-100 py-1.5">
+                  <span>{p.email} · {p.method} · {ago(p.created_at)}</span>
+                  <span className="font-mono">${p.usd.toFixed(2)} <Badge status={p.status === "paid" ? "succeeded" : p.status === "pending" ? "pending" : "failed"} /></span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Card>
   );
 }

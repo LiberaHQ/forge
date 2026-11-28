@@ -71,7 +71,7 @@ def create_workflow(
 ):
     project_for(db, user, project_id)
     try:
-        wf = engine.start(db, project_id, body.spec, body.name)
+        wf = engine.start(db, project_id, body.spec, body.name, user_id=user.id)
         engine.advance(db)  # queue the first step right away
     except engine.WorkflowError as e:
         raise HTTPException(422, str(e)) from e
@@ -164,6 +164,7 @@ def retry(workflow_id: uuid.UUID, user: User = Depends(current_user), db: Sessio
         state={k: (old.state or {})[k] for k in keep},
         step_index=len(keep),
         tags=old.tags,
+        user_id=user.id,
     )
     db.add(wf)
     db.commit()

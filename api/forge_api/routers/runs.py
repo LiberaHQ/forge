@@ -60,6 +60,11 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         missing = [k for k in need if not body.spec.get(k)]
         if missing:
             raise HTTPException(422, f"GRPO spec needs: {', '.join(missing)} (your grader is the reward)")
+    from ..credits import can_start
+
+    ok, why = can_start(db, user, body.kind)
+    if not ok:
+        raise HTTPException(402, why)
     if body.kind not in (RunKind.grade, RunKind.judge, RunKind.pipeline):  # these need no GPU
         attach_compute(db, user, project_id, body.spec)
     tags = body.tags or body.spec.get("tags")
@@ -69,6 +74,7 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
         spec=body.spec,
         cost_estimate_usd=body.cost_estimate_usd,
         tags=sorted(set(tags)) if tags else None,
+        user_id=user.id,
     )
     db.add(run)
     db.flush()
@@ -220,7 +226,7 @@ def resume_eval(run_id: uuid.UUID, user: User = Depends(current_user), db: Sessi
     else:
         spec["skip_task_ids"] = []  # the eval never wrote scores: run everything again
     spec["from_run"] = str(src.id)
-    child = Run(project_id=src.project_id, kind=RunKind.eval, spec=spec)
+    child = Run(project_id=src.project_id, kind=RunKind.eval, spec=spec, user_id=user.id)
     db.add(child)
     db.flush()
     db.add(RunEvent(run_id=child.id, message=f"resuming {len(redo) or 'all'} task(s) of eval {str(src.id)[:8]}"))
@@ -263,7 +269,12 @@ def continue_training(
     kind = RunKind.sft if src.kind == RunKind.distill else src.kind  # the teacher already wrote the data
     if src.kind == RunKind.distill:
         spec["dataset"] = src.spec.get("distilled_dataset") or src.spec.get("dataset")
-    run = Run(project_id=src.project_id, kind=kind, spec=spec)
+    from ..credits import can_start
+
+    ok, why = can_start(db, user, kind)
+    if not ok:
+        raise HTTPException(402, why)
+    run = Run(project_id=src.project_id, kind=kind, spec=spec, user_id=user.id)
     db.add(run)
     db.flush()
     db.add(
