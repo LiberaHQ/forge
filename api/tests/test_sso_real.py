@@ -93,6 +93,7 @@ def test_real_oidc_flow(client, make_user, idp, monkeypatch):
     make_user("boss@example.com", org="personal")
     s = get_settings()
     for k, v in (
+        ("login_sso", True),
         ("oidc_issuer", idp["issuer"]),
         ("oidc_client_id", "forge-app"),
         ("oidc_client_secret", "s3cret"),

@@ -14,6 +14,7 @@ def test_roles_invites_keys_and_sso(client, make_user, monkeypatch):
     owner = make_user("boss@example.com", org="personal")
     s = get_settings()
     for k, v in (
+        ("login_sso", True),
         ("oidc_issuer", "https://idp.test"),
         ("oidc_client_id", "forge"),
         ("oidc_client_secret", "x"),

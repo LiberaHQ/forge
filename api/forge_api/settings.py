@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     default_org: str = "personal"
     console_url: str = "http://localhost:3000"
     session_days: int = 7
+    # Sign-in: API keys always work. Google and SSO buttons only when this is on (and they're configured).
+    login_sso: bool = False
+    # Anyone may ask for an API key on the login page (admins approve). Off: keys only come from admins.
+    access_requests: bool = True
     # Single sign-on with any OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, Google Workspace...)
     oidc_issuer: str = ""  # e.g. https://dev-123.okta.com
     oidc_client_id: str = ""

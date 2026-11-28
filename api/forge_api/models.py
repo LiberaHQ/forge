@@ -478,3 +478,24 @@ class ComputeTarget(Base):
     max_cost_usd: Mapped[float] = mapped_column(Float, default=5.0)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # its worker's last pass
     created_at: Mapped[datetime] = _created()
+
+
+class AccessRequest(Base):
+    """Someone asking for an API key. Admins of the default org approve or reject it; the requester then collects
+    the key once with the claim code they were given when asking (no email needed)."""
+
+    __tablename__ = "access_requests"
+    id: Mapped[uuid.UUID] = _uuid()
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending, approved, rejected
+    claim_hash: Mapped[str] = mapped_column(String(64))  # sha256 of the claim code; the code is shown once
+    workspace: Mapped[str | None] = mapped_column(String(20))  # "own" (a new org) or "join" (the reviewer's org)
+    role: Mapped[str | None] = mapped_column(String(20))
+    note: Mapped[str] = mapped_column(Text, default="")  # the reviewer's message to the requester
+    decided_by: Mapped[str | None] = mapped_column(String(320))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()

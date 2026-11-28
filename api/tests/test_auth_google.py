@@ -14,6 +14,7 @@ def google(monkeypatch, make_user):
     s = get_settings()
     monkeypatch.setattr(s, "google_client_id", "cid.apps.googleusercontent.com")
     monkeypatch.setattr(s, "google_client_secret", "shh")
+    monkeypatch.setattr(s, "login_sso", True)
     monkeypatch.setattr(s, "allowed_emails", "me@gmail.com, existing@example.com")
     monkeypatch.setattr(s, "console_url", "http://console.test")
     claims = {"email": "me@gmail.com", "email_verified": True, "name": "Me"}

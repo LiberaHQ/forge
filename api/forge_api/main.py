@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .db import get_db
 from .models import User
 from .routers import (
+    access,
     auth,
     conversations,
     deploy,
@@ -57,6 +58,7 @@ app.include_router(workflows.router)
 app.include_router(org.router)
 app.include_router(harnesses.router)
 app.include_router(scim.router)
+app.include_router(access.router)
 
 
 @app.get("/health")

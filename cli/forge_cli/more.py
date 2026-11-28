@@ -930,3 +930,51 @@ def project_settings_cmd(
     rprint(
         f"{p['name']}: runs on [bold]{s['compute'] or 'the default machine'}[/bold], eval code runs on {s['harness']}"
     )
+
+
+# --- API keys on request -------------------------------------------------------------------------
+
+
+@org_app.command("requests")
+def org_requests(
+    status_: Annotated[str, typer.Option("--status", help="pending, approved or rejected")] = "pending",
+) -> None:
+    """API key requests from the sign-in page (admins of the main org)."""
+    t = Table("ID", "EMAIL", "NAME", "REASON", "STATUS", "ASKED")
+    for r in client.get("/v1/org/access-requests", params={"status": status_}):
+        t.add_row(r["id"][:8], r["email"], r["name"], (r["reason"] or "")[:60], r["status"], ago(r["created_at"]))
+    console.print(t)
+
+
+def _request_id(prefix: str) -> str:
+    found = [
+        r["id"]
+        for r in client.get("/v1/org/access-requests", params={"status": "pending"})
+        if r["id"].startswith(prefix)
+    ]
+    if len(found) != 1:
+        raise fail(f"{'no' if not found else 'more than one'} pending request starts with '{prefix}'")
+    return found[0]
+
+
+@org_app.command("approve")
+def org_approve(
+    request_id: str,
+    join: Annotated[
+        str | None,
+        typer.Option(help="Join your org with this role (admin, member, viewer) instead of their own workspace"),
+    ] = None,
+    note: str = "",
+) -> None:
+    body = {"workspace": "join", "role": join, "note": note} if join else {"workspace": "own", "note": note}
+    r = client.post(f"/v1/org/access-requests/{_request_id(request_id)}/approve", body)
+    rprint(
+        f"Approved {r['email']} ({'joins as ' + r['role'] if join else 'their own workspace'}). "
+        "They collect the key on the sign-in page."
+    )
+
+
+@org_app.command("reject")
+def org_reject(request_id: str, note: str = "") -> None:
+    r = client.post(f"/v1/org/access-requests/{_request_id(request_id)}/reject", {"note": note})
+    rprint(f"Rejected {r['email']}.")

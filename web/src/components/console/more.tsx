@@ -517,6 +517,7 @@ export function OrgPage() {
             </tbody>
           </table>
         </Card>
+        {admin && <AccessRequests />}
         {admin && (
           <Card title="Invite someone">
             <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => { await post("/v1/org/invites", { email, role }); setEmail(""); reloadInvites(); }); }}>
@@ -640,6 +641,58 @@ function ComputeCard({ admin }: { admin: boolean }) {
       )}
       <ErrorNote error={err} />
       <p className="mt-2 text-xs text-zinc-500">Send a project&apos;s runs to a machine with <code>forge project settings --compute NAME</code> (or <code>&quot;compute&quot;</code> in a run spec).</p>
+    </Card>
+  );
+}
+
+interface AccessReq { id: string; email: string; name: string; reason: string; status: string; created_at: string; decided_by: string | null; claimed: boolean; workspace: string | null; role: string | null }
+
+function AccessRequests() {
+  const [show, setShow] = useState("pending");
+  const { data, error, reload } = useApi<AccessReq[]>(`/v1/org/access-requests?status=${show}`, 15000);
+  const [choice, setChoice] = useState<Record<string, string>>({});
+  const [err, setErr] = useState<string | null>(null);
+  async function decide(r: AccessReq, verdict: "approve" | "reject") {
+    const c = choice[r.id] ?? "own";
+    const body = c === "own" ? { workspace: "own" } : { workspace: "join", role: c };
+    try { await post(`/v1/org/access-requests/${r.id}/${verdict}`, verdict === "approve" ? body : {}); reload(); }
+    catch (e) { setErr(msg(e)); }
+  }
+  if (error?.includes("main org")) return null;  // only the main org reviews requests
+  return (
+    <Card title="API key requests" actions={
+      <select value={show} onChange={(e) => setShow(e.target.value)} className={`${inputCls} w-32`}>
+        <option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
+      </select>
+    }>
+      <ErrorNote error={err} />
+      {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No {show} requests. People ask for keys from the sign-in page.</Empty> : (
+        <div className="divide-y divide-zinc-100">
+          {data.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{r.name || r.email} <span className="font-normal text-zinc-500">{r.name && r.email}</span></div>
+                {r.reason && <div className="text-zinc-600">{r.reason}</div>}
+                <div className="text-xs text-zinc-400">asked {ago(r.created_at)}{r.decided_by && ` · ${r.status} by ${r.decided_by}`}
+                  {r.status === "approved" && (r.workspace === "own" ? " · own workspace" : ` · joined as ${r.role}`)}
+                  {r.status === "approved" && (r.claimed ? " · key collected" : " · key not collected yet")}</div>
+              </div>
+              {r.status === "pending" && (
+                <>
+                  <select value={choice[r.id] ?? "own"} onChange={(e) => setChoice({ ...choice, [r.id]: e.target.value })} className={`${inputCls} w-52`}>
+                    <option value="own">Their own workspace</option>
+                    <option value="member">Join this org as member</option>
+                    <option value="viewer">Join this org as viewer</option>
+                    <option value="admin">Join this org as admin</option>
+                  </select>
+                  <Button onClick={() => decide(r, "approve")}>Approve</Button>
+                  <Button variant="danger" onClick={() => decide(r, "reject")}>Reject</Button>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </Card>
   );
 }

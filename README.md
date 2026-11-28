@@ -258,6 +258,10 @@ with `forge datasets from-conversations --as-decision`); `/v1/messages` serves A
 push/pull/versions`), org-wide secrets, and `forge billing` (GPU cost estimates and inference usage).
 `FORGE_MONTHLY_BUDGET_USD` stops new GPU runs once the month's estimate reaches it.
 
+**Signing in.** An API key is required. New people use **Request an API key** on the sign-in page; an admin approves
+them (their own workspace, or your org with a role) and they collect their key once. Google/SSO buttons only show with
+`FORGE_LOGIN_SSO=true`.
+
 **Teams and where things run.** Roles (owner, admin, member, viewer: viewers can call models but change nothing),
 invites (`forge org invite a@b.com --role viewer`), personal API keys (`forge org new-key laptop`), single sign-on with
 any OpenID Connect provider (`FORGE_OIDC_ISSUER`, `FORGE_OIDC_CLIENT_ID`, `FORGE_OIDC_CLIENT_SECRET`, callback

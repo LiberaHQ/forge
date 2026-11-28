@@ -1,6 +1,17 @@
 # Teams and access
 Members, roles, sign-in and provisioning.
 
+## Signing in
+
+An API key is required to sign in, to the console and to everything else. People without one click **Request an API key** on the sign-in page (email, name, what they'll use forge for). An owner or admin of the main org approves or rejects it on the **Organization** page (or `forge org requests`, `forge org approve <id>`, `forge org reject <id>`), choosing:
+
+| Approve as | The person gets |
+|---|---|
+| Their own workspace (default) | A new org they own, with none of your projects in it |
+| Join this org | An account in your org as admin, member or viewer |
+
+The requester comes back to the sign-in page in the same browser (or uses the claim code they were shown) and collects their key once. Everything they do afterwards is done as them, within their workspace and role. `FORGE_ACCESS_REQUESTS=false` turns requests off (keys then only come from admins). Google and SSO buttons appear only with `FORGE_LOGIN_SSO=true`.
+
 ## Roles
 
 | Role | Can |

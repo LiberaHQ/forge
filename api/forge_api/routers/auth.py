@@ -83,15 +83,19 @@ def config() -> dict:
     """What the login page should offer."""
     s = get_settings()
     return {
-        "google": bool(s.google_client_id and s.google_client_secret),
-        "sso": bool(s.oidc_issuer and s.oidc_client_id and s.oidc_client_secret),
+        "api_key": True,
+        "google": bool(s.login_sso and s.google_client_id and s.google_client_secret),
+        "sso": bool(s.login_sso and s.oidc_issuer and s.oidc_client_id and s.oidc_client_secret),
         "sso_name": s.oidc_name,
+        "access_requests": s.access_requests,
     }
 
 
 @router.get("/google/start")
 def google_start(next: str | None = None):
     s = get_settings()
+    if not s.login_sso:
+        return _to_console(error="Sign-in with Google is turned off: sign in with an API key")
     if not (s.google_client_id and s.google_client_secret):
         return _to_console(error="Google sign-in is not configured on the server")
     nonce = secrets.token_urlsafe(24)
@@ -217,6 +221,8 @@ def _oidc_callback_url() -> str:
 @router.get("/oidc/start")
 def oidc_start(next: str | None = None):
     s = get_settings()
+    if not s.login_sso:
+        return _to_console(error="SSO sign-in is turned off: sign in with an API key")
     if not (s.oidc_issuer and s.oidc_client_id and s.oidc_client_secret):
         return _to_console(error="SSO is not configured on the server")
     try:
