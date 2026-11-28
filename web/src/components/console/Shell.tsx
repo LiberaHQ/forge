@@ -63,6 +63,9 @@ export default function Shell({ children }: { children: ReactNode }) {
   const project = projects.find((p) => p.id === pid);
 
   if (isLogin) return <main className="forge-shell flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16 text-zinc-900">{children}</main>;
+  // Nothing of the console (or its pages' requests) until the key is checked: signed-out visitors go
+  // straight to /login instead of seeing the dashboard flash first.
+  if (!me) return <div className="forge-shell min-h-screen flex-1 bg-zinc-50" aria-busy="true" />;
 
   function toggle() {
     setLocal("forge.sidebar", collapsed ? "open" : "collapsed");
