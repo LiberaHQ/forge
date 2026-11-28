@@ -522,7 +522,7 @@ export function OrgPage() {
             </tbody>
           </table>
         </Card>}
-        {admin && <AccessRequests />}
+        {admin && <AdminKeys />}
         {admin && (
           <Card title="Invite someone">
             <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => { await post("/v1/org/invites", { email, role }); setEmail(""); reloadInvites(); }); }}>
@@ -660,25 +660,31 @@ function ComputeCard({ admin }: { admin: boolean }) {
 
 interface AccessReq { id: string; email: string; name: string; reason: string; status: string; created_at: string; decided_by: string | null; claimed: boolean; workspace: string | null; role: string | null }
 
-function AccessRequests() {
+function AccessRequests({ onChange }: { onChange?: () => void }) {
   const [show, setShow] = useState("pending");
   const { data, error, reload } = useApi<AccessReq[]>(`/v1/org/access-requests?status=${show}`, 15000);
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
+  const [handover, setHandover] = useState<Record<string, boolean>>({});
+  const [issued, setIssued] = useState<{ email: string; key: string } | null>(null);
   async function decide(r: AccessReq, verdict: "approve" | "reject") {
     const c = choice[r.id] ?? "own";
-    const body = c === "own" ? { workspace: "own" } : { workspace: "join", role: c };
-    try { await post(`/v1/org/access-requests/${r.id}/${verdict}`, verdict === "approve" ? body : {}); reload(); }
-    catch (e) { setErr(msg(e)); }
+    const body = { ...(c === "own" ? { workspace: "own" } : { workspace: "join", role: c }), issue_key: Boolean(handover[r.id]) };
+    try {
+      const out = await post<{ key?: string }>(`/v1/org/access-requests/${r.id}/${verdict}`, verdict === "approve" ? body : {});
+      if (out?.key) setIssued({ email: r.email, key: out.key });
+      reload(); onChange?.();
+    } catch (e) { setErr(msg(e)); }
   }
   if (error?.includes("main org")) return null;  // only the main org reviews requests
   return (
-    <Card title="API key requests" actions={
+    <Card title="Requests" actions={
       <select value={show} onChange={(e) => setShow(e.target.value)} className={`${inputCls} w-32`}>
         <option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
       </select>
     }>
       <ErrorNote error={err} />
+      {issued && <NewKeyNote email={issued.email} k={issued.key} onClose={() => setIssued(null)} />}
       {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No {show} requests. People ask for keys from the sign-in page.</Empty> : (
         <div className="divide-y divide-zinc-100">
           {data.map((r) => (
@@ -698,6 +704,10 @@ function AccessRequests() {
                     <option value="viewer">Join this org as viewer</option>
                     <option value="admin">Join this org as admin</option>
                   </select>
+                  <label className="flex items-center gap-1.5 text-xs text-zinc-600" title="Otherwise they collect it on the sign-in page">
+                    <input type="checkbox" checked={Boolean(handover[r.id])} onChange={(e) => setHandover({ ...handover, [r.id]: e.target.checked })} />
+                    give me the key to send
+                  </label>
                   <Button onClick={() => decide(r, "approve")}>Approve</Button>
                   <Button variant="danger" onClick={() => decide(r, "reject")}>Reject</Button>
                 </>
@@ -707,5 +717,155 @@ function AccessRequests() {
         </div>
       )}
     </Card>
+  );
+}
+
+function NewKeyNote({ email, k, onClose }: { email: string; k: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+      <div className="mb-1 font-medium">Key for {email}. Copy it now, it won&apos;t be shown again:</div>
+      <div className="flex items-center gap-2">
+        <code className="flex-1 break-all rounded bg-white px-2 py-1">{k}</code>
+        <Button variant="ghost" onClick={() => { navigator.clipboard.writeText(k); setCopied(true); }}>{copied ? "Copied" : "Copy"}</Button>
+        <Button variant="ghost" onClick={onClose}>Done</Button>
+      </div>
+    </div>
+  );
+}
+
+interface OrgKey {
+  id: string; prefix: string; name: string; scope: string; status: string; user_id: string; email: string; user_name: string;
+  role: string; workspace: string; created_at: string; last_used_at: string | null; expires_at: string | null;
+}
+
+export function AdminKeys() {
+  const [tab, setTab] = useState<"requests" | "keys" | "new">("requests");
+  const [showRevoked, setShowRevoked] = useState(false);
+  const { data: keys, error, reload } = useApi<OrgKey[]>(`/v1/org/keys${showRevoked ? "?revoked=true" : ""}`, 30000);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [edit, setEdit] = useState({ name: "", scope: "own", expiry: "keep" });
+  const [issued, setIssued] = useState<{ email: string; key: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const people = Array.from(new Map((keys ?? []).map((k) => [k.user_id, k])).values());
+  const [f, setF] = useState({ who: "new", email: "", person_name: "", workspace: "own", role: "member", name: "api key", scope: "own", days: "" });
+
+  async function generate(e: React.FormEvent) {
+    e.preventDefault(); setErr(null);
+    const body: Record<string, unknown> = { name: f.name, scope: f.scope, ...(f.days ? { days: Number(f.days) } : {}) };
+    if (f.who === "new") Object.assign(body, { email: f.email, person_name: f.person_name, workspace: f.workspace, role: f.role });
+    else body.user_id = f.who;
+    try {
+      const k = await post<OrgKey & { key: string }>("/v1/org/keys", body);
+      setIssued({ email: k.email, key: k.key }); setF({ ...f, email: "", person_name: "" }); reload(); setTab("keys");
+    } catch (x) { setErr(msg(x)); }
+  }
+  async function save(k: OrgKey) {
+    const body: Record<string, unknown> = { name: edit.name, scope: edit.scope };
+    if (edit.expiry === "never") body.no_expiry = true;
+    else if (edit.expiry !== "keep") body.days = Number(edit.expiry);
+    try { await api(`/v1/org/keys/${k.id}`, { method: "PATCH", body: JSON.stringify(body) }); setEditing(null); reload(); }
+    catch (x) { setErr(msg(x)); }
+  }
+  async function remove(k: OrgKey) {
+    if (!confirm(`Remove ${k.prefix}… (${k.name}) from ${k.email}? Anything using it stops working.`)) return;
+    try { await del(`/v1/org/keys/${k.id}`); reload(); } catch (x) { setErr(msg(x)); }
+  }
+
+  const tabBtn = (t: typeof tab, label: string) => (
+    <button onClick={() => setTab(t)} className={`rounded-lg px-3 py-1.5 text-sm ${tab === t ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}>{label}</button>
+  );
+  if (error?.includes("main org")) return null;
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-[17px] font-semibold">API keys</h2>
+        <div className="flex gap-1">{tabBtn("requests", "Requests")}{tabBtn("keys", "All keys")}{tabBtn("new", "Generate key")}</div>
+      </div>
+      <ErrorNote error={err} />
+      {issued && <NewKeyNote email={issued.email} k={issued.key} onClose={() => setIssued(null)} />}
+      {tab === "requests" && <AccessRequests onChange={reload} />}
+      {tab === "keys" && (
+        <Card title="All keys" actions={
+          <label className="flex items-center gap-2 text-sm text-zinc-600">
+            <input type="checkbox" checked={showRevoked} onChange={(e) => setShowRevoked(e.target.checked)} /> show removed
+          </label>
+        }>
+          {!keys ? <Empty>Loading…</Empty> : keys.length === 0 ? <Empty>No keys yet.</Empty> : (
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase text-zinc-500">
+                <tr><th className="pb-2">Person</th><th>Key</th><th>Sees</th><th>Last used</th><th>Expires</th><th /></tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {keys.map((k) => editing === k.id ? (
+                  <tr key={k.id}>
+                    <td className="py-2">{k.email}</td>
+                    <td><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={`${inputCls} w-40`} /></td>
+                    <td><select value={edit.scope} onChange={(e) => setEdit({ ...edit, scope: e.target.value })} className={`${inputCls} w-36`}>
+                      <option value="own">own projects</option><option value="all">all projects</option></select></td>
+                    <td colSpan={2}><select value={edit.expiry} onChange={(e) => setEdit({ ...edit, expiry: e.target.value })} className={`${inputCls} w-44`}>
+                      <option value="keep">keep expiry</option><option value="never">never expires</option>
+                      <option value="30">30 days from now</option><option value="90">90 days from now</option><option value="365">1 year from now</option></select></td>
+                    <td className="space-x-2 text-right whitespace-nowrap"><Button onClick={() => save(k)}>Save</Button><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></td>
+                  </tr>
+                ) : (
+                  <tr key={k.id} className={k.status !== "active" ? "text-zinc-400" : ""}>
+                    <td className="py-2"><div>{k.user_name || k.email}</div><div className="text-xs text-zinc-400">{k.user_name && `${k.email} · `}{k.workspace} · {k.role}</div></td>
+                    <td><span className="font-mono">{k.prefix}…</span> {k.name}{k.status !== "active" && <span className="ml-1 text-xs">({k.status})</span>}</td>
+                    <td><span className="rounded bg-zinc-100 px-1.5 text-xs text-zinc-600">{k.scope === "own" ? "own projects" : "all projects"}</span></td>
+                    <td className="text-zinc-500">{ago(k.last_used_at)}</td>
+                    <td className="text-zinc-500">{k.expires_at ? new Date(k.expires_at).toLocaleDateString() : "never"}</td>
+                    <td className="space-x-3 text-right whitespace-nowrap">
+                      {k.status === "active" && <>
+                        <button className="text-xs text-zinc-600 hover:underline" onClick={() => { setEditing(k.id); setEdit({ name: k.name, scope: k.scope, expiry: "keep" }); }}>Edit</button>
+                        <button className="text-xs text-zinc-600 hover:underline" onClick={() => { setF({ ...f, who: k.user_id, name: "api key" }); setTab("new"); }}>New key</button>
+                        <button className="text-xs text-red-600 hover:underline" onClick={() => remove(k)}>Remove</button>
+                      </>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      )}
+      {tab === "new" && (
+        <Card title="Generate a key">
+          <form onSubmit={generate} className="grid max-w-xl gap-3 text-sm">
+            <label className="grid gap-1"><span className="font-medium">For</span>
+              <select value={f.who} onChange={(e) => setF({ ...f, who: e.target.value })} className={inputCls}>
+                <option value="new">A new person…</option>
+                {people.map((p) => <option key={p.user_id} value={p.user_id}>{p.email} ({p.workspace})</option>)}
+              </select>
+            </label>
+            {f.who === "new" && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <input required type="email" placeholder="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} className={inputCls} />
+                  <input placeholder="name" value={f.person_name} onChange={(e) => setF({ ...f, person_name: e.target.value })} className={inputCls} />
+                </div>
+                <select value={f.workspace === "own" ? "own" : f.role} onChange={(e) => setF({ ...f, workspace: e.target.value === "own" ? "own" : "join", role: e.target.value === "own" ? f.role : e.target.value })} className={inputCls}>
+                  <option value="own">Their own workspace</option>
+                  <option value="member">Join this org as member</option>
+                  <option value="viewer">Join this org as viewer</option>
+                  <option value="admin">Join this org as admin</option>
+                </select>
+              </>
+            )}
+            <div className="grid grid-cols-3 gap-3">
+              <input required placeholder="key name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} />
+              <select value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })} className={inputCls}>
+                <option value="own">Sees its own projects</option><option value="all">Sees all their projects</option>
+              </select>
+              <select value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} className={inputCls}>
+                <option value="">Never expires</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option>
+              </select>
+            </div>
+            <div><Button type="submit">Generate key</Button></div>
+            <p className="text-xs text-zinc-500">The key is shown once. Send it to the person yourself; forge doesn&apos;t email it.</p>
+          </form>
+        </Card>
+      )}
+    </section>
   );
 }

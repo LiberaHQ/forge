@@ -32,6 +32,16 @@ Invited people sign in with Google or SSO and join with their role. Deactivated 
 
 ## API keys
 
+Owners and admins of the main org manage every key on the **Organization** page, under **API keys**:
+
+- **Requests**: approve (their own workspace, or your org with a role) or reject. Tick "give me the key to send" to get the key yourself instead of the person collecting it.
+- **All keys**: every key of your members and of people who got keys through requests, with who it belongs to, what it can see, last use and expiry. **Edit** renames it, changes what it sees or its expiry; **Remove** stops it working; **New key** makes another for the same person.
+- **Generate key**: for someone who already has an account, or a new person by email.
+
+CLI: `forge org all-keys`, `forge org give-key a@b.com`, `forge org edit-key forge_ab12 --scope all --no-expiry`, `forge org remove-key forge_ab12`.
+
+Your own keys:
+
 ```bash
 forge org new-key laptop --days 90
 forge org keys

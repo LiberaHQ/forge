@@ -985,3 +985,67 @@ def org_approve(
 def org_reject(request_id: str, note: str = "") -> None:
     r = client.post(f"/v1/org/access-requests/{_request_id(request_id)}/reject", {"note": note})
     rprint(f"Rejected {r['email']}.")
+
+
+@org_app.command("all-keys")
+def org_all_keys(revoked: Annotated[bool, typer.Option("--revoked", help="Include removed keys")] = False) -> None:
+    """Every API key of your members and of people who got keys through requests (admins)."""
+    t = Table("ID", "PERSON", "KEY", "SEES", "STATUS", "LAST USED", "EXPIRES")
+    for k in client.get("/v1/org/keys", params={"revoked": revoked}):
+        t.add_row(
+            k["id"][:8],
+            k["email"],
+            f"{k['prefix']}… {k['name']}",
+            "own" if k["scope"] == "own" else "all",
+            k["status"],
+            ago(k["last_used_at"]),
+            (k["expires_at"] or "never")[:10],
+        )
+    console.print(t)
+
+
+def _org_key_id(prefix: str) -> str:
+    found = [k["id"] for k in client.get("/v1/org/keys") if k["id"].startswith(prefix) or k["prefix"] == prefix]
+    if len(found) != 1:
+        raise fail(f"{'no' if not found else 'more than one'} key matches '{prefix}'")
+    return found[0]
+
+
+@org_app.command("give-key")
+def org_give_key(
+    email: str,
+    name: Annotated[str, typer.Option(help="Key name")] = "api key",
+    join: Annotated[
+        str | None, typer.Option(help="New person joins your org with this role (default: own workspace)")
+    ] = None,
+    all_projects: Annotated[bool, typer.Option("--all-projects")] = False,
+    days: Annotated[int | None, typer.Option()] = None,
+) -> None:
+    """Generate a key for someone (an existing person, or a new one by email). Shown once."""
+    existing = next((k["user_id"] for k in client.get("/v1/org/keys") if k["email"] == email.lower()), None)
+    body: dict = {"name": name, "scope": "all" if all_projects else "own", "days": days}
+    if existing:
+        body["user_id"] = existing
+    else:
+        body.update(email=email, workspace="join" if join else "own", role=join or "member")
+    k = client.post("/v1/org/keys", body)
+    rprint(f"Key for {k['email']} (shown once): [bold]{k['key']}[/bold]")
+
+
+@org_app.command("edit-key")
+def org_edit_key(
+    key: Annotated[str, typer.Argument(help="Key id or prefix, e.g. forge_ab12")],
+    name: str | None = None,
+    scope: Annotated[str | None, typer.Option(help="own or all")] = None,
+    days: Annotated[int | None, typer.Option(help="Expire N days from now")] = None,
+    no_expiry: Annotated[bool, typer.Option("--no-expiry")] = False,
+) -> None:
+    body = {"name": name, "scope": scope, "days": days, "no_expiry": no_expiry}
+    k = client.call("PATCH", f"/v1/org/keys/{_org_key_id(key)}", json={k: v for k, v in body.items() if v is not None})
+    rprint(f"{k['prefix']}… {k['name']}: sees {k['scope']} projects, expires {k['expires_at'] or 'never'}")
+
+
+@org_app.command("remove-key")
+def org_remove_key(key: Annotated[str, typer.Argument(help="Key id or prefix")]) -> None:
+    client.call("DELETE", f"/v1/org/keys/{_org_key_id(key)}")
+    rprint("Removed.")

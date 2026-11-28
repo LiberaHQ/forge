@@ -54,3 +54,58 @@ def test_request_approve_claim_and_isolation(client, make_user, monkeypatch):
 def test_requests_can_be_switched_off(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "access_requests", False)
     assert client.post("/v1/access-requests", json={"email": "a@b.co"}).status_code == 403
+
+
+def test_admin_key_management(client, make_user, monkeypatch):
+    monkeypatch.setattr(access, "_limited", lambda request, per_hour=5: False)
+    admin = make_user("boss@example.com", org=get_settings().default_org)
+    req = client.post("/v1/access-requests", json={"email": "ann@example.com", "name": "Ann"}).json()
+    r = client.post(
+        f"/v1/org/access-requests/{req['id']}/approve", json={"workspace": "own", "issue_key": True}, headers=admin
+    ).json()
+    assert r["key"].startswith("forge_") and r["claimed"] is True
+    assert (
+        client.post(f"/v1/access-requests/{req['id']}/claim", json={"claim_code": req["claim_code"]}).status_code == 409
+    )
+
+    new = client.post(
+        "/v1/org/keys",
+        json={
+            "email": "ben@example.com",
+            "person_name": "Ben",
+            "workspace": "join",
+            "role": "viewer",
+            "name": "ben laptop",
+            "days": 30,
+        },
+        headers=admin,
+    ).json()
+    assert new["role"] == "viewer" and new["scope"] == "own"
+    ben = {"Authorization": f"Bearer {new['key']}"}
+    assert client.get("/v1/me", headers=ben).json()["email"] == "ben@example.com"
+
+    keys = client.get("/v1/org/keys", headers=admin).json()
+    assert {k["email"] for k in keys} >= {"boss@example.com", "ann@example.com", "ben@example.com"}
+    ann_user = next(k["user_id"] for k in keys if k["email"] == "ann@example.com")
+    second = client.post(
+        "/v1/org/keys", json={"user_id": ann_user, "name": "ann ci", "scope": "all"}, headers=admin
+    ).json()
+    assert second["workspace"].endswith("workspace") and second["scope"] == "all"
+
+    upd = client.patch(
+        f"/v1/org/keys/{new['id']}", json={"name": "ben desk", "scope": "all", "no_expiry": True}, headers=admin
+    ).json()
+    assert (upd["name"], upd["scope"], upd["expires_at"]) == ("ben desk", "all", None)
+    assert client.delete(f"/v1/org/keys/{new['id']}", headers=admin).status_code == 204
+    assert client.get("/v1/me", headers=ben).status_code == 401
+    assert new["id"] not in {k["id"] for k in client.get("/v1/org/keys", headers=admin).json()}
+    assert new["id"] in {k["id"] for k in client.get("/v1/org/keys?revoked=true", headers=admin).json()}
+    mine = next(k for k in keys if k["email"] == "boss@example.com")
+    assert client.delete(f"/v1/org/keys/{mine['id']}", headers=admin).status_code == 409  # not your own sign-in key
+    assert client.get("/v1/org/keys", headers=ben).status_code == 401
+    assert (
+        client.post(
+            "/v1/org/keys", json={"email": "x@example.com"}, headers={"Authorization": f"Bearer {r['key']}"}
+        ).status_code
+        == 403
+    )

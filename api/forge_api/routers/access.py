@@ -138,6 +138,9 @@ class DecisionIn(BaseModel):
     workspace: str = Field(default="own", pattern=r"^(own|join)$")
     role: str = Field(default="member", pattern=r"^(admin|member|viewer)$")
     note: str = Field(default="", max_length=1000)
+    # True: you get the key now (to hand over yourself) instead of the person collecting it on the sign-in page
+    issue_key: bool = False
+    scope: str = Field(default="all", pattern=r"^(own|all)$")
 
 
 @router.post("/org/access-requests/{request_id}/approve")
@@ -161,8 +164,13 @@ def approve(request_id: uuid.UUID, body: DecisionIn, user: User = Depends(_revie
     db.flush()
     r.status, r.workspace, r.role, r.note = "approved", body.workspace, new.role, body.note
     r.decided_by, r.decided_at, r.user_id = user.email, datetime.now(UTC), new.id
+    out = {}
+    if body.issue_key:
+        key, _ = _issue(db, new, "first key", body.scope, None)
+        r.claimed_at = datetime.now(UTC)  # handed over by the admin, so the sign-in page won't give out another
+        out["key"] = key
     db.commit()
-    return _out(r)
+    return {**_out(r), **out}
 
 
 @router.post("/org/access-requests/{request_id}/reject")
@@ -175,3 +183,156 @@ def reject(request_id: uuid.UUID, body: DecisionIn, user: User = Depends(_review
     r.status, r.note, r.decided_by, r.decided_at = "rejected", body.note, user.email, datetime.now(UTC)
     db.commit()
     return _out(r)
+
+
+# --- every key the main org's admins look after -------------------------------------------------
+# Members of the main org, and everyone who got an account through a key request (even in their own workspace).
+
+
+def _managed_users(db: Session, admin: User) -> dict[uuid.UUID, User]:
+    users = {u.id: u for u in db.scalars(select(User).where(User.org_id == admin.org_id))}
+    for r in db.scalars(select(AccessRequest).where(AccessRequest.user_id.is_not(None))):
+        u = db.get(User, r.user_id)
+        if u is not None:
+            users[u.id] = u
+    return users
+
+
+def _key_out(k: ApiKey, u: User) -> dict:
+    now = datetime.now(UTC)
+    state = "revoked" if k.revoked_at else "expired" if (k.expires_at and k.expires_at < now) else "active"
+    return {
+        "id": str(k.id),
+        "prefix": k.prefix,
+        "name": k.name,
+        "scope": k.scope,
+        "status": state,
+        "user_id": str(u.id),
+        "email": u.email,
+        "user_name": u.name,
+        "role": u.role,
+        "workspace": u.org.name,
+        "session": k.name.startswith("session:"),
+        "created_at": k.created_at,
+        "last_used_at": k.last_used_at,
+        "expires_at": k.expires_at,
+    }
+
+
+@router.get("/org/keys")
+def all_keys(revoked: bool = False, user: User = Depends(_reviewer), db: Session = Depends(get_db)) -> list[dict]:
+    """Every API key of the people you look after (browser sessions left out)."""
+    users = _managed_users(db, user)
+    q = select(ApiKey).where(ApiKey.user_id.in_(list(users)), ~ApiKey.name.startswith("session:"))
+    if not revoked:
+        q = q.where(ApiKey.revoked_at.is_(None))
+    return [_key_out(k, users[k.user_id]) for k in db.scalars(q.order_by(ApiKey.created_at.desc()))]
+
+
+class NewKeyIn(BaseModel):
+    user_id: uuid.UUID | None = None  # an existing person...
+    email: str | None = Field(default=None, pattern=EMAIL)  # ...or a new one
+    person_name: str = Field(default="", max_length=200)
+    workspace: str = Field(default="own", pattern=r"^(own|join)$")  # for a new person
+    role: str = Field(default="member", pattern=r"^(admin|member|viewer)$")
+    name: str = Field(default="api key", min_length=1, max_length=100)
+    scope: str = Field(default="own", pattern=r"^(own|all)$")
+    days: int | None = Field(default=None, ge=1, le=3650)
+
+
+def _issue(db: Session, u: User, name: str, scope: str, days: int | None) -> tuple[str, ApiKey]:
+    from datetime import timedelta
+
+    key, prefix, key_hash = new_api_key()
+    k = ApiKey(
+        user_id=u.id,
+        name=name,
+        prefix=prefix,
+        key_hash=key_hash,
+        scope=scope,
+        expires_at=datetime.now(UTC) + timedelta(days=days) if days else None,
+    )
+    db.add(k)
+    db.flush()
+    return key, k
+
+
+def _new_person(db: Session, admin: User, email: str, name: str, workspace: str, role: str) -> User:
+    if db.scalar(select(User).where(User.email == email)) is not None:
+        raise HTTPException(409, f"{email} already has an account; pick them from the list instead")
+    if workspace == "own":
+        org = Org(name=f"{(name or email.split('@')[0])[:60]}'s workspace")
+        db.add(org)
+        db.flush()
+        u = User(org_id=org.id, email=email, name=name, role="owner")
+    else:
+        u = User(org_id=admin.org_id, email=email, name=name, role=role)
+    db.add(u)
+    db.flush()
+    return u
+
+
+@router.post("/org/keys", status_code=201)
+def generate_key(body: NewKeyIn, user: User = Depends(_reviewer), db: Session = Depends(get_db)) -> dict:
+    """Make a key for someone (shown once: hand it to them). New people get an account first."""
+    if body.user_id:
+        target = _managed_users(db, user).get(body.user_id)
+        if target is None:
+            raise HTTPException(404, "person not found")
+        if not target.active:
+            raise HTTPException(409, "that account is deactivated")
+    elif body.email:
+        target = _new_person(db, user, body.email.strip().lower(), body.person_name.strip(), body.workspace, body.role)
+    else:
+        raise HTTPException(422, "give user_id (someone who has an account) or email (a new person)")
+    key, k = _issue(db, target, body.name, body.scope, body.days)
+    db.commit()
+    return {"key": key, **_key_out(k, target)}
+
+
+class KeyPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    scope: str | None = Field(default=None, pattern=r"^(own|all)$")
+    days: int | None = Field(default=None, ge=1, le=3650)  # expire N days from now
+    no_expiry: bool = False
+
+
+def _managed_key(db: Session, admin: User, key_id: uuid.UUID) -> tuple[ApiKey, User]:
+    k = db.get(ApiKey, key_id)
+    users = _managed_users(db, admin)
+    if k is None or k.user_id not in users:
+        raise HTTPException(404, "key not found")
+    return k, users[k.user_id]
+
+
+@router.patch("/org/keys/{key_id}")
+def update_key(
+    key_id: uuid.UUID, body: KeyPatch, user: User = Depends(_reviewer), db: Session = Depends(get_db)
+) -> dict:
+    from datetime import timedelta
+
+    k, owner = _managed_key(db, user, key_id)
+    if k.revoked_at:
+        raise HTTPException(409, "the key is revoked; generate a new one")
+    if body.name:
+        k.name = body.name
+    if body.scope:
+        k.scope = body.scope
+    if body.no_expiry:
+        k.expires_at = None
+    elif body.days:
+        k.expires_at = datetime.now(UTC) + timedelta(days=body.days)
+    db.commit()
+    return _key_out(k, owner)
+
+
+@router.delete("/org/keys/{key_id}", status_code=204)
+def revoke_key(key_id: uuid.UUID, user: User = Depends(_reviewer), db: Session = Depends(get_db)):
+    from fastapi import Response
+
+    k, _ = _managed_key(db, user, key_id)
+    if k.id == user.api_key.id:
+        raise HTTPException(409, "that's the key you're signed in with; sign in with another key to remove it")
+    k.revoked_at = k.revoked_at or datetime.now(UTC)
+    db.commit()
+    return Response(status_code=204)
