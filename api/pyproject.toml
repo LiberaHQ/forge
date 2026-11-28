@@ -16,6 +16,7 @@ dependencies = [
   "boto3>=1.35",
   "google-auth>=2.30",
   "pyjwt[crypto]>=2.8",
+  "eth-account>=0.13",
   "requests>=2.31",
 ]
 

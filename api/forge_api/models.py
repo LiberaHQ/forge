@@ -522,29 +522,43 @@ class CreditEntry(Base):
     cents: Mapped[int] = mapped_column(BigInteger)  # + purchase/grant/refund, - charge
     kind: Mapped[str] = mapped_column(String(20))  # purchase, grant, charge, refund, adjust
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
-    payment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("payments.id", ondelete="SET NULL"))
+    deposit_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("deposits.id", ondelete="SET NULL"))
     note: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[str] = mapped_column(String(320), default="")
     created_at: Mapped[datetime] = _created()
 
 
-class Payment(Base):
-    """A credit purchase through a payment provider (card or crypto)."""
+class Wallet(Base):
+    """A wallet someone proved is theirs by signing a message. USDC from it is credited to them."""
 
-    __tablename__ = "payments"
-    __table_args__ = (UniqueConstraint("provider", "merchant_order_no"),)
+    __tablename__ = "wallets"
     id: Mapped[uuid.UUID] = _uuid()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    provider: Mapped[str] = mapped_column(String(30))  # alchemy_ramp (card), alchemy_crypto (crypto)
-    method: Mapped[str] = mapped_column(String(10))  # card, crypto
-    amount_cents: Mapped[int] = mapped_column(BigInteger)  # what the buyer chose to pay, USD cents
-    credited_cents: Mapped[int | None] = mapped_column(BigInteger)  # what landed on their balance
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, paid, failed, expired
-    merchant_order_no: Mapped[str] = mapped_column(String(64))
-    provider_order_no: Mapped[str | None] = mapped_column(String(128))
-    checkout_url: Mapped[str | None] = mapped_column(Text)
-    detail: Mapped[dict | None] = mapped_column(JSON)  # the provider's last report
+    address: Mapped[str] = mapped_column(String(42), unique=True)  # lower case 0x...
     created_at: Mapped[datetime] = _created()
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
+
+
+class Deposit(Base):
+    """One USDC transfer to the deposit address on Base, read from the chain."""
+
+    __tablename__ = "deposits"
+    __table_args__ = (UniqueConstraint("tx_hash", "log_index"),)
+    id: Mapped[uuid.UUID] = _uuid()
+    tx_hash: Mapped[str] = mapped_column(String(66), index=True)
+    log_index: Mapped[int] = mapped_column(Integer)
+    network: Mapped[str] = mapped_column(String(20))
+    block: Mapped[int] = mapped_column(BigInteger)
+    from_address: Mapped[str] = mapped_column(String(42), index=True)
+    amount_units: Mapped[int] = mapped_column(BigInteger)  # USDC has 6 decimals
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, credited, unmatched, too_small
+    credited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+class ChainCursor(Base):
+    """How far the deposit watcher has read the chain."""
+
+    __tablename__ = "chain_cursors"
+    name: Mapped[str] = mapped_column(String(120), primary_key=True)
+    block: Mapped[int] = mapped_column(BigInteger)

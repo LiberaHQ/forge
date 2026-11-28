@@ -1075,20 +1075,28 @@ def credits_show(ctx: typer.Context) -> None:
         rprint(f"  {ago(e['created_at']):>8}  {e['kind']:<8} {e['usd']:+.2f}  {e['note']}")
 
 
-@credits_app.command("buy")
-def credits_buy(
-    usd: Annotated[float, typer.Argument(help="Amount in USD")],
-    method: Annotated[str, typer.Option(help="card or crypto")] = "card",
-) -> None:
-    """Opens Alchemy Pay's checkout; credit lands when they confirm the payment."""
-    p = client.post("/v1/credits/checkout", {"amount_usd": usd, "method": method})
-    rprint(f"Pay ${p['usd']:.2f} by {method} here:\n  {p['checkout_url']}")
-    try:
-        import webbrowser
+@credits_app.command("deposit")
+def credits_deposit() -> None:
+    """How to add credit: send USDC on Base from a wallet you've linked."""
+    c = client.get("/v1/credits")
+    u = c["usdc"]
+    if not u["enabled"]:
+        raise fail("USDC deposits aren't set up on this server")
+    rprint(f"Send USDC on [bold]{u['network_name']}[/bold] (min ${c['min_deposit_usd']}) to:\n  {u['deposit_address']}")
+    rprint(f"Token: {u['token']}  ·  credited after {u['confirmations']} confirmations, 1 USDC = $1")
+    if c["wallets"]:
+        rprint("Linked wallets: " + ", ".join(c["wallets"]))
+    else:
+        rprint("[yellow]Link your wallet first[/yellow] (Credits page in the console: sign a message with it).")
+    for d in c["deposits"][:10]:
+        rprint(f"  {ago(d['created_at']):>8}  {d['usdc']:>8} USDC  {d['status']:<10} {d['url']}")
 
-        webbrowser.open(p["checkout_url"])
-    except Exception:  # noqa: BLE001
-        pass
+
+@credits_app.command("claim")
+def credits_claim(tx_hash: str) -> None:
+    """Check a USDC transfer now instead of waiting for the scan."""
+    for d in client.post("/v1/credits/deposits", {"tx_hash": tx_hash}):
+        rprint(f"{d['usdc']} USDC: {d['status']}")
 
 
 @org_app.command("grant")

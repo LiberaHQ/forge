@@ -36,6 +36,9 @@ def serving_switch() -> tuple[bool, str]:
         return (bool(n and n.desired), (n.base_model if n else None) or "Qwen/Qwen3-0.6B")
 
 
+_last_chain_scan = 0.0
+
+
 def background_duties(harness_mgr: HarnessManager) -> None:
     try:
         harness_mgr.tick()
@@ -47,6 +50,17 @@ def background_duties(harness_mgr: HarnessManager) -> None:
                 print(f"workflows: {n} step change(s)")
     except Exception as e:  # noqa: BLE001 - a bad workflow must never stop the worker
         print(f"workflow problem: {e}")
+    try:
+        from forge_api.base_chain import enabled, scan
+
+        global _last_chain_scan
+        if enabled() and time.time() - _last_chain_scan > 30:  # Base makes a block every 2 s; no need to ask more
+            _last_chain_scan = time.time()
+            with SessionLocal() as db:
+                if n := scan(db):
+                    print(f"credits: {n} USDC deposit(s) found on Base")
+    except Exception as e:  # noqa: BLE001 - a node hiccup must never stop jobs
+        print(f"USDC deposit watcher problem: {e}")
     try:
         if n := score_conversations():
             print(f"online eval: scored {n} conversation(s)")

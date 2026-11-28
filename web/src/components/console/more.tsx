@@ -873,82 +873,145 @@ export function AdminKeys() {
 
 // --- credits -----------------------------------------------------------------------------------
 
+interface Dep { id: string; tx_hash: string; from: string; usdc: number; status: string; created_at: string; url: string; email?: string | null }
 interface CreditInfo {
-  enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_purchase_usd: number;
-  max_purchase_usd: number; charged_kinds: string[]; methods: { card: boolean; crypto: boolean };
+  enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_deposit_usd: number;
+  charged_kinds: string[]; wallets: string[]; deposits: Dep[];
+  usdc: { enabled: boolean; network: string; network_name: string; chain_id: number; token: string; deposit_address: string | null; confirmations: number; explorer: string };
   entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; created_at: string }[];
 }
-interface PaymentRow { id: string; method: string; usd: number; credited_usd: number | null; status: string; checkout_url: string | null; created_at: string }
+
+type Eth = { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> };
+const eth = (): Eth | null => (typeof window !== "undefined" ? ((window as unknown as { ethereum?: Eth }).ethereum ?? null) : null);
+
+async function switchChain(c: CreditInfo["usdc"]) {
+  const e = eth()!;
+  const hex = "0x" + c.chain_id.toString(16);
+  try {
+    await e.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+  } catch {
+    await e.request({ method: "wallet_addEthereumChain", params: [{
+      chainId: hex, chainName: c.network_name, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+      rpcUrls: [c.chain_id === 8453 ? "https://mainnet.base.org" : "https://sepolia.base.org"], blockExplorerUrls: [c.explorer],
+    }] });
+  }
+}
+
+const DEP_BADGE: Record<string, string> = { credited: "succeeded", pending: "pending", unmatched: "failed", too_small: "failed" };
 
 export function CreditsPage() {
-  const { data, reload } = useApi<CreditInfo>("/v1/credits", 15000);
-  const { data: pays, reload: reloadPays } = useApi<PaymentRow[]>("/v1/credits/payments", 15000);
+  const { data, reload } = useApi<CreditInfo>("/v1/credits", 10000);
   const [amount, setAmount] = useState("20");
-  const [method, setMethod] = useState<"card" | "crypto">("card");
+  const [tx, setTx] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function buy() {
-    setBusy(true); setErr(null);
-    try {
-      const p = await post<PaymentRow>("/v1/credits/checkout", { amount_usd: Number(amount), method });
-      reloadPays();
-      if (p.checkout_url) window.open(p.checkout_url, "_blank", "noopener");
-    } catch (e) { setErr(msg(e)); } finally { setBusy(false); }
-  }
-  async function refresh(p: PaymentRow) {
-    try { await post(`/v1/credits/payments/${p.id}/refresh`); reloadPays(); reload(); } catch (e) { setErr(msg(e)); }
-  }
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   if (!data) return <Empty>Loading…</Empty>;
+  const u = data.usdc;
+  const hasWallet = Boolean(eth());
+
+  async function run(label: string, f: () => Promise<void>) {
+    setBusy(label); setErr(null); setNote(null);
+    try { await f(); } catch (e) { setErr(msg(e)); } finally { setBusy(null); reload(); }
+  }
+  async function connectAndLink() {
+    const accounts = (await eth()!.request({ method: "eth_requestAccounts" })) as string[];
+    const address = accounts[0];
+    const ch = await post<{ message: string; token: string }>("/v1/credits/wallets/challenge", { address });
+    const signature = (await eth()!.request({ method: "personal_sign", params: [ch.message, address] })) as string;
+    const r = await post<{ earlier_deposits_found: number }>("/v1/credits/wallets", { token: ch.token, message: ch.message, signature });
+    setNote(`Linked ${address.slice(0, 6)}…${address.slice(-4)}` + (r.earlier_deposits_found ? `; found ${r.earlier_deposits_found} earlier deposit(s)` : ""));
+  }
+  async function sendWithWallet() {
+    const accounts = (await eth()!.request({ method: "eth_requestAccounts" })) as string[];
+    const from = accounts[0].toLowerCase();
+    if (!data!.wallets.includes(from)) throw new Error("link this wallet first (so the payment counts for you)");
+    await switchChain(u);
+    const units = BigInt(Math.round(Number(amount) * 1e6));
+    const dataHex = "0xa9059cbb" + u.deposit_address!.slice(2).padStart(64, "0") + units.toString(16).padStart(64, "0");  // transfer(to, amount)
+    const hash = (await eth()!.request({ method: "eth_sendTransaction", params: [{ from, to: u.token, data: dataHex }] })) as string;
+    setTx(hash);
+    setNote("Sent. Waiting for it to be included and confirmed; the credit appears here automatically.");
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      try { await post("/v1/credits/deposits", { tx_hash: hash }); break; } catch { /* not mined yet */ }
+    }
+  }
+
   return (
     <>
       <PageHeader title="Credits" sub={data.enabled
-        ? `Training uses credit: GPU time is charged at ${data.markup}x its cost. You need at least $${data.min_start_usd.toFixed(2)} to start a run.`
+        ? `Training uses credit: GPU time is charged at ${data.markup}x its cost, and you need $${data.min_start_usd.toFixed(2)} to start a run. 1 USDC = $1 of credit.`
         : "Credits are off on this server: runs aren't charged."} />
       <div className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-3">
           <div className="rounded-xl border border-zinc-200 bg-white p-5">
             <div className="text-xs uppercase text-zinc-500">Balance</div>
             <div className="mt-1 text-3xl font-semibold tabular-nums">{data.exempt ? "∞" : `$${data.balance_usd.toFixed(2)}`}</div>
             {data.exempt && <div className="mt-1 text-xs text-zinc-500">Owners and admins aren&apos;t charged</div>}
           </div>
-          <div className="rounded-xl border border-zinc-200 bg-white p-5 sm:col-span-2">
-            <div className="mb-3 text-sm font-medium">Buy credit</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-zinc-500">$</span>
-              <input type="number" min={data.min_purchase_usd} max={data.max_purchase_usd} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} w-28`} />
-              {[10, 20, 50, 100].map((v) => (
-                <button key={v} onClick={() => setAmount(String(v))} className="rounded-lg border border-zinc-200 px-2.5 py-1 text-sm hover:bg-zinc-50">${v}</button>
-              ))}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(["card", "crypto"] as const).map((m) => (
-                <button key={m} onClick={() => setMethod(m)} disabled={!data.methods[m]}
-                  className={`rounded-xl border px-4 py-2 text-left text-sm disabled:opacity-40 ${method === m ? "border-ember-500 bg-ember-50" : "border-zinc-200"}`}>
-                  <div className="font-medium">{m === "card" ? "Card" : "Crypto"}</div>
-                  <div className="text-xs text-zinc-500">{m === "card" ? "Visa, Mastercard, Apple/Google Pay" : "USDT or USDC"}{!data.methods[m] && " · not set up"}</div>
-                </button>
-              ))}
-              <Button onClick={buy} disabled={busy || !data.methods[method]}>{busy ? "Opening…" : `Pay $${Number(amount || 0).toFixed(2)}`}</Button>
-            </div>
-            <p className="mt-2 text-xs text-zinc-500">Payments go through Alchemy Pay in a new tab. Credit appears here once they confirm it
-              {method === "card" ? " (card payments may ask for ID checks above about $20)." : "."}</p>
-            <ErrorNote error={err} />
+          <div className="rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2">
+            <div className="mb-1 text-sm font-medium">Add credit with USDC on {u.network_name}</div>
+            {!u.enabled ? <p className="text-sm text-zinc-500">USDC deposits aren&apos;t set up on this server yet.</p> : (
+              <div className="space-y-4 text-sm">
+                <ol className="list-decimal space-y-3 pl-5">
+                  <li>
+                    <b>Link your wallet</b> (one time): sign a message to prove it&apos;s yours. Only USDC from linked wallets is credited to you.
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {data.wallets.map((w) => (
+                        <span key={w} className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-xs">{w.slice(0, 6)}…{w.slice(-4)}
+                          <button className="ml-1.5 text-zinc-400 hover:text-zinc-700" title="Unlink" onClick={() => run("unlink", async () => { await del(`/v1/credits/wallets/${w}`); })}>×</button>
+                        </span>
+                      ))}
+                      {hasWallet ? <Button variant="ghost" onClick={() => run("link", connectAndLink)} disabled={!!busy}>{busy === "link" ? "Check your wallet…" : "Connect & link wallet"}</Button>
+                        : <span className="text-xs text-zinc-500">Install a wallet like MetaMask or Coinbase Wallet in this browser to link it.</span>}
+                    </div>
+                  </li>
+                  <li>
+                    <b>Send USDC on {u.network_name}</b> (minimum ${data.min_deposit_usd}) to:
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <code className="rounded bg-zinc-100 px-2 py-1 text-xs">{u.deposit_address}</code>
+                      <button className="text-xs text-ember-500 hover:underline" onClick={() => { navigator.clipboard.writeText(u.deposit_address!); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
+                    </div>
+                    {hasWallet && data.wallets.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="text-zinc-500">or send from your wallet: $</span>
+                        <input type="number" min={data.min_deposit_usd} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} w-24`} />
+                        {[10, 20, 50].map((v) => <button key={v} onClick={() => setAmount(String(v))} className="rounded-lg border border-zinc-200 px-2 py-0.5 text-xs">${v}</button>)}
+                        <Button onClick={() => run("send", sendWithWallet)} disabled={!!busy}>{busy === "send" ? "Sending…" : `Send ${Number(amount || 0)} USDC`}</Button>
+                      </div>
+                    )}
+                    <p className="mt-1 text-xs text-zinc-500">Only USDC on {u.network_name} (token <span className="font-mono">{u.token.slice(0, 10)}…</span>). Other tokens or networks can&apos;t be credited.</p>
+                  </li>
+                  <li>
+                    <b>Credit arrives by itself</b> after {u.confirmations} confirmations (under a minute). In a hurry? Paste your transaction hash:
+                    <div className="mt-2 flex gap-2">
+                      <input value={tx} onChange={(e) => setTx(e.target.value.trim())} placeholder="0x…" className={`${inputCls} max-w-md font-mono text-xs`} />
+                      <Button variant="ghost" disabled={!tx || !!busy} onClick={() => run("claim", async () => {
+                        const r = await post<Dep[]>("/v1/credits/deposits", { tx_hash: tx });
+                        setNote(r.map((d) => `${d.usdc} USDC: ${d.status === "pending" ? "waiting for confirmations" : d.status}`).join("; "));
+                      })}>Check</Button>
+                    </div>
+                  </li>
+                </ol>
+                {note && <p className="rounded-lg bg-green-50 p-2 text-green-800">{note}</p>}
+                <ErrorNote error={err} />
+              </div>
+            )}
           </div>
         </div>
-        <Card title="Purchases">
-          {!pays || pays.length === 0 ? <Empty>No purchases yet.</Empty> : (
+        <Card title="Deposits">
+          {data.deposits.length === 0 ? <Empty>No deposits yet.</Empty> : (
             <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">When</th><th>Method</th><th>Amount</th><th>Credited</th><th>Status</th><th /></tr></thead>
+              <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">When</th><th>Amount</th><th>From</th><th>Status</th><th /></tr></thead>
               <tbody className="divide-y divide-zinc-100">
-                {pays.map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-2 text-zinc-500">{ago(p.created_at)}</td><td>{p.method}</td><td className="font-mono">${p.usd.toFixed(2)}</td>
-                    <td className="font-mono">{p.credited_usd != null ? `$${p.credited_usd.toFixed(2)}` : "—"}</td>
-                    <td><Badge status={p.status === "paid" ? "succeeded" : p.status === "pending" ? "pending" : "failed"} /></td>
-                    <td className="space-x-3 text-right">
-                      {p.checkout_url && <a href={p.checkout_url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">Pay</a>}
-                      {p.status === "pending" && p.method === "crypto" && <button onClick={() => refresh(p)} className="text-xs text-zinc-600 hover:underline">Check</button>}
-                    </td>
+                {data.deposits.map((d) => (
+                  <tr key={d.id}>
+                    <td className="py-2 text-zinc-500">{ago(d.created_at)}</td><td className="font-mono">{d.usdc} USDC</td>
+                    <td className="font-mono text-xs">{d.from.slice(0, 6)}…{d.from.slice(-4)}</td>
+                    <td><Badge status={DEP_BADGE[d.status] ?? d.status} /> <span className="text-xs text-zinc-500">{d.status === "too_small" ? "below the minimum" : d.status}</span></td>
+                    <td className="text-right"><a href={d.url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">View on explorer</a></td>
                   </tr>
                 ))}
               </tbody>
@@ -978,10 +1041,11 @@ export function CreditsPage() {
 
 export function AdminCredits() {
   const { data, error, reload } = useApi<{ people: { user_id: string; email: string; workspace: string; exempt: boolean; balance_usd: number }[];
-    payments: (PaymentRow & { email: string })[] }>("/v1/org/credits", 30000);
+    deposits: Dep[] }>("/v1/org/credits", 30000);
   const [grantTo, setGrantTo] = useState<string | null>(null);
   const [usd, setUsd] = useState("10");
   const [note, setNote] = useState("");
+  const [assign, setAssign] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   if (error) return null;
   return (
@@ -1013,13 +1077,24 @@ export function AdminCredits() {
               ))}
             </tbody>
           </table>
-          {data.payments.length > 0 && (
-            <div className="mt-4 text-sm">
-              <div className="mb-1 font-medium">Recent purchases</div>
-              {data.payments.slice(0, 10).map((p) => (
-                <div key={p.id} className="flex justify-between border-t border-zinc-100 py-1.5">
-                  <span>{p.email} · {p.method} · {ago(p.created_at)}</span>
-                  <span className="font-mono">${p.usd.toFixed(2)} <Badge status={p.status === "paid" ? "succeeded" : p.status === "pending" ? "pending" : "failed"} /></span>
+          {data.deposits.length > 0 && (
+            <div className="mt-5 text-sm">
+              <div className="mb-1 font-medium">USDC deposits</div>
+              {data.deposits.slice(0, 20).map((d) => (
+                <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 py-1.5">
+                  <span><span className="font-mono">{d.usdc} USDC</span> from <span className="font-mono text-xs">{d.from.slice(0, 8)}…</span> · {d.email ?? "unknown wallet"} · {ago(d.created_at)}
+                    {" "}<a href={d.url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">tx</a></span>
+                  {d.status === "unmatched" ? (
+                    <span className="flex items-center gap-2">
+                      <select value={assign[d.id] ?? ""} onChange={(e) => setAssign({ ...assign, [d.id]: e.target.value })} className={`${inputCls} w-56`}>
+                        <option value="">Credit it to…</option>
+                        {data.people.filter((p) => !p.exempt).map((p) => <option key={p.user_id} value={p.user_id}>{p.email}</option>)}
+                      </select>
+                      <Button disabled={!assign[d.id]} onClick={async () => {
+                        try { await post(`/v1/org/credits/deposits/${d.id}/assign`, { user_id: assign[d.id] }); reload(); } catch (x) { setErr(msg(x)); }
+                      }}>Assign</Button>
+                    </span>
+                  ) : <Badge status={DEP_BADGE[d.status] ?? d.status} />}
                 </div>
               ))}
             </div>

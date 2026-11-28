@@ -1,42 +1,34 @@
-"""Credits: balance, buying (card or crypto through Alchemy Pay), history, and admin grants.
-Payment webhooks are public URLs; they're trusted only after their signature checks out (and, for crypto,
-after the order is confirmed with Alchemy Pay's API). Crediting a payment happens once, however often a
-webhook repeats."""
+"""Credits: balance, history, paying in USDC on Base, and admin grants.
+
+Paying: link a wallet (sign a message with it), then send USDC on Base to the deposit address. The chain is the
+receipt: the worker reads transfers to the address, and anyone can point at their transaction to be credited
+sooner. Only transfers from wallets you linked count for you."""
 
 from __future__ import annotations
 
-import secrets
+import base64
+import hashlib
+import hmac
+import json
+import re
 import time
 import uuid
-from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import alchemy
+from .. import base_chain
 from ..credits import balance, exempt
 from ..db import get_db
-from ..models import CreditEntry, Payment, User
+from ..models import CreditEntry, Deposit, User, Wallet
 from ..security import current_user, is_limited
 from ..settings import get_settings
 
 router = APIRouter(prefix="/v1", tags=["credits"])
-
-
-def _order_no() -> str:
-    return f"{int(time.time() * 1000)}{secrets.randbelow(10**6):06d}"  # digits only (Alchemy Pay's rule)
-
-
-def _methods() -> dict[str, bool]:
-    s = get_settings()
-    return {
-        "card": bool(s.alchemy_ramp_app_id and s.alchemy_ramp_secret and s.alchemy_wallet_address),
-        "crypto": bool(s.alchemy_crypto_app_id and s.alchemy_crypto_secret),
-    }
+ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
+TX = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
 
 def _entry(e: CreditEntry) -> dict:
@@ -50,184 +42,159 @@ def _entry(e: CreditEntry) -> dict:
     }
 
 
-def _pay(p: Payment) -> dict:
+def _dep(d: Deposit) -> dict:
     return {
-        "id": str(p.id),
-        "method": p.method,
-        "usd": p.amount_cents / 100,
-        "credited_usd": p.credited_cents / 100 if p.credited_cents is not None else None,
-        "status": p.status,
-        "checkout_url": p.checkout_url if p.status == "pending" else None,
-        "created_at": p.created_at,
+        "id": str(d.id),
+        "tx_hash": d.tx_hash,
+        "from": d.from_address,
+        "usdc": d.amount_units / 10**6,
+        "status": d.status,
+        "block": d.block,
+        "network": d.network,
+        "created_at": d.created_at,
+        "url": f"{base_chain.net()['explorer']}/tx/{d.tx_hash}",
     }
 
 
 @router.get("/credits")
 def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     s = get_settings()
+    n = base_chain.net()
     rows = db.scalars(
         select(CreditEntry).where(CreditEntry.user_id == user.id).order_by(CreditEntry.id.desc()).limit(100)
     )
+    wallets = db.scalars(select(Wallet).where(Wallet.user_id == user.id).order_by(Wallet.created_at))
+    deps = db.scalars(select(Deposit).where(Deposit.user_id == user.id).order_by(Deposit.created_at.desc()).limit(50))
     return {
         "enabled": s.credits_enabled,
         "exempt": exempt(user),
         "balance_usd": balance(db, user.id) / 100,
         "markup": s.credit_markup,
         "min_start_usd": s.credit_min_start_usd,
-        "min_purchase_usd": s.credit_min_purchase_usd,
-        "max_purchase_usd": s.credit_max_purchase_usd,
+        "min_deposit_usd": s.credit_min_purchase_usd,
         "charged_kinds": sorted(k.strip() for k in s.credit_kinds.split(",") if k.strip()),
-        "methods": _methods(),
+        "usdc": {
+            "enabled": base_chain.enabled(),
+            "network": s.base_network,
+            "network_name": n["name"],
+            "chain_id": n["chain_id"],
+            "token": n["usdc"],
+            "deposit_address": base_chain.deposit_address() or None,
+            "confirmations": s.base_confirmations,
+            "explorer": n["explorer"],
+        },
+        "wallets": [w.address for w in wallets],
+        "deposits": [_dep(d) for d in deps],
         "entries": [_entry(e) for e in rows],
     }
 
 
-class CheckoutIn(BaseModel):
-    amount_usd: float = Field(gt=0)
-    method: str = Field(pattern=r"^(card|crypto)$")
+# --- linking a wallet ---------------------------------------------------------------------------------
 
 
-@router.post("/credits/checkout", status_code=201)
-def checkout(body: CheckoutIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    """Start a purchase: returns Alchemy Pay's page to pay on. Credit lands when they confirm the payment."""
-    s = get_settings()
-    if not _methods()[body.method]:
-        raise HTTPException(503, f"paying by {body.method} isn't set up on this server yet")
-    if not s.credit_min_purchase_usd <= body.amount_usd <= s.credit_max_purchase_usd:
-        raise HTTPException(422, f"buy between ${s.credit_min_purchase_usd:.0f} and ${s.credit_max_purchase_usd:.0f}")
-    amount = round(body.amount_usd, 2)
-    order = _order_no()
-    api = s.public_url.rstrip("/")
-    redirect = f"{s.console_url.rstrip('/')}/credits?payment={order}"
-    p = Payment(
-        user_id=user.id,
-        method=body.method,
-        amount_cents=int(round(amount * 100)),
-        merchant_order_no=order,
-        provider="alchemy_ramp" if body.method == "card" else "alchemy_crypto",
+def _mac(data: str) -> str:
+    key = hashlib.sha256(b"forge-wallet-link:" + get_settings().master_key.encode()).digest()
+    return base64.urlsafe_b64encode(hmac.new(key, data.encode(), hashlib.sha256).digest()).decode().rstrip("=")
+
+
+class ChallengeIn(BaseModel):
+    address: str = Field(pattern=ADDRESS.pattern)
+
+
+@router.post("/credits/wallets/challenge")
+def challenge(body: ChallengeIn, user: User = Depends(current_user)) -> dict:
+    """The message to sign with the wallet (personal_sign). Valid for 10 minutes."""
+    addr = body.address.lower()
+    issued = int(time.time())
+    message = (
+        f"Link this wallet to forge account {user.email}.\n"
+        f"Wallet: {addr}\nIssued: {issued}\n"
+        "Signing is free and doesn't send a transaction."
     )
-    if body.method == "card":
-        p.checkout_url = alchemy.ramp_url(order, amount, user.email, f"{api}/v1/payments/alchemy/ramp", redirect)
-    else:
-        try:
-            out = alchemy.crypto_create(order, amount, user.email, f"{api}/v1/payments/alchemy/crypto", redirect)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(502, f"couldn't start the crypto payment: {e}") from e
-        p.provider_order_no, p.checkout_url = out.get("orderNo"), out.get("webUrl")
-    db.add(p)
-    db.commit()
-    return _pay(p)
+    token = base64.urlsafe_b64encode(json.dumps({"u": str(user.id), "a": addr, "t": issued}).encode()).decode()
+    return {"message": message, "token": f"{token}.{_mac(token)}"}
 
 
-@router.get("/credits/payments")
-def my_payments(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
-    rows = db.scalars(select(Payment).where(Payment.user_id == user.id).order_by(Payment.created_at.desc()).limit(100))
-    return [_pay(p) for p in rows]
+class LinkIn(BaseModel):
+    token: str
+    message: str
+    signature: str = Field(pattern=r"^0x[0-9a-fA-F]+$")
 
 
-def _credit(db: Session, p: Payment, cents: int, detail: dict) -> None:
-    """Mark paid and add credit, once."""
-    p.detail = detail
-    if p.status == "paid":
-        return
-    p.status, p.credited_cents = "paid", cents
-    db.add(
-        CreditEntry(
-            user_id=p.user_id,
-            cents=cents,
-            kind="purchase",
-            payment_id=p.id,
-            note=f"{p.method} payment {p.merchant_order_no}",
-        )
-    )
+@router.post("/credits/wallets", status_code=201)
+def link_wallet(body: LinkIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    from eth_account import Account
+    from eth_account.messages import encode_defunct
 
-
-@router.post("/credits/payments/{payment_id}/refresh")
-def refresh(payment_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
-    """Ask Alchemy Pay about a crypto payment (if its webhook didn't arrive)."""
-    p = db.get(Payment, payment_id)
-    if p is None or p.user_id != user.id:
-        raise HTTPException(404, "payment not found")
-    if p.method == "crypto" and p.status == "pending":
-        _apply_crypto(db, p, alchemy.crypto_query(p.merchant_order_no))
-        db.commit()
-    return _pay(p)
-
-
-# --- webhooks (public) ------------------------------------------------------------------------------
-
-
-def _apply_crypto(db: Session, p: Payment, order: dict) -> None:
-    status = str(order.get("orderStatus", ""))
-    if status in ("COMPLETED", "DELAY_SUCCESS"):
-        paid_cents = int(order.get("orderAmount") or 0)  # Alchemy Pay reports cents
-        if paid_cents and paid_cents != p.amount_cents:
-            p.status, p.detail = "failed", {**order, "forge_error": "amount mismatch"}
-            return
-        _credit(db, p, p.amount_cents, order)
-    elif status in ("TIMEOUT", "FAILED", "DELAY_FAILED", "CLOSE") and p.status == "pending":
-        p.status, p.detail = ("expired" if status == "TIMEOUT" else "failed"), order
-
-
-@router.post("/payments/alchemy/crypto", response_class=PlainTextResponse)
-async def crypto_webhook(request: Request, db: Session = Depends(get_db)) -> str:
-    body = await request.json()
-    if not alchemy.crypto_webhook_ok(body):
-        raise HTTPException(401, "bad signature")
-    p = db.scalar(
-        select(Payment).where(
-            Payment.provider == "alchemy_crypto", Payment.merchant_order_no == str(body.get("merchantOrderNo"))
-        )
-    )
-    if p is None:
-        return "success"  # not ours; stop retries
     try:
-        order = alchemy.crypto_query(p.merchant_order_no)  # trust Alchemy Pay's API, not just the callback
-    except Exception:  # noqa: BLE001
-        raise HTTPException(502, "couldn't confirm the order; retry later") from None
-    _apply_crypto(db, p, order)
+        token, mac = body.token.rsplit(".", 1)
+        data = json.loads(base64.urlsafe_b64decode(token + "==="))
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(422, "bad link token") from e
+    if not hmac.compare_digest(mac, _mac(token)) or data["u"] != str(user.id):
+        raise HTTPException(422, "bad link token")
+    if time.time() - data["t"] > 600:
+        raise HTTPException(422, "the link request expired; start again")
+    addr = data["a"]
+    if f"Wallet: {addr}\nIssued: {data['t']}" not in body.message or user.email not in body.message:
+        raise HTTPException(422, "the signed message doesn't match the request")
+    try:
+        signer = Account.recover_message(encode_defunct(text=body.message), signature=body.signature).lower()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(422, "couldn't read the signature") from e
+    if signer != addr:
+        raise HTTPException(422, "the signature isn't from that wallet")
+    taken = db.scalar(select(Wallet).where(Wallet.address == addr))
+    if taken is not None and taken.user_id != user.id:
+        raise HTTPException(409, "that wallet is linked to another account")
+    if taken is None:
+        db.add(Wallet(user_id=user.id, address=addr))
+    n = base_chain.link_wallet_credits(db, user.id, addr)
     db.commit()
-    return "success"
-
-
-@router.post("/payments/alchemy/ramp", response_class=PlainTextResponse)
-async def ramp_webhook(request: Request, db: Session = Depends(get_db)) -> str:
-    body = await request.json()
-    callback = f"{get_settings().public_url.rstrip('/')}/v1/payments/alchemy/ramp"
-    if not alchemy.ramp_webhook_ok(request.headers.get("timestamp", ""), callback, body):
-        raise HTTPException(401, "bad signature")
-    p = db.scalar(
-        select(Payment).where(
-            Payment.provider == "alchemy_ramp", Payment.merchant_order_no == str(body.get("merchantOrderNo"))
-        )
-    )
-    if p is None:
-        return "success"
-    s = get_settings()
-    status = str(body.get("status", ""))
-    p.provider_order_no = body.get("orderNo") or p.provider_order_no
-    if status == "FINISHED":  # the USDT reached your wallet
-        right_place = (
-            str(body.get("address", "")).lower() == s.alchemy_wallet_address.lower()
-            and str(body.get("crypto", "")).upper() == "USDT"
-        )
+    if n and base_chain.enabled():
         try:
-            usdt = Decimal(str(body.get("cryptoQuantity", "0")))
-        except InvalidOperation:
-            usdt = Decimal(0)
-        if not right_place or usdt <= 0:
-            p.status, p.detail = "failed", {**body, "forge_error": "not delivered to the platform wallet"}
-        else:
-            _credit(db, p, int(usdt * 100), body)  # credit what arrived: 1 USDT = $1 of credit
-    elif status == "PAY_FAIL" and p.status == "pending":
-        p.status, p.detail = "failed", body
-    else:
-        p.detail = body
+            base_chain.scan(db)
+        except base_chain.ChainError:
+            pass  # the worker will credit them on its next pass
+    return {"address": addr, "earlier_deposits_found": n}
+
+
+@router.delete("/credits/wallets/{address}", status_code=204)
+def unlink_wallet(address: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    w = db.scalar(select(Wallet).where(Wallet.address == address.lower(), Wallet.user_id == user.id))
+    if w is None:
+        raise HTTPException(404, "wallet not found")
+    db.delete(w)
     db.commit()
-    return "success"
+    return Response(status_code=204)
 
 
-# --- admins -------------------------------------------------------------------------------------------
+# --- deposits ---------------------------------------------------------------------------------------
+
+
+class ClaimIn(BaseModel):
+    tx_hash: str = Field(pattern=TX.pattern)
+
+
+@router.post("/credits/deposits")
+def claim_deposit(body: ClaimIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    """Point at your USDC transaction; it's read from the chain and credited once it has enough confirmations."""
+    if not base_chain.enabled():
+        raise HTTPException(503, "USDC deposits aren't set up on this server")
+    try:
+        deps = base_chain.claim(db, user, body.tx_hash.lower())
+    except base_chain.ChainError as e:
+        raise HTTPException(422, str(e)) from e
+    for d in deps:
+        if d.user_id not in (None, user.id):
+            raise HTTPException(409, "that transfer belongs to another account")
+    out = [_dep(d) for d in deps]
+    if any(d.status == "unmatched" for d in deps):
+        raise HTTPException(409, "sent from a wallet you haven't linked: link that wallet and it's credited")
+    return out
+
+
+# --- admins ---------------------------------------------------------------------------------------------
 
 
 def _admin(user: User = Depends(current_user)) -> User:
@@ -241,9 +208,8 @@ def all_credits(user: User = Depends(_admin), db: Session = Depends(get_db)) -> 
     from .access import _managed_users
 
     people = _managed_users(db, user)
-    rows = db.scalars(
-        select(Payment).where(Payment.user_id.in_(list(people))).order_by(Payment.created_at.desc()).limit(200)
-    )
+    deps = db.scalars(select(Deposit).order_by(Deposit.created_at.desc()).limit(200))
+    emails = {u.id: u.email for u in people.values()}
     return {
         "people": [
             {
@@ -255,7 +221,7 @@ def all_credits(user: User = Depends(_admin), db: Session = Depends(get_db)) -> 
             }
             for u in people.values()
         ],
-        "payments": [{**_pay(p), "email": people[p.user_id].email} for p in rows],
+        "deposits": [{**_dep(d), "email": emails.get(d.user_id)} for d in deps],
     }
 
 
@@ -286,4 +252,25 @@ def grant(body: GrantIn, user: User = Depends(_admin), db: Session = Depends(get
         )
     )
     db.commit()
-    return {"user_id": str(target.id), "balance_usd": balance(db, target.id) / 100, "at": datetime.now(UTC)}
+    return {"user_id": str(target.id), "balance_usd": balance(db, target.id) / 100}
+
+
+class AssignIn(BaseModel):
+    user_id: uuid.UUID
+
+
+@router.post("/org/credits/deposits/{deposit_id}/assign")
+def assign(deposit_id: uuid.UUID, body: AssignIn, user: User = Depends(_admin), db: Session = Depends(get_db)) -> dict:
+    """Credit a deposit from an unlinked wallet to someone (after you've checked it's theirs)."""
+    from .access import _managed_users
+
+    d = db.get(Deposit, deposit_id)
+    target = _managed_users(db, user).get(body.user_id)
+    if d is None or target is None:
+        raise HTTPException(404, "deposit or person not found")
+    if d.status != "unmatched":
+        raise HTTPException(409, f"the deposit is {d.status}")
+    d.user_id, d.status = target.id, "pending"
+    base_chain._credit(db, d)  # it was already past the confirmations when the watcher saw it
+    db.commit()
+    return _dep(d)
