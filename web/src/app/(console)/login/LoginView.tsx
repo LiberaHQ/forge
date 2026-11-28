@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Button, ErrorNote, inputCls } from "@/components/ui";
 import { api, DEFAULT_API_URL, saveCreds, type Me } from "@/lib/api";
 
@@ -60,9 +61,11 @@ export default function LoginView() {
   return (
     <div className="w-full max-w-sm pt-8">
       <div className="mb-8 flex flex-col items-center gap-3 text-center">
-        <svg width="40" height="31" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
-          <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
-        </svg>
+        <Link href="/" aria-label="forge home">
+          <svg width="40" height="31" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
+            <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
+          </svg>
+        </Link>
         <h1 className="font-serif text-[34px] leading-none">Sign in to forge</h1>
         <p className="text-sm text-zinc-500">An API key is required to sign in.</p>
       </div>

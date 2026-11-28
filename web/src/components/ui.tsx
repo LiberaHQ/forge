@@ -24,7 +24,7 @@ export function Button({
 }) {
   const styles = {
     primary: "bg-zinc-900 text-white hover:bg-zinc-700",
-    ghost: "border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800",
+    ghost: "border border-zinc-300 hover:bg-zinc-100 dark:border-[#34373f] dark:bg-[#22242a] dark:text-zinc-100 dark:hover:bg-[#2a2d35]",
     danger: "border border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950",
   }[variant];
   return (
@@ -36,7 +36,7 @@ export function Button({
 }
 
 export const inputCls =
-  "w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-ember-500 focus:ring-2 focus:ring-ember-100";
+  "w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 outline-none focus:border-ember-500 focus:ring-2 focus:ring-ember-100 dark:border-[#34373f] dark:bg-[#22242a] dark:text-[#eceef2] dark:focus:ring-ember-500/20 dark:focus:border-ember-500";
 
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;
@@ -44,15 +44,15 @@ export function ErrorNote({ error }: { error: string | null }) {
 }
 
 const STATUS: Record<string, string> = {
-  queued: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
-  provisioning: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-  running: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
-  succeeded: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
-  ready: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300",
-  available: "bg-green-100 text-green-800",
-  failed: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
-  cancelled: "bg-zinc-100 text-zinc-500 line-through dark:bg-zinc-800",
-  pending: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  queued: "bg-zinc-100 text-zinc-700 dark:bg-[#26282e] dark:text-[#c9cdd6]",
+  provisioning: "bg-amber-100 text-amber-800 dark:bg-[#332914] dark:text-amber-300",
+  running: "bg-blue-100 text-blue-800 dark:bg-[#17283d] dark:text-blue-300",
+  succeeded: "bg-green-100 text-green-800 dark:bg-[#183324] dark:text-[#5ec27e]",
+  ready: "bg-green-100 text-green-800 dark:bg-[#183324] dark:text-[#5ec27e]",
+  available: "bg-green-100 text-green-800 dark:bg-[#183324] dark:text-[#5ec27e]",
+  failed: "bg-red-100 text-red-800 dark:bg-[#381c1e] dark:text-[#e87c7c]",
+  cancelled: "bg-zinc-100 text-zinc-500 line-through dark:bg-[#26282e] dark:text-[#9ca3af] dark:no-underline",
+  pending: "bg-amber-100 text-amber-800 dark:bg-[#332914] dark:text-amber-300",
 };
 
 export function Badge({ status }: { status: RunStatus | string }) {

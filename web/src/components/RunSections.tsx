@@ -143,7 +143,7 @@ function TraceView({ runId, taskId }: { runId: string; taskId: string }) {
     <div className="mt-3 space-y-2 text-zinc-900 dark:text-zinc-100" onClick={(e) => e.stopPropagation()}>
       {trace.messages.map((m, i) => (
         <div key={i} className={`rounded-md p-2 text-xs ${m.role === "assistant" ? "bg-blue-50 dark:bg-blue-950/40"
-          : m.role === "tool" ? "bg-amber-50 font-mono" : m.role === "system" ? "bg-zinc-100 text-zinc-500 dark:bg-zinc-800" : "bg-zinc-50 dark:bg-zinc-900"}`}>
+          : m.role === "tool" ? "bg-amber-50 font-mono dark:bg-amber-950/40" : m.role === "system" ? "bg-zinc-100 text-zinc-500 dark:bg-zinc-800" : "bg-zinc-50 dark:bg-zinc-900"}`}>
           <div className="mb-1 font-semibold uppercase text-zinc-500">{m.role === "tool" ? "tool result" : m.role}</div>
           {m.content && <div className="whitespace-pre-wrap">{m.content}</div>}
           {m.tool_calls?.map((c, j) => (

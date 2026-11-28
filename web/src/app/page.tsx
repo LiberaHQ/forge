@@ -4,18 +4,6 @@ import type { ReactNode } from "react";
 // Marketing homepage. Every number on it comes from real forge runs on the practice GPU
 // (Qwen3-0.6B on a GTX 1660 Super), so nothing here is a made-up customer or claim.
 
-const LOSS = [
-  [5, 4.016], [10, 3.598], [15, 3.334], [20, 3.107], [25, 3.155], [30, 3.132], [35, 3.066], [40, 3.041],
-  [45, 3.023], [50, 3.097], [55, 3.058], [60, 2.996], [65, 3.072], [70, 3.039], [75, 3.051], [80, 3.14],
-  [85, 3.013], [90, 3.028], [95, 3.057], [100, 3.056], [105, 3.051], [110, 3.132], [115, 3.054], [120, 3.062],
-  [125, 3.048],
-] as const;
-
-const EVALS = [
-  { run: "2308a7e9", target: "Qwen/Qwen3-0.6B", note: "base", score: 0.8 },
-  { run: "ed6bf369", target: "ckpt 4e463e1e", note: "GRPO, grader as reward", score: 0.767 },
-  { run: "54ddd97d", target: "ckpt a8c4c8ec", note: "SFT on stories", score: 0.367 },
-];
 
 const STACK = ["Qwen3", "PyTorch", "TRL", "PEFT / LoRA", "vLLM-style LoRA serving", "FastAPI", "Postgres", "Redis", "S3 / R2"];
 
@@ -176,70 +164,14 @@ function PlatformSection() {
 }
 
 function ConsoleMock() {
-  const W = 520, H = 170, x0 = 5, x1 = 125, y0 = 2.9, y1 = 4.1;
-  const sx = (x: number) => 36 + ((x - x0) / (x1 - x0)) * (W - 48);
-  const sy = (y: number) => 10 + (1 - (y - y0) / (y1 - y0)) * (H - 34);
-  const d = LOSS.map(([x, y], i) => `${i ? "L" : "M"}${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join("");
-  const nav = [["Data", ["Datasets", "Models"]], ["Runs", ["Training", "Evals", "Compare"]], ["Deploy", ["Deployments", "Routers", "Playground"]]] as const;
   return (
-    <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-xl border border-[#e2ded4] bg-white shadow-[0_1px_0_#e7e4dc,0_20px_50px_-30px_rgba(28,27,24,0.35)]">
-      <div className="flex items-center gap-2 border-b border-[#eeebe4] px-4 py-2.5">
-        <span className="h-2.5 w-2.5 rounded-full bg-[#e7e4dc]" /><span className="h-2.5 w-2.5 rounded-full bg-[#e7e4dc]" />
-        <span className="h-2.5 w-2.5 rounded-full bg-[#e7e4dc]" />
-        <span className="ml-3 font-mono text-[11px] text-[#9a958a]">forge · worker-test</span>
-      </div>
-      <div className="grid md:grid-cols-[180px_1fr]">
-        <aside className="hidden border-r border-[#eeebe4] p-4 text-[13px] md:block">
-          {nav.map(([group, items]) => (
-            <div key={group} className="mb-4">
-              <div className="mb-1.5 font-medium text-[#1c1b18]">{group}</div>
-              {items.map((i) => (
-                <div key={i} className={`rounded px-2 py-1 ${i === "Training" ? "bg-[#f4f2ec] text-[#1c1b18]" : "text-[#7a756a]"}`}>{i}</div>
-              ))}
-            </div>
-          ))}
-        </aside>
-        <div className="p-5">
-          <div className="flex items-baseline justify-between">
-            <div>
-              <div className="font-mono text-[12px] text-[#9a958a]">sft · 125 steps · 2,000 stories</div>
-              <div className="mt-0.5 text-[15px] font-medium">Training loss</div>
-            </div>
-            <span className="rounded-full bg-[#e8f3ea] px-2 py-0.5 text-[11px] font-medium text-[#2f7a3e]">succeeded</span>
-          </div>
-          <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" role="img" aria-label="Training loss falling from 4.02 to 3.05 over 125 steps">
-            {[3.0, 3.4, 3.8].map((t) => (
-              <g key={t}>
-                <line x1={36} x2={W - 12} y1={sy(t)} y2={sy(t)} stroke="#efece6" />
-                <text x={30} y={sy(t)} dy="0.32em" textAnchor="end" fontSize="10" fill="#a29d91">{t.toFixed(1)}</text>
-              </g>
-            ))}
-            {[5, 65, 125].map((t) => <text key={t} x={sx(t)} y={H - 6} textAnchor="middle" fontSize="10" fill="#a29d91">{t}</text>)}
-            <path d={d} fill="none" stroke="#d9541e" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-            <circle cx={sx(125)} cy={sy(3.048)} r="3.5" fill="#d9541e" stroke="white" strokeWidth="2" />
-            <text x={sx(125) - 6} y={sy(3.048) - 10} textAnchor="end" fontSize="10.5" fill="#1c1b18">3.05</text>
-          </svg>
-          <table className="mt-4 w-full text-[13px]">
-            <thead className="font-mono text-[10.5px] uppercase tracking-wider text-[#a29d91]">
-              <tr className="border-b border-[#eeebe4]"><th className="pb-2 text-left font-normal">Eval</th><th className="text-left font-normal">Model</th>
-                <th className="hidden text-left font-normal sm:table-cell">What</th><th className="text-right font-normal">math grader</th></tr>
-            </thead>
-            <tbody>
-              {EVALS.map((e) => (
-                <tr key={e.run} className="border-b border-[#f4f2ec] last:border-0">
-                  <td className="py-2 font-mono text-[#2a5fb8]">{e.run}</td>
-                  <td className="text-[#5b5850]">{e.target}</td>
-                  <td className="hidden text-[#7a756a] sm:table-cell">{e.note}</td>
-                  <td className="text-right font-mono">
-                    <span className="mr-2 inline-block h-1.5 rounded-full bg-[#d9541e]/80 align-middle" style={{ width: `${e.score * 60}px` }} />
-                    {e.score.toFixed(3)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+    <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-xl border border-[#e2ded4] bg-white shadow-[0_1px_0_#e7e4dc,0_20px_50px_-30px_rgba(28,27,24,0.18)]">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/console-preview.png"
+        alt="forge console showing a GRPO math training run, step chart, and evaluation table"
+        className="block h-auto w-full"
+      />
     </div>
   );
 }

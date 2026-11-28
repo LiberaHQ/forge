@@ -59,12 +59,44 @@ def can_start(db: Session, user: User, kind: RunKind) -> tuple[bool, str]:
     return True, ""
 
 
+def meter_training(db: Session, run: Run) -> None:
+    """Upsert a live 'training' ledger row reflecting current GPU cost. Called while the run is in progress so the
+    balance shown to the user stays current. No commit here; the caller commits."""
+    from .models import TERMINAL
+
+    if not applies(db, run) or run.status in TERMINAL:
+        return
+    if db.scalar(select(CreditEntry).where(CreditEntry.run_id == run.id, CreditEntry.kind == "charge")):
+        return
+    cents = cost_cents(run)
+    if cents <= 0:
+        return
+    ref = f"training:{run.id}"
+    row = db.scalar(select(CreditEntry).where(CreditEntry.ref == ref).with_for_update())
+    if row is None:
+        row = CreditEntry(
+            user_id=run.user_id,
+            kind="training",
+            ref=ref,
+            run_id=run.id,
+            note=f"{run.kind.value} run {str(run.id)[:8]}",
+            qty=0,
+            cents=0,
+        )
+        db.add(row)
+    row.cents = -cents
+
+
 def settle(db: Session, run: Run) -> None:
-    """Charge a finished run once (no commit here; the caller commits)."""
+    """Charge a finished run once (no commit here; the caller commits). Replaces any live 'training' row."""
     if not applies(db, run):
         return
     if db.scalar(select(CreditEntry).where(CreditEntry.run_id == run.id, CreditEntry.kind == "charge")):
         return
+    # Remove the in-progress meter row so the final charge doesn't double-count.
+    live = db.scalar(select(CreditEntry).where(CreditEntry.ref == f"training:{run.id}"))
+    if live is not None:
+        db.delete(live)
     cents = cost_cents(run)
     if cents > 0:
         db.add(
@@ -79,8 +111,12 @@ def settle(db: Session, run: Run) -> None:
 
 
 def over_budget(db: Session, run: Run) -> bool:
-    """True when a running job has used more credit than its owner has."""
-    return applies(db, run) and cost_cents(run) > balance(db, run.user_id)
+    """True when a running job has used more credit than its owner has. The balance already includes the run's
+    live 'training' row (meter_training), so that row is added back before comparing."""
+    if not applies(db, run):
+        return False
+    live = db.scalar(select(CreditEntry.cents).where(CreditEntry.ref == f"training:{run.id}")) or 0
+    return cost_cents(run) > balance(db, run.user_id) - live
 
 
 # --- deployments, inference and serving -----------------------------------------------------------------------------

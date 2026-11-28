@@ -31,4 +31,6 @@ export const Icons = {
   lineChart: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M3 3v18h18", "M7 14l4-4 4 3 5-6"]} />,
   barChart: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M6 20V10", "M12 20V4", "M18 20v-7"]} />,
   dots: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M5 17h.01", "M9 9h.01", "M13 13h.01", "M17 6h.01", "M19 15h.01"]} />,
+  sun: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 2v2", "M12 20v2", "M4.93 4.93l1.41 1.41", "M17.66 17.66l1.41 1.41", "M2 12h2", "M20 12h2", "M6.34 17.66l-1.41 1.41", "M19.07 4.93l-1.41 1.41"]} />,
+  moon: (p: SVGProps<SVGSVGElement>) => <I {...p} d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />,
 };

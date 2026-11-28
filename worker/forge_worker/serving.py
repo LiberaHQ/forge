@@ -58,21 +58,29 @@ class ServingManager:
         if self.pid is not None and self.failures < 3 and self.p.is_alive(self.pid):
             return  # still starting, or a blip
         self.stop_server()
-        self._set_node(healthy=False)
+        self._set_node(healthy=False, message=f"preparing GPU machine for {self.base}")
+        print("serving: syncing trainer to GPU...", flush=True)
         self.p.prepare(TRAINER_DIR)
+        self._set_node(healthy=False, message=f"loading {self.base} on GPU")
+        print(f"serving: starting {self.base} on GPU (waiting for /health)...", flush=True)
         self.pid = self.p.start(
             "forge_trainer.serve", ["--base", self.base, "--port", str(SERVE_PORT)], "serving/serve.log"
         )
-        if not self.p.wait_http(SERVE_PORT, "/health", timeout=600):
-            raise ProviderError("model server did not start; see serving/serve.log on the machine")
+        deadline = time.monotonic() + 600
+        ready = False
+        while time.monotonic() < deadline:
+            if self.p.wait_http(SERVE_PORT, "/health", timeout=15):
+                ready = True
+                break
+            if not self.p.is_alive(self.pid):
+                break
+            self._set_node(healthy=False, message=f"loading {self.base} on GPU")
+        if not ready:
+            tail = " | ".join(self.p.read_lines("serving/serve.log", 0)[-5:])
+            raise ProviderError(f"model server did not start ({tail or 'see serving/serve.log on the machine'})")
         local, self.tunnel = self.p.tunnel(SERVE_PORT)
         self.url = f"http://127.0.0.1:{local}"
-        self.loaded.clear()
         self.failures = 0
-        with SessionLocal() as db:  # everything must be re-loaded into the fresh server
-            for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
-                d.status = DeploymentStatus.provisioning
-            db.commit()
 
     def stop_server(self) -> None:
         if self.pid is not None:  # the GPU process first: it's what costs memory
@@ -80,6 +88,12 @@ class ServingManager:
             self.pid = None
         self.p.close_tunnel(self.tunnel)
         self.tunnel, self.url = None, None
+        self.loaded.clear()
+        # Always reset deployments so the UI never shows "ready" when no server is running.
+        with SessionLocal() as db:
+            for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
+                d.status = DeploymentStatus.provisioning
+            db.commit()
 
     def _set_node(self, healthy: bool, message: str | None = None) -> None:
         """Report state for the gateway and the console; never touches the user's on/off switch."""
@@ -97,11 +111,6 @@ class ServingManager:
     def pause(self, why: str) -> None:
         """Free the GPU for a job: stop the server and mark live deployments as provisioning."""
         self.stop_server()
-        self.loaded.clear()
-        with SessionLocal() as db:
-            for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
-                d.status = DeploymentStatus.provisioning
-            db.commit()
         self._set_node(healthy=False, message=why)
 
     # -- adapters ---------------------------------------------------------------------------

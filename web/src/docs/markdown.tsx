@@ -30,7 +30,7 @@ function inline(text: string, key = 0): ReactNode[] {
     if (m.index > last) out.push(text.slice(last, m.index));
     const t = m[0];
     const k = `${key}-${i++}`;
-    if (t.startsWith("`")) out.push(<code key={k} className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[0.85em] text-zinc-800">{t.slice(1, -1)}</code>);
+    if (t.startsWith("`")) out.push(<code key={k} className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[0.85em] text-zinc-800 dark:bg-[#22242a] dark:text-[#eceef2]">{t.slice(1, -1)}</code>);
     else if (t.startsWith("**")) out.push(<strong key={k} className="font-semibold text-zinc-900">{inline(t.slice(2, -2), i)}</strong>);
     else if (t.startsWith("*")) out.push(<em key={k}>{t.slice(1, -1)}</em>);
     else {
@@ -48,7 +48,7 @@ function inline(text: string, key = 0): ReactNode[] {
 const CALLOUT: Record<string, string> = {
   Note: "border-sky-200 bg-sky-50 text-sky-950",
   Tip: "border-emerald-200 bg-emerald-50 text-emerald-950",
-  Warning: "border-amber-200 bg-amber-50 text-amber-950",
+  Warning: "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200",
 };
 
 export function Markdown({ source }: { source: string }) {

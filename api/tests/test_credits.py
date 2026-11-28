@@ -196,6 +196,17 @@ def test_training_needs_credit_and_is_charged(client, make_user, chain, tmp_path
     c = client.get("/v1/credits", headers=h).json()
     charge = next(e for e in c["entries"] if e["kind"] == "charge")
     assert charge["usd"] == pytest.approx(-round(cost * 2, 2), abs=0.011)
+    assert "(succeeded)" in charge["note"]
+    assert not any(e["kind"] == "training" and e["run_id"] == run["id"] for e in c["entries"])
+    with db.SessionLocal() as s:
+        from forge_api.credits import meter_training
+
+        meter_training(s, s.get(Run, run["id"]))
+        s.commit()
+    assert not any(
+        e["kind"] == "training" and e["run_id"] == run["id"]
+        for e in client.get("/v1/credits", headers=h).json()["entries"]
+    )
 
     client.post("/v1/org/credits/grant", json={"user_id": uid, "usd": 1}, headers=admin)
     client.post(f"/v1/projects/{pid}/runs", json=spec, headers=h)

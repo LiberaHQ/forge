@@ -131,7 +131,6 @@ export function ServingCard() {
             <input className={`${inputCls} mt-2 max-w-sm`} value={base} onChange={(e) => setBase(e.target.value)}
               placeholder={`base model (default ${st.base_model})`} />
           )}
-          <p className="pt-1 text-xs text-zinc-500">The worker (uv run python -m forge_worker) does the work, so it must be running.</p>
         </div>
       )}
     </Card>

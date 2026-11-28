@@ -295,17 +295,47 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
     ).all()
     budget = get_settings().monthly_budget_usd
     spent = month_spend(db, user.org_id)
+    month_start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     if is_limited(user):  # the org's spend and budget aren't this key's business
-        start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         spent = float(
             db.scalar(
                 select(func.coalesce(func.sum(Run.cost_estimate_usd), 0.0))
                 .join(Project, Project.id == Run.project_id)
-                .where(visible_projects(user), Run.created_at >= start)
+                .where(visible_projects(user), Run.created_at >= month_start)
             )
             or 0.0
         )
         budget = 0.0
+    from ..credits import balance as credit_balance
+    from ..credits import exempt as credit_exempt
+    from ..models import CreditEntry
+
+    credit_rows = list(
+        db.scalars(
+            select(CreditEntry)
+            .where(CreditEntry.user_id == user.id, CreditEntry.created_at >= since)
+            .order_by(CreditEntry.id.desc())
+        )
+    )
+    cr_by_kind: dict[str, int] = defaultdict(int)
+    cr_by_day: dict[str, int] = defaultdict(int)
+    cr_spent = 0
+    cr_purchased = 0
+    for e in credit_rows:
+        if e.cents < 0:
+            cr_spent += -e.cents
+            cr_by_kind[e.kind] += -e.cents
+            cr_by_day[e.created_at.date().isoformat()] += -e.cents
+        elif e.cents > 0:
+            cr_purchased += e.cents
+    cr_month_spent = int(
+        db.scalar(
+            select(func.coalesce(func.sum(-CreditEntry.cents), 0)).where(
+                CreditEntry.user_id == user.id, CreditEntry.cents < 0, CreditEntry.created_at >= month_start
+            )
+        )
+        or 0
+    )
     return {
         "days": days,
         "runs": {
@@ -329,7 +359,28 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
         "month": {
             "spent_usd": round(spent, 4),
             "budget_usd": budget,
-            "left_usd": round(budget - spent, 4) if budget else None,
+            "left_usd": round(max(0.0, budget - spent), 4) if budget else None,
+        },
+        "credits": {
+            "enabled": get_settings().credits_enabled,
+            "exempt": credit_exempt(user),
+            "balance_usd": round(credit_balance(db, user.id) / 100, 2),
+            "spent_usd": round(cr_spent / 100, 2),
+            "month_spent_usd": round(cr_month_spent / 100, 2),
+            "purchased_usd": round(cr_purchased / 100, 2),
+            "by_kind": {k: round(v / 100, 2) for k, v in sorted(cr_by_kind.items())},
+            "by_day": {k: round(v / 100, 2) for k, v in sorted(cr_by_day.items())},
+            "entries": [
+                {
+                    "id": e.id,
+                    "usd": e.cents / 100,
+                    "kind": e.kind,
+                    "note": e.note,
+                    "run_id": str(e.run_id) if e.run_id else None,
+                    "created_at": e.created_at,
+                }
+                for e in credit_rows[:50]
+            ],
         },
     }
 

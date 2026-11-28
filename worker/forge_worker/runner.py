@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from forge_api.db import SessionLocal
-from forge_api.models import Checkpoint, Dataset, DatasetStatus, Run, RunEvent, RunKind, RunStatus
+from forge_api.models import Checkpoint, Dataset, DatasetStatus, Run, RunEvent, RunKind, RunStatus, User
 from forge_api.services import log, transition
 from forge_api.settings import REPO_ROOT, get_settings
 from forge_api.storage import get_storage
@@ -92,10 +92,11 @@ def claim_next(compute: str | None = None) -> uuid.UUID | None:
             if spent >= budget:
                 transition(db, run, RunStatus.failed, f"monthly budget reached (${spent:.2f} of ${budget:.2f})")
                 return None
-        from forge_api.credits import applies, balance
+        from forge_api.credits import can_start
 
-        if applies(db, run) and balance(db, run.user_id) < int(get_settings().credit_min_start_usd * 100):
-            transition(db, run, RunStatus.failed, "not enough credit to start; buy credit and run it again")
+        ok, reason = can_start(db, db.get(User, run.user_id), run.kind) if run.user_id else (True, "")
+        if not ok:
+            transition(db, run, RunStatus.failed, reason)
             return None
         transition(db, run, RunStatus.provisioning)
         return run.id
@@ -414,14 +415,16 @@ class Runner:
                         run,
                         f"checkpoint saved at step {step}" + (f" ({key} {loss:.3f})" if loss is not None else ""),
                     )
-                if self.s.hourly_usd:
-                    run.cost_estimate_usd = round(hours * self.s.hourly_usd, 4)
-                    db.commit()
-
                 if run.status == RunStatus.cancelled:
                     self.p.kill(pid)
                     log(db, run, "stopped the training process after cancel")
                     return RunStatus.cancelled
+                if self.s.hourly_usd:
+                    run.cost_estimate_usd = round(hours * self.s.hourly_usd, 4)
+                    from forge_api.credits import meter_training
+
+                    meter_training(db, run)
+                    db.commit()
                 from forge_api.credits import over_budget
 
                 if over_budget(db, run):

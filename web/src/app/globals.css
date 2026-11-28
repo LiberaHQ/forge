@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* The console is a light, warm-paper UI: dark: classes only apply under a .dark ancestor (never set). */
+/* Warm-paper light UI by default; .dark on <html> enables the warm-charcoal dark theme. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
@@ -31,3 +31,57 @@
 body {
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
+
+html.dark {
+  color-scheme: dark;
+  background-color: #121316;
+  color: #eceef2;
+}
+
+/* Dark theme overrides — scoped to the console shell only, so homepage and docs stay light. */
+.dark .forge-shell .bg-white:not([class*="dark:bg-"]) { background-color: #18191d; }
+.dark .forge-shell .bg-white\/90:not([class*="dark:bg-"]) { background-color: rgba(24, 25, 29, 0.9); }
+.dark .forge-shell.bg-zinc-50:not([class*="dark:bg-"]),
+.dark .forge-shell .bg-zinc-50:not([class*="dark:bg-"]) { background-color: #121316; }
+.dark .forge-shell .bg-zinc-100:not([class*="dark:bg-"]) { background-color: #22242a; }
+.dark .forge-shell .bg-zinc-200:not([class*="dark:bg-"]) { background-color: #2c2f37; }
+.dark .forge-shell .bg-zinc-50\/90:not([class*="dark:bg-"]) { background-color: rgba(22, 23, 27, 0.9); }
+.dark .forge-shell .border-zinc-200:not([class*="dark:border-"]) { border-color: #26282f; }
+.dark .forge-shell .border-zinc-100:not([class*="dark:border-"]) { border-color: #22242a; }
+.dark .forge-shell .border-zinc-300:not([class*="dark:border-"]) { border-color: #34373f; }
+.dark .forge-shell .divide-zinc-100 > :not(:last-child) { border-color: #22242a; }
+.dark .forge-shell .divide-zinc-200 > :not(:last-child) { border-color: #26282f; }
+.dark .forge-shell.text-zinc-900:not([class*="dark:text-"]),
+.dark .forge-shell .text-zinc-900:not([class*="dark:text-"]) { color: #eceef2; }
+.dark .forge-shell .text-zinc-800:not([class*="dark:text-"]) { color: #dce0e8; }
+.dark .forge-shell .text-zinc-700:not([class*="dark:text-"]) { color: #c9cdd6; }
+.dark .forge-shell .text-zinc-600:not([class*="dark:text-"]) { color: #9ca2ae; }
+.dark .forge-shell .text-zinc-500:not([class*="dark:text-"]) { color: #858b98; }
+.dark .forge-shell .text-zinc-400:not([class*="dark:text-"]) { color: #6e7481; }
+.dark .forge-shell .bg-ember-50:not([class*="dark:bg-"]) { background-color: rgba(217, 84, 30, 0.14); }
+.dark .forge-shell .bg-ember-100:not([class*="dark:bg-"]) { background-color: rgba(217, 84, 30, 0.22); }
+.dark .forge-shell .bg-blue-50:not([class*="dark:bg-"]) { background-color: rgba(59, 130, 246, 0.12); }
+.dark .forge-shell .bg-green-50:not([class*="dark:bg-"]) { background-color: rgba(34, 197, 94, 0.12); }
+.dark .forge-shell .bg-amber-50:not([class*="dark:bg-"]) { background-color: rgba(245, 158, 11, 0.12); }
+.dark .forge-shell .bg-red-50:not([class*="dark:bg-"]) { background-color: rgba(239, 68, 68, 0.12); }
+.dark .forge-shell .border-green-200:not([class*="dark:border-"]),
+.dark .forge-shell .border-green-300:not([class*="dark:border-"]) { border-color: rgba(34, 197, 94, 0.3); }
+.dark .forge-shell .border-amber-200:not([class*="dark:border-"]),
+.dark .forge-shell .border-amber-300:not([class*="dark:border-"]) { border-color: rgba(245, 158, 11, 0.3); }
+.dark .forge-shell .border-red-200:not([class*="dark:border-"]),
+.dark .forge-shell .border-red-300:not([class*="dark:border-"]) { border-color: rgba(239, 68, 68, 0.3); }
+.dark .forge-shell .text-green-700:not([class*="dark:text-"]),
+.dark .forge-shell .text-green-800:not([class*="dark:text-"]) { color: #6ee7b7; }
+.dark .forge-shell .text-amber-800:not([class*="dark:text-"]),
+.dark .forge-shell .text-amber-900:not([class*="dark:text-"]),
+.dark .forge-shell .text-amber-950:not([class*="dark:text-"]) { color: #fcd34d; }
+.dark .forge-shell .text-red-700:not([class*="dark:text-"]),
+.dark .forge-shell .text-red-800:not([class*="dark:text-"]) { color: #fca5a5; }
+.dark .forge-shell .hover\:bg-zinc-50:not([class*="dark:hover:bg-"]):hover { background-color: #202228; }
+.dark .forge-shell .hover\:bg-zinc-100:not([class*="dark:hover:bg-"]):hover { background-color: #26282f; }
+.dark .forge-shell .hover\:bg-red-50:not([class*="dark:hover:bg-"]):hover { background-color: rgba(239, 68, 68, 0.18); }
+.dark .forge-shell .hover\:text-zinc-900:not([class*="dark:hover:text-"]):hover { color: #ffffff; }
+.dark .forge-shell .hover\:text-zinc-700:not([class*="dark:hover:text-"]):hover { color: #eceef2; }
+.dark .forge-shell .bg-zinc-900.text-white:not([class*="dark:bg-"]) { background-color: #eceef2; color: #121316; }
+.dark .forge-shell .bg-zinc-900.text-white:not([class*="dark:hover:bg-"]):hover { background-color: #d4d7df; }
+.dark .forge-shell input, .dark .forge-shell textarea, .dark .forge-shell select { color: #eceef2; }

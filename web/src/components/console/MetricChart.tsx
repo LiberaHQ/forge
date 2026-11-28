@@ -90,7 +90,7 @@ export default function MetricChart({ title, series, xLabel = "step", format = (
           onPointerMove={move} onPointerLeave={() => setHover(null)}>
           {g.yTicks.map((t) => (
             <g key={t}>
-              <line x1={L} x2={W - R} y1={g.sy(t)} y2={g.sy(t)} stroke="#efece6" strokeDasharray="3 4" />
+              <line x1={L} x2={W - R} y1={g.sy(t)} y2={g.sy(t)} className="stroke-[#efece6] dark:stroke-zinc-800" strokeDasharray="3 4" />
               <text x={L - 10} y={g.sy(t)} dy="0.32em" textAnchor="end" fontSize="12" fill="#7a756a">{format(t)}</text>
             </g>
           ))}

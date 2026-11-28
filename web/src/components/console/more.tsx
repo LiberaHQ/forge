@@ -305,15 +305,29 @@ interface Billing {
   runs: { total_usd: number; by_project: Record<string, number>; by_kind: Record<string, number>; by_day: Record<string, number>; gpu_minutes: number; count: number };
   inference: { model: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }[];
   month: { spent_usd: number; budget_usd: number; left_usd: number | null };
+  credits?: {
+    enabled: boolean;
+    exempt: boolean;
+    balance_usd: number;
+    spent_usd: number;
+    month_spent_usd: number;
+    purchased_usd: number;
+    by_kind: Record<string, number>;
+    by_day: Record<string, number>;
+    entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; created_at: string }[];
+  };
 }
 
 export function BillingPage() {
   const [days, setDays] = useState(30);
   const { data, error } = useApi<Billing>(`/v1/billing?days=${days}`);
-  const maxDay = Math.max(0.0001, ...Object.values(data?.runs.by_day ?? {}));
+  const useCredits = Boolean(data?.credits?.enabled && !data.credits.exempt);
+  const byDay = (useCredits ? data?.credits?.by_day : data?.runs.by_day) ?? {};
+  const maxDay = Math.max(0.0001, ...Object.values(byDay));
   return (
     <>
-      <PageHeader title="Usage & billing" sub="GPU cost estimates of your runs (at your machine's hourly price) and hosted-inference usage."
+      <PageHeader title="Usage & billing"
+        sub={useCredits ? "Your credit spend, balance, and GPU / inference usage." : "GPU cost estimates of your runs (at your machine's hourly price) and hosted-inference usage."}
         actions={<select className={`${inputCls} w-36`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
           {[7, 30, 90, 365].map((d) => <option key={d} value={d}>Last {d} days</option>)}
         </select>} />
@@ -321,29 +335,61 @@ export function BillingPage() {
       {data && (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-4">
-            {[
+            {(useCredits && data.credits ? [
+              ["Credit spent", `$${data.credits.spent_usd.toFixed(2)}`],
+              ["Credit balance", `$${data.credits.balance_usd.toFixed(2)}`],
+              ["This month", `$${data.credits.month_spent_usd.toFixed(2)}`],
+              ["Runs / GPU min", `${data.runs.count} · ${data.runs.gpu_minutes.toFixed(0)}m`],
+            ] : [
               ["GPU spend", `$${data.runs.total_usd.toFixed(2)}`],
               ["GPU minutes", data.runs.gpu_minutes.toFixed(0)],
               ["Runs", String(data.runs.count)],
               ["This month", data.month.budget_usd ? `$${data.month.spent_usd.toFixed(2)} / $${data.month.budget_usd}` : `$${data.month.spent_usd.toFixed(2)}`],
-            ].map(([k, v]) => (
+            ]).map(([k, v]) => (
               <div key={k} className="rounded-xl border border-zinc-200 bg-white p-4">
-                <div className="text-xs uppercase text-zinc-500">{k}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{v}</div>
+                <div className="text-xs uppercase text-zinc-500">{k}</div>
+                <div className={`mt-1 text-2xl font-semibold tabular-nums ${k === "Credit balance" && (data.credits?.balance_usd ?? 1) <= 0 ? "text-red-500" : ""}`}>{v}</div>
               </div>
             ))}
           </div>
           <Card title="Spend per day">
-            {Object.keys(data.runs.by_day).length === 0 ? <Empty>No runs in this period.</Empty> : (
+            {Object.keys(byDay).length === 0 ? <Empty>No spend in this period.</Empty> : (
               <div className="flex h-32 items-end gap-1">
-                {Object.entries(data.runs.by_day).map(([d, v]) => (
-                  <div key={d} title={`${d}: $${v.toFixed(3)}`} className="flex-1 rounded-t bg-ember-500/80" style={{ height: `${(v / maxDay) * 100}%`, minHeight: 2 }} />
+                {Object.entries(byDay).map(([d, v]) => (
+                  <div key={d} title={`${d}: $${v.toFixed(useCredits ? 2 : 3)}`} className="flex-1 rounded-t bg-ember-500/80" style={{ height: `${(v / maxDay) * 100}%`, minHeight: 2 }} />
                 ))}
               </div>
             )}
           </Card>
+          {useCredits && data.credits && (
+            <div className="grid gap-6 md:grid-cols-2">
+              <Card title="Credit spend by category" actions={<Link href="/credits" className="text-xs text-ember-500 hover:underline">Manage credits →</Link>}>
+                {Object.keys(data.credits.by_kind).length === 0 ? <Empty>No credit charges in this period.</Empty> :
+                  Object.entries(data.credits.by_kind).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(2)}`} />)}
+              </Card>
+              <Card title="Credit history">
+                {data.credits.entries.length === 0 ? <Empty>No credit activity in this period.</Empty> : (
+                  <div className="max-h-64 overflow-y-auto">
+                    <table className="w-full text-sm">
+                      <tbody className="divide-y divide-zinc-100">
+                        {data.credits.entries.map((e) => (
+                          <tr key={e.id}>
+                            <td className="py-1.5 text-xs text-zinc-500">{ago(e.created_at)}</td>
+                            <td className="px-2">{e.kind}</td>
+                            <td className="truncate max-w-[180px] text-xs">{e.run_id ? <Link href={`/runs/${e.run_id}`} className="text-ember-500 hover:underline">{e.note}</Link> : e.note}</td>
+                            <td className={`text-right font-mono ${e.usd >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500"}`}>{e.usd >= 0 ? `+$${e.usd.toFixed(2)}` : `-$${Math.abs(e.usd).toFixed(2)}`}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
           <div className="grid gap-6 md:grid-cols-2">
-            <Card title="By project">{Object.entries(data.runs.by_project).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
-            <Card title="By run type">{Object.entries(data.runs.by_kind).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
+            <Card title="GPU estimates by project">{Object.keys(data.runs.by_project).length === 0 ? <Empty>No runs in this period.</Empty> : Object.entries(data.runs.by_project).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
+            <Card title="GPU estimates by run type">{Object.keys(data.runs.by_kind).length === 0 ? <Empty>No runs in this period.</Empty> : Object.entries(data.runs.by_kind).map(([k, v]) => <Row key={k} k={k} v={`$${v.toFixed(3)}`} />)}</Card>
           </div>
           <Statements />
           <Card title="Inference">
@@ -508,7 +554,7 @@ export function OrgPage() {
                 <tr key={m.id}>
                   <td className="py-2">{m.email}</td>
                   <td>{admin ? (
-                    <select value={m.role} className={`${inputCls} w-28`} onChange={(e) => act(async () => { await api(`/v1/org/members/${m.id}`, { method: "PATCH", body: JSON.stringify({ role: e.target.value }) }); reload(); })}>
+                    <select value={m.role} className="w-20 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-xs text-zinc-900 outline-none focus:border-ember-500 dark:border-[#34373f] dark:bg-[#22242a] dark:text-[#eceef2]" onChange={(e) => act(async () => { await api(`/v1/org/members/${m.id}`, { method: "PATCH", body: JSON.stringify({ role: e.target.value }) }); reload(); })}>
                       {["owner", "admin", "member", "viewer"].map((r) => <option key={r}>{r}</option>)}
                     </select>) : m.role}</td>
                   <td>{m.active ? "active" : <span className="text-zinc-400">deactivated</span>}</td>
@@ -774,7 +820,7 @@ export function AdminKeys() {
   }
 
   const tabBtn = (t: typeof tab, label: string) => (
-    <button onClick={() => setTab(t)} className={`rounded-lg px-3 py-1.5 text-sm ${tab === t ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}>{label}</button>
+    <button onClick={() => setTab(t)} className={`rounded-lg px-3 py-1.5 text-sm ${tab === t ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-[#26282f] dark:hover:text-zinc-200"}`}>{label}</button>
   );
   if (error?.includes("main org")) return null;
   return (

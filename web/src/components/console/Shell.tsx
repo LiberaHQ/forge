@@ -61,15 +61,15 @@ export default function Shell({ children }: { children: ReactNode }) {
   const pid = fromPath ?? (projects.some((p) => p.id === remembered) ? remembered : projects[0]?.id) ?? null;
   const project = projects.find((p) => p.id === pid);
 
-  if (isLogin) return <main className="flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16">{children}</main>;
+  if (isLogin) return <main className="forge-shell flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16 text-zinc-900">{children}</main>;
 
   function toggle() {
     setLocal("forge.sidebar", collapsed ? "open" : "collapsed");
   }
 
   return (
-    <div className="flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
-      <aside className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 transition-[width] ${collapsed ? "w-[68px]" : "w-60"}`}>
+    <div className="forge-shell flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
+      <aside className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-[#25272d] dark:bg-[#16171b] transition-[width] ${collapsed ? "w-[68px]" : "w-60"}`}>
         <div className="flex h-16 items-center justify-between border-b border-zinc-200 px-4">
           <Link href="/" aria-label="forge home" className="flex items-center gap-2">
             <svg width="28" height="22" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
@@ -100,7 +100,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                   <Link key={it.label} href={disabled ? "/projects" : it.href(pid ?? "")} title={it.label}
                     onClick={disabled ? () => setNeedProject(it.label) : undefined}
                     className={`mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] transition ${
-                      active ? "bg-ember-50 font-medium text-ember-500" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                      active ? "bg-ember-50 font-medium text-ember-500 dark:border dark:border-ember-500/25 dark:bg-ember-500/12" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                     } ${collapsed ? "justify-center px-0" : ""}`}>
                     <Icon className={active ? "text-ember-500" : "text-zinc-500"} />
                     {!collapsed && it.label}
@@ -118,13 +118,14 @@ export default function Shell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-zinc-200 bg-zinc-50/90 px-8 backdrop-blur">
+        <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-zinc-200 bg-zinc-50/90 px-8 backdrop-blur dark:border-[#25272d] dark:bg-[#16171b]/90">
           <Icons.building className="text-zinc-500" />
           <span className="text-[15px] font-semibold">{me?.org_name ?? "…"}</span>
           <span className="text-zinc-300">/</span>
           <ProjectSwitcher projects={projects} current={project} />
           {project && <span className="hidden font-mono text-[13px] text-zinc-400 sm:inline">prj_{project.id.replace(/-/g, "").slice(0, 12)}</span>}
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
             {me && <Avatar me={me} onLogout={async () => {
               await api("/v1/auth/logout", { method: "POST" }).catch(() => undefined);  // ends a Google session
               clearCreds();
@@ -186,6 +187,28 @@ function ProjectSwitcher({ projects, current }: { projects: Project[]; current?:
         </div>
       )}
     </div>
+  );
+}
+
+function ThemeToggle() {
+  const dark = useLocal("forge.theme") === "dark";
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+  }, [dark]);
+  function flip() {
+    const next = dark ? "light" : "dark";
+    setLocal("forge.theme", next);
+    document.documentElement.classList.toggle("dark", next === "dark");
+  }
+  return (
+    <button onClick={flip} role="switch" aria-checked={dark}
+      title={dark ? "Switch to light theme" : "Switch to dark theme"}
+      aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+      className="relative flex h-7 w-12 items-center rounded-full border border-zinc-200 bg-zinc-100 p-0.5 transition dark:border-[#34373f] dark:bg-[#22242a]">
+      <span className={`flex h-5.5 w-5.5 items-center justify-center rounded-full bg-white text-zinc-700 shadow-sm transition-transform dark:bg-[#34373f] dark:text-zinc-100 ${dark ? "translate-x-5" : "translate-x-0"}`}>
+        {dark ? <Icons.moon width={13} height={13} /> : <Icons.sun width={13} height={13} />}
+      </span>
+    </button>
   );
 }
 

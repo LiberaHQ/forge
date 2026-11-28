@@ -4,6 +4,7 @@ the same methods later."""
 
 from __future__ import annotations
 
+import hashlib
 import shlex
 import socket
 import subprocess
@@ -44,6 +45,8 @@ class SSHProvider:
             raise ProviderError("FORGE_GPU_SSH_HOST is not set in .env")
         self.s = s
         self.target = f"{s.ssh_user}@{s.ssh_host}"
+        digest = hashlib.sha256(f"{self.target}:{s.ssh_port}".encode()).hexdigest()[:12]
+        self._control_path = f"/tmp/forge-ssh-{digest}.sock"
         self.ssh_base = [
             "ssh",
             "-p",
@@ -56,8 +59,20 @@ class SSHProvider:
             "ServerAliveInterval=30",
             "-o",
             "LogLevel=ERROR",
+            "-o",
+            "ControlMaster=auto",
+            "-o",
+            f"ControlPath={self._control_path}",
+            "-o",
+            "ControlPersist=180",
         ]
         self.workdir = f"{s.remote_dir.rstrip('/')}/trainer"
+
+    def _drop_control_socket(self) -> None:
+        try:
+            Path(self._control_path).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def sh(self, cmd: str, timeout: float = 120, check: bool = True) -> str:
         """Run a shell command in the trainer folder on the machine."""
@@ -73,6 +88,7 @@ class SSHProvider:
         except subprocess.TimeoutExpired as e:
             raise ProviderError(f"ssh command timed out: {cmd[:80]}") from e
         if p.returncode == 255:  # ssh itself failed (network, machine down): never mistake that for an answer
+            self._drop_control_socket()
             raise ProviderError(f"ssh connection failed: {p.stderr.strip()[-300:]}")
         if check and p.returncode != 0:
             raise ProviderError(f"ssh command failed ({p.returncode}): {cmd[:80]}\n{p.stderr.strip()[-500:]}")
@@ -88,11 +104,14 @@ class SSHProvider:
             stdin=subprocess.DEVNULL,
         )
         if p.returncode != 0:
+            if p.returncode in (12, 255):
+                self._drop_control_socket()
             raise ProviderError(f"rsync failed: {p.stderr.strip()[-500:]}")
 
     def prepare(self, trainer_dir: Path) -> None:
-        self.sh(f"mkdir -p {shlex.quote(self.workdir)}")
         self._rsync(
+            "--rsync-path",
+            f"mkdir -p {shlex.quote(self.workdir)} && rsync",
             "--delete",
             "--exclude",
             "outputs",
@@ -105,12 +124,19 @@ class SSHProvider:
             f"{trainer_dir}/",
             f"{self.target}:{self.workdir}/",
         )
+        py = shlex.quote(self.s.python)
         ok = self.sh(
-            f"{self.s.python} -c 'import trl, peft, transformers, httpx, yaml, tensorboard' && echo OK", check=False
+            f"grep -qxF {py} /tmp/.forge_env_ok 2>/dev/null && echo OK || "
+            f"({self.s.python} -c 'import trl, peft, transformers, httpx, yaml, tensorboard' "
+            f"&& printf '%s\\n' {py} > /tmp/.forge_env_ok && echo OK)",
+            check=False,
         )
         if "OK" not in ok:  # fresh machine: install the trainer's libraries (a few minutes)
+            print(f"gpu: installing trainer packages on {self.s.ssh_host} (setup_gpu.sh)...", flush=True)
             self.sh(
-                f"PATH={shlex.quote(str(Path(self.s.python).parent))}:$PATH bash scripts/setup_gpu.sh", timeout=1800
+                f"PATH={shlex.quote(str(Path(self.s.python).parent))}:$PATH bash scripts/setup_gpu.sh "
+                f"&& printf '%s\\n' {py} > /tmp/.forge_env_ok",
+                timeout=1800,
             )
 
     def put_file(self, local: Path, remote_rel: str) -> None:
@@ -150,6 +176,10 @@ class SSHProvider:
         proc = subprocess.Popen(
             [
                 *self.ssh_base,
+                "-o",
+                "ControlMaster=no",
+                "-o",
+                "ControlPath=none",
                 "-N",
                 "-o",
                 "ExitOnForwardFailure=yes",
