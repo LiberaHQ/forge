@@ -52,12 +52,19 @@ def secret_env(project_id: uuid.UUID, names: list[str]) -> dict[str, str]:
     """Only the project secrets a job asked for by name (for example an LLM judge's API key)."""
     if not names:
         return {}
-    from forge_api.models import OrgSecret, Project, Secret
+    from forge_api.models import ApiKey, OrgSecret, Project, Secret
     from forge_api.security import decrypt
 
     with SessionLocal() as db:
-        org_id = db.get(Project, project_id).org_id
-        shared = db.scalars(select(OrgSecret).where(OrgSecret.org_id == org_id, OrgSecret.key.in_(names))).all()
+        proj = db.get(Project, project_id)
+        org_id = proj.org_id
+        maker = db.get(ApiKey, proj.created_by_key_id) if proj.created_by_key_id else None
+        limited = maker is not None and maker.scope == "own"  # a limited key's projects don't get org secrets
+        shared = (
+            []
+            if limited
+            else db.scalars(select(OrgSecret).where(OrgSecret.org_id == org_id, OrgSecret.key.in_(names))).all()
+        )
         found = {r.key: decrypt(r.value_encrypted) for r in shared}  # org-wide secrets...
         rows = db.scalars(select(Secret).where(Secret.project_id == project_id, Secret.key.in_(names))).all()
         found.update({r.key: decrypt(r.value_encrypted) for r in rows})  # ...a project secret of the same name wins

@@ -479,7 +479,7 @@ interface Member { id: string; email: string; name: string; role: string; active
 interface KeyRow { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null; expires_at: string | null; scope?: string }
 
 export function OrgPage() {
-  const { data: settings, reload: reloadSettings } = useApi<{ name: string; zdr_default: boolean; your_role: string }>("/v1/org/settings");
+  const { data: settings, reload: reloadSettings } = useApi<{ name: string; zdr_default: boolean; your_role: string; limited?: boolean }>("/v1/org/settings");
   const { data: members, reload } = useApi<Member[]>("/v1/org/members");
   const { data: invites, reload: reloadInvites } = useApi<{ email: string; role: string; invited_by: string }[]>("/v1/org/invites");
   const { data: keys, reload: reloadKeys } = useApi<KeyRow[]>("/v1/keys");
@@ -489,14 +489,18 @@ export function OrgPage() {
   const [keyAll, setKeyAll] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const admin = settings?.your_role === "owner" || settings?.your_role === "admin";
+  const limited = Boolean(settings?.limited);
+  const admin = !limited && (settings?.your_role === "owner" || settings?.your_role === "admin");
   async function act(f: () => Promise<unknown>) { try { setErr(null); await f(); } catch (e) { setErr(msg(e)); } }
+  if (!settings) return <Empty>Loading…</Empty>;  // don't flash org-wide sections before we know what this key may see
   return (
     <>
-      <PageHeader title="Organization" sub={`${settings?.name ?? ""} · you are ${settings?.your_role ?? "…"}. Owners and admins manage members; viewers can look but not change anything.`} />
+      <PageHeader title={limited ? "Your key" : "Organization"} sub={limited
+        ? "This key only sees the projects created with it. Members, invites and org settings are only visible to full keys."
+        : `${settings?.name ?? ""} · you are ${settings?.your_role ?? "…"}. Owners and admins manage members; viewers can look but not change anything.`} />
       <div className="space-y-6">
         <ErrorNote error={err} />
-        <Card title="Members">
+        {!limited && <Card title="Members">
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Email</th><th>Role</th><th>Status</th><th>Joined</th><th /></tr></thead>
             <tbody className="divide-y divide-zinc-100">
@@ -517,7 +521,7 @@ export function OrgPage() {
               ))}
             </tbody>
           </table>
-        </Card>
+        </Card>}
         {admin && <AccessRequests />}
         {admin && (
           <Card title="Invite someone">
@@ -535,24 +539,26 @@ export function OrgPage() {
             ))}
           </Card>
         )}
-        <Card title="Settings">
+        {!limited && <Card title="Settings">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" disabled={!admin} checked={Boolean(settings?.zdr_default)} onChange={(e) => act(async () => {
               await api("/v1/org/settings", { method: "PATCH", body: JSON.stringify({ zdr_default: e.target.checked }) }); reloadSettings();
             })} />
             New deployments start with zero data retention (only timing and token counts are kept)
           </label>
-        </Card>
-        <ComputeCard admin={admin} />
+        </Card>}
+        {!limited && <ComputeCard admin={admin} />}
         <Card title="Your API keys">
           <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => {
             const k = await post<{ key: string }>("/v1/keys", { name: keyName, scope: keyAll ? "all" : "own" }); setNewKey(k.key); setKeyName(""); reloadKeys();
           }); }}>
             <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="key name, e.g. laptop" className={`${inputCls} max-w-xs`} />
-            <label className="flex items-center gap-2 text-sm text-zinc-600">
-              <input type="checkbox" checked={keyAll} onChange={(e) => setKeyAll(e.target.checked)} />
-              Can see all my projects (otherwise only projects created with this key)
-            </label>
+            {!limited && (
+              <label className="flex items-center gap-2 text-sm text-zinc-600">
+                <input type="checkbox" checked={keyAll} onChange={(e) => setKeyAll(e.target.checked)} />
+                Can see all my projects (otherwise only projects created with this key)
+              </label>
+            )}
             <Button type="submit" disabled={!keyName}>Create key</Button>
           </form>
           {newKey && <p className="mb-3 rounded-md bg-amber-50 p-2 text-sm">Copy it now, it won&apos;t be shown again: <code className="break-all">{newKey}</code></p>}

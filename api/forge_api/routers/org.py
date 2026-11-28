@@ -27,7 +27,7 @@ from ..models import (
     Workflow,
 )
 from ..schemas import NAME, SecretIn
-from ..security import current_user, encrypt, new_api_key, require_admin
+from ..security import current_user, encrypt, is_limited, new_api_key, require_admin
 from ..settings import get_settings
 from ..storage import get_storage
 from .deps import project_for, visible_projects
@@ -214,6 +214,8 @@ def get_version(project_id: uuid.UUID, version: int, user: User = Depends(curren
 
 @router.get("/org/secrets")
 def list_org_secrets(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if is_limited(user):
+        return []  # a limited key's runs don't get org secrets either
     rows = db.scalars(select(OrgSecret).where(OrgSecret.org_id == user.org_id).order_by(OrgSecret.key))
     return [{"key": r.key, "created_at": r.created_at, "updated_at": r.updated_at} for r in rows]
 
@@ -293,6 +295,17 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
     ).all()
     budget = get_settings().monthly_budget_usd
     spent = month_spend(db, user.org_id)
+    if is_limited(user):  # the org's spend and budget aren't this key's business
+        start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        spent = float(
+            db.scalar(
+                select(func.coalesce(func.sum(Run.cost_estimate_usd), 0.0))
+                .join(Project, Project.id == Run.project_id)
+                .where(visible_projects(user), Run.created_at >= start)
+            )
+            or 0.0
+        )
+        budget = 0.0
     return {
         "days": days,
         "runs": {
@@ -330,7 +343,13 @@ class OrgSettingsIn(BaseModel):
 
 @router.get("/org/settings")
 def org_settings(user: User = Depends(current_user)) -> dict:
-    return {"name": user.org.name, "zdr_default": bool(user.org.zdr_default), "your_role": user.role}
+    limited = is_limited(user)
+    return {
+        "name": "your own projects" if limited else user.org.name,
+        "zdr_default": bool(user.org.zdr_default),
+        "your_role": user.role,
+        "limited": limited,
+    }
 
 
 @router.patch("/org/settings")
@@ -361,6 +380,8 @@ def _member(u: User) -> dict:
 
 @router.get("/org/members")
 def members(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
+    if is_limited(user):
+        return [_member(user)]
     return [_member(u) for u in db.scalars(select(User).where(User.org_id == user.org_id).order_by(User.created_at))]
 
 
@@ -420,6 +441,8 @@ def invite(body: InviteIn, user: User = Depends(require_admin), db: Session = De
 def invites(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
     from ..models import Invite
 
+    if is_limited(user):
+        return []
     rows = db.scalars(select(Invite).where(Invite.org_id == user.org_id, Invite.accepted_at.is_(None)))
     return [{"email": i.email, "role": i.role, "invited_by": i.invited_by, "created_at": i.created_at} for i in rows]
 
@@ -448,7 +471,9 @@ def my_keys(user: User = Depends(current_user), db: Session = Depends(get_db)) -
     """Your API keys (never the keys themselves): name, prefix, last used, expiry."""
     from ..models import ApiKey
 
-    rows = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None)))
+    rows = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))).all()
+    if is_limited(user):
+        rows = [k for k in rows if k.id == user.api_key.id]  # only itself, not the account's other keys
     return [
         {
             "id": str(k.id),
@@ -484,7 +509,7 @@ def revoke_key(key_id: uuid.UUID, user: User = Depends(current_user), db: Sessio
     from ..models import ApiKey
 
     k = db.get(ApiKey, key_id)
-    if k is None or k.user_id != user.id:
+    if k is None or k.user_id != user.id or (is_limited(user) and k.id != user.api_key.id):
         raise HTTPException(404, "key not found")
     k.revoked_at = datetime.now(UTC)
     db.commit()
@@ -648,6 +673,8 @@ def list_compute(user: User = Depends(current_user), db: Session = Depends(get_d
 
     s = get_settings()
     rows = db.scalars(select(ComputeTarget).where(ComputeTarget.org_id == user.org_id).order_by(ComputeTarget.name))
+    if is_limited(user):
+        rows = []
     return {
         "default": "the machine in the server's .env (FORGE_GPU_SSH_HOST)",
         "targets": [_compute_out(c) for c in rows],

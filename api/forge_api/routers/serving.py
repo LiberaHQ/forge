@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Run, RunKind, RunStatus, ServingNode, User
-from ..security import current_user
+from ..security import current_user, require_full_key
 
 router = APIRouter(prefix="/v1", tags=["serving"])
 NODE = "default"
@@ -62,11 +63,20 @@ def _status(db: Session, n: ServingNode) -> dict:
 @router.get("/serving")
 def status(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """serving | starting | paused (the GPU is busy with a job) | off."""
-    return _status(db, _node(db))
+    from ..models import Project, Run
+    from .deps import can_see
+
+    out = _status(db, _node(db))
+    busy = out.get("gpu_busy_with")
+    if busy:  # whose job it is stays private unless you can see that project
+        run = db.get(Run, uuid.UUID(busy["id"]))
+        if run is None or not can_see(user, db.get(Project, run.project_id)):
+            out["gpu_busy_with"] = {"id": None, "kind": "another job"}
+    return out
 
 
 @router.post("/serving/start")
-def start(body: ServingIn | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def start(body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
     """Ask the worker to keep the model server running. It pauses for jobs that need the GPU and resumes after."""
     n = _node(db)
     n.desired = True
@@ -78,7 +88,7 @@ def start(body: ServingIn | None = None, user: User = Depends(current_user), db:
 
 
 @router.post("/serving/stop")
-def stop(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+def stop(user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
     n = _node(db)
     n.desired = False
     n.message = "stop requested"

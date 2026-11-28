@@ -65,7 +65,21 @@ def current_user(
     return user
 
 
+def is_limited(user: User) -> bool:
+    """A key that only sees its own projects: it gets nothing org-wide (members, invites, org secrets, admin)."""
+    key = getattr(user, "api_key", None)
+    return key is not None and key.scope == "own"
+
+
+def require_full_key(user: User = Depends(current_user)) -> User:
+    if is_limited(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "this key only sees its own projects; use a full key for this")
+    return user
+
+
 def require_admin(user: User = Depends(current_user)) -> User:
+    if is_limited(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "this key only sees its own projects; it can't manage the org")
     if user.role not in ("owner", "admin"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "only an org owner or admin can do this")
     return user

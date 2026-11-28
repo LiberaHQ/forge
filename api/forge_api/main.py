@@ -69,4 +69,7 @@ def health(db: Session = Depends(get_db)):
 
 @app.get("/v1/me", response_model=MeOut)
 def me(user: User = Depends(current_user)):
-    return MeOut(user_id=user.id, email=user.email, org_id=user.org_id, org_name=user.org.name)
+    from .security import is_limited
+
+    org = f"{user.org.name} · this key's projects" if is_limited(user) else user.org.name
+    return MeOut(user_id=user.id, email=user.email, org_id=user.org_id, org_name=org)

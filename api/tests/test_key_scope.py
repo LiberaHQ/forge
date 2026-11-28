@@ -29,3 +29,38 @@ def test_own_scoped_keys(client, make_user):
 
     with db.SessionLocal() as s:  # keys made before this change keep seeing everything
         assert s.query(ApiKey).filter(ApiKey.name == "default").one().scope == "all"
+
+
+def test_limited_keys_get_nothing_org_wide(client, make_user, monkeypatch):
+    from forge_api.routers import access
+
+    monkeypatch.setattr(access, "_limited", lambda request, per_hour=5: False)
+    main = make_user("boss@example.com", org="personal")
+    client.put("/v1/org/secrets/SHARED", json={"value": "x"}, headers=main)
+    client.post("/v1/org/invites", json={"email": "new@example.com"}, headers=main)
+    client.post("/v1/access-requests", json={"email": "asker@example.com"})
+    client.post("/v1/org/compute", json={"name": "big", "ssh_host": "h"}, headers=main)
+    k = client.post("/v1/keys", json={"name": "limited"}, headers=main).json()
+    lim = {"Authorization": f"Bearer {k['key']}"}
+
+    s = client.get("/v1/org/settings", headers=lim).json()
+    assert s["limited"] is True and s["name"] == "your own projects"
+    assert [m["email"] for m in client.get("/v1/org/members", headers=lim).json()] == ["boss@example.com"]
+    assert client.get("/v1/org/invites", headers=lim).json() == []
+    assert client.get("/v1/org/secrets", headers=lim).json() == []
+    assert client.get("/v1/org/compute", headers=lim).json()["targets"] == []
+    assert [x["name"] for x in client.get("/v1/keys", headers=lim).json()] == [
+        "limited"
+    ]  # not the account's other keys
+    for method, path, body in (
+        ("GET", "/v1/org/access-requests", None),
+        ("POST", "/v1/org/invites", {"email": "a@b.co"}),
+        ("PATCH", "/v1/org/settings", {"zdr_default": True}),
+        ("PUT", "/v1/org/secrets/X", {"value": "y"}),
+        ("POST", "/v1/org/compute", {"name": "c", "ssh_host": "h"}),
+        ("POST", "/v1/serving/start", None),
+        ("POST", "/v1/serving/stop", None),
+    ):
+        assert client.request(method, path, json=body, headers=lim).status_code == 403, path
+    main_key = next(x for x in client.get("/v1/keys", headers=main).json() if x["name"] == "default")
+    assert client.delete(f"/v1/keys/{main_key['id']}", headers=lim).status_code == 404  # can't revoke the main key
