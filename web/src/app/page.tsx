@@ -111,7 +111,7 @@ function Hero() {
           The best model is the one <em className="text-[#d9541e]">you</em> forge.
         </h1>
         <p className="mx-auto mt-6 max-w-xl text-[17px] leading-relaxed text-[#5b5850]">
-          Craft your own customized model — train it, test it, deploy it, and run inference with it.
+          Create, train, and deploy custom AI models — from dataset preparation and fine-tuning to evaluation, inference, and production.
         </p>
         <div className="mt-9 flex justify-center gap-3">
           <Link href="/projects" className="rounded-full bg-[#1c1b18] px-5 py-2.5 text-[14px] font-medium text-white hover:bg-[#3a3833]">

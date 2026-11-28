@@ -1,5 +1,5 @@
 # Introduction
-Craft your own customized model — train it, test it, deploy it, and run inference with it on GPUs you rent or own.
+Create, train, and deploy custom AI models — from dataset preparation and fine-tuning to evaluation, inference, and production.
 
 forge is one loop: put data in, fine-tune an open model, score it with evals you write in Python, ship the version that wins behind an OpenAI- and Anthropic-compatible endpoint, then use what real traffic teaches you to train the next one. Everything runs on your machines: a control plane (API, console, worker) on your laptop or a small server, and one or more GPU machines reached over SSH.
 
