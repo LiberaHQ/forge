@@ -10,9 +10,26 @@ from sqlalchemy.orm import Session
 from ..models import Dataset, Project, Run, User
 
 
+def can_see(user: User, p: Project) -> bool:
+    """Same org, and for a key scoped to "own": a project created with that key."""
+    if p.org_id != user.org_id:
+        return False
+    key = getattr(user, "api_key", None)
+    return key is None or key.scope != "own" or p.created_by_key_id == key.id
+
+
+def visible_projects(user: User):
+    """A where-clause for the projects this request may see."""
+    cond = Project.org_id == user.org_id
+    key = getattr(user, "api_key", None)
+    if key is not None and key.scope == "own":
+        cond = cond & (Project.created_by_key_id == key.id)
+    return cond
+
+
 def project_for(db: Session, user: User, project_id: uuid.UUID) -> Project:
     p = db.get(Project, project_id)
-    if p is None or p.org_id != user.org_id:
+    if p is None or not can_see(user, p):
         raise HTTPException(404, "project not found")
     return p
 

@@ -30,7 +30,7 @@ from ..schemas import NAME, SecretIn
 from ..security import current_user, encrypt, new_api_key, require_admin
 from ..settings import get_settings
 from ..storage import get_storage
-from .deps import project_for
+from .deps import project_for, visible_projects
 
 router = APIRouter(prefix="/v1", tags=["org"])
 KINDS = {"run": Run, "deployment": Deployment, "dataset": Dataset, "workflow": Workflow}
@@ -264,7 +264,7 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
     rows = db.execute(
         select(Run, Project.name)
         .join(Project, Project.id == Run.project_id)
-        .where(Project.org_id == user.org_id, Run.created_at >= since)
+        .where(visible_projects(user), Run.created_at >= since)
     ).all()
     by_project: dict[str, float] = defaultdict(float)
     by_kind: dict[str, float] = defaultdict(float)
@@ -288,7 +288,7 @@ def billing(days: int = 30, user: User = Depends(current_user), db: Session = De
         )
         .join(Deployment, Deployment.id == DeploymentUsage.deployment_id)
         .join(Project, Project.id == Deployment.project_id)
-        .where(Project.org_id == user.org_id, DeploymentUsage.day >= since.date())
+        .where(visible_projects(user), DeploymentUsage.day >= since.date())
         .group_by(Deployment.name, Project.name)
     ).all()
     budget = get_settings().monthly_budget_usd
@@ -439,6 +439,8 @@ def cancel_invite(email: str, user: User = Depends(require_admin), db: Session =
 class KeyIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     days: int | None = Field(default=None, ge=1, le=3650)
+    # "own" (default): the key sees only projects created with it. "all": every project you can see.
+    scope: str = Field(default="own", pattern=r"^(own|all)$")
 
 
 @router.get("/keys")
@@ -455,6 +457,7 @@ def my_keys(user: User = Depends(current_user), db: Session = Depends(get_db)) -
             "created_at": k.created_at,
             "last_used_at": k.last_used_at,
             "expires_at": k.expires_at,
+            "scope": k.scope,
         }
         for k in rows
         if not (k.expires_at and k.expires_at < datetime.now(UTC))
@@ -468,9 +471,12 @@ def create_key(body: KeyIn, user: User = Depends(current_user), db: Session = De
 
     key, prefix, key_hash = new_api_key()
     exp = datetime.now(UTC) + timedelta(days=body.days) if body.days else None
-    db.add(ApiKey(user_id=user.id, name=body.name, prefix=prefix, key_hash=key_hash, expires_at=exp))
+    current = getattr(user, "api_key", None)
+    if body.scope == "all" and current is not None and current.scope == "own":
+        raise HTTPException(403, "a key limited to its own projects can't make a key that sees all of them")
+    db.add(ApiKey(user_id=user.id, name=body.name, prefix=prefix, key_hash=key_hash, expires_at=exp, scope=body.scope))
     db.commit()
-    return {"key": key, "prefix": prefix, "name": body.name, "expires_at": exp}
+    return {"key": key, "prefix": prefix, "name": body.name, "expires_at": exp, "scope": body.scope}
 
 
 @router.delete("/keys/{key_id}", status_code=204)
@@ -497,7 +503,7 @@ def _month_bounds(month: str) -> tuple[datetime, datetime]:
     return start, end
 
 
-def statement(db: Session, org_id: uuid.UUID, month: str) -> dict:
+def statement(db: Session, user: User, month: str) -> dict:
     """Line items for one month: every GPU run (its cost estimate) and each deployment's tokens at your prices."""
     s = get_settings()
     start, end = _month_bounds(month)
@@ -505,7 +511,7 @@ def statement(db: Session, org_id: uuid.UUID, month: str) -> dict:
     rows = db.execute(
         select(Run, Project.name)
         .join(Project, Project.id == Run.project_id)
-        .where(Project.org_id == org_id, Run.created_at >= start, Run.created_at < end)
+        .where(visible_projects(user), Run.created_at >= start, Run.created_at < end)
         .order_by(Run.created_at)
     ).all()
     for r, pname in rows:
@@ -533,7 +539,7 @@ def statement(db: Session, org_id: uuid.UUID, month: str) -> dict:
         )
         .join(Deployment, Deployment.id == DeploymentUsage.deployment_id)
         .join(Project, Project.id == Deployment.project_id)
-        .where(Project.org_id == org_id, DeploymentUsage.day >= start.date(), DeploymentUsage.day < end.date())
+        .where(visible_projects(user), DeploymentUsage.day >= start.date(), DeploymentUsage.day < end.date())
         .group_by(Deployment.name, Project.name)
     ).all()
     for dname, pname, pt, ct, req in usage:
@@ -577,14 +583,14 @@ def statements(months: int = 6, user: User = Depends(current_user), db: Session 
     for i in range(max(1, min(months, 36))):
         m = (now - timedelta(days=1)).replace(day=1) if i else now
         now = m
-        st = statement(db, user.org_id, m.strftime("%Y-%m"))
+        st = statement(db, user, m.strftime("%Y-%m"))
         out.append({k: v for k, v in st.items() if k != "lines"} | {"lines": len(st["lines"])})
     return out
 
 
 @router.get("/billing/statements/{month}")
 def get_statement(month: str, format: str = "json", user: User = Depends(current_user), db: Session = Depends(get_db)):
-    st = statement(db, user.org_id, month)
+    st = statement(db, user, month)
     if format != "csv":
         return st
     import csv

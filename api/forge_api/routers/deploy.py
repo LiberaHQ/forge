@@ -41,7 +41,7 @@ from ..models import (
 from ..schemas import CheckpointOut, RunOut
 from ..security import current_user
 from ..storage import get_storage
-from .deps import project_for, run_for
+from .deps import project_for, run_for, visible_projects
 from .routing import pick, rate_limited
 
 router = APIRouter(prefix="/v1", tags=["deploy"])
@@ -319,10 +319,10 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
     rows = db.execute(
         select(Deployment, Project)
         .join(Project, Project.id == Deployment.project_id)
-        .where(Project.org_id == user.org_id, Deployment.status == DeploymentStatus.ready)
+        .where(visible_projects(user), Deployment.status == DeploymentStatus.ready)
     ).all()
     routers = db.execute(
-        select(Router, Project).join(Project, Project.id == Router.project_id).where(Project.org_id == user.org_id)
+        select(Router, Project).join(Project, Project.id == Router.project_id).where(visible_projects(user))
     ).all()
     data_routers = [
         {
@@ -380,7 +380,7 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
     except ValueError:
         return oai_error(400, "body must be JSON")
     proj_name, _, dep_name = str(body.get("model", "")).partition("/")
-    project = db.scalar(select(Project).where(Project.org_id == user.org_id, Project.name == proj_name))
+    project = db.scalar(select(Project).where(visible_projects(user), Project.name == proj_name))
     row = (
         db.scalar(select(Deployment).where(Deployment.project_id == project.id, Deployment.name == dep_name))
         if project
@@ -450,7 +450,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
     """The gateway itself; /v1/messages (Anthropic format) converts and calls this too."""
     public = str(body.get("model", ""))
     proj_name, _, dep_name = public.partition("/")
-    project = db.scalar(select(Project).where(Project.org_id == user.org_id, Project.name == proj_name))
+    project = db.scalar(select(Project).where(visible_projects(user), Project.name == proj_name))
     row = None
     rt = None
     routed_to = None

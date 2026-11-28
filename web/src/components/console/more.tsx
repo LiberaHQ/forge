@@ -476,7 +476,7 @@ export function DeployBaseModel() {
 // --- organization: members, invites, roles, settings, personal keys -----------------------------
 
 interface Member { id: string; email: string; name: string; role: string; active: boolean; created_at: string }
-interface KeyRow { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null; expires_at: string | null }
+interface KeyRow { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null; expires_at: string | null; scope?: string }
 
 export function OrgPage() {
   const { data: settings, reload: reloadSettings } = useApi<{ name: string; zdr_default: boolean; your_role: string }>("/v1/org/settings");
@@ -486,6 +486,7 @@ export function OrgPage() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
   const [keyName, setKeyName] = useState("");
+  const [keyAll, setKeyAll] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const admin = settings?.your_role === "owner" || settings?.your_role === "admin";
@@ -545,15 +546,21 @@ export function OrgPage() {
         <ComputeCard admin={admin} />
         <Card title="Your API keys">
           <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => {
-            const k = await post<{ key: string }>("/v1/keys", { name: keyName }); setNewKey(k.key); setKeyName(""); reloadKeys();
+            const k = await post<{ key: string }>("/v1/keys", { name: keyName, scope: keyAll ? "all" : "own" }); setNewKey(k.key); setKeyName(""); reloadKeys();
           }); }}>
             <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="key name, e.g. laptop" className={`${inputCls} max-w-xs`} />
+            <label className="flex items-center gap-2 text-sm text-zinc-600">
+              <input type="checkbox" checked={keyAll} onChange={(e) => setKeyAll(e.target.checked)} />
+              Can see all my projects (otherwise only projects created with this key)
+            </label>
             <Button type="submit" disabled={!keyName}>Create key</Button>
           </form>
           {newKey && <p className="mb-3 rounded-md bg-amber-50 p-2 text-sm">Copy it now, it won&apos;t be shown again: <code className="break-all">{newKey}</code></p>}
           {(keys ?? []).map((k) => (
             <div key={k.id} className="flex items-center justify-between border-t border-zinc-100 py-2 text-sm">
-              <span><span className="font-mono">{k.prefix}…</span> {k.name} <span className="text-zinc-400">· used {ago(k.last_used_at)}{k.expires_at ? ` · expires ${new Date(k.expires_at).toLocaleDateString()}` : ""}</span></span>
+              <span><span className="font-mono">{k.prefix}…</span> {k.name}{" "}
+                <span className="rounded bg-zinc-100 px-1.5 text-xs text-zinc-600">{k.scope === "own" ? "own projects only" : "all projects"}</span>{" "}
+                <span className="text-zinc-400">· used {ago(k.last_used_at)}{k.expires_at ? ` · expires ${new Date(k.expires_at).toLocaleDateString()}` : ""}</span></span>
               <button className="text-xs text-red-600 hover:underline" onClick={() => act(async () => { await del(`/v1/keys/${k.id}`); reloadKeys(); })}>Revoke</button>
             </div>
           ))}

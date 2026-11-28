@@ -130,6 +130,8 @@ class ApiKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set for browser sessions
+    # "all": every project the account can see in its org. "own": only projects created with this key.
+    scope: Mapped[str] = mapped_column(String(10), default="all", server_default="all")
     user: Mapped[User] = relationship()
 
 
@@ -141,6 +143,7 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(100))
     # {"compute": "<target name>" (default: the .env machine), "harness": "worker" | "hosted" | "remote"}
     settings: Mapped[dict | None] = mapped_column(JSON)
+    created_by_key_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("api_keys.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _created()
 
 

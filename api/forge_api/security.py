@@ -60,7 +60,9 @@ def current_user(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "viewers can look but not change anything")
     row.last_used_at = datetime.now(UTC)
     db.commit()
-    return row.user
+    user = row.user
+    user.api_key = row  # which key made this request (keys scoped to "own" see only their projects)
+    return user
 
 
 def require_admin(user: User = Depends(current_user)) -> User:

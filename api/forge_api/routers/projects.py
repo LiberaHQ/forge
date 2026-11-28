@@ -12,26 +12,27 @@ from ..models import Dataset, Project, Secret, User
 from ..schemas import DatasetIn, DatasetOut, ProjectIn, ProjectOut, SecretIn, SecretOut
 from ..security import current_user, encrypt
 from ..storage import get_storage
-from .deps import dataset_for, project_for
+from .deps import dataset_for, project_for, visible_projects
 
 router = APIRouter(prefix="/v1", tags=["projects"])
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=201)
 def create_project(body: ProjectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    p = Project(org_id=user.org_id, name=body.name)
+    key = getattr(user, "api_key", None)
+    p = Project(org_id=user.org_id, name=body.name, created_by_key_id=key.id if key else None)
     db.add(p)
     try:
         db.commit()
     except IntegrityError as e:
         db.rollback()
-        raise HTTPException(409, f"project '{body.name}' already exists") from e
+        raise HTTPException(409, f"a project called '{body.name}' already exists in your org; pick another name") from e
     return p
 
 
 @router.get("/projects", response_model=list[ProjectOut])
 def list_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return db.scalars(select(Project).where(Project.org_id == user.org_id).order_by(Project.created_at)).all()
+    return db.scalars(select(Project).where(visible_projects(user)).order_by(Project.created_at)).all()
 
 
 @router.get("/projects/{project_id}", response_model=ProjectOut)

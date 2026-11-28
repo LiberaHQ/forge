@@ -793,15 +793,22 @@ def org_zdr_default(on: Annotated[bool, typer.Option("--on/--off")] = True) -> N
 @org_app.command("keys")
 def org_keys() -> None:
     """Your API keys (prefix, name, last use)."""
-    t = Table("ID", "PREFIX", "NAME", "LAST USED", "EXPIRES")
+    t = Table("ID", "PREFIX", "NAME", "SEES", "LAST USED", "EXPIRES")
     for k in client.get("/v1/keys"):
-        t.add_row(k["id"][:8], k["prefix"], k["name"], ago(k["last_used_at"]), (k["expires_at"] or "never")[:10])
+        sees = "own projects" if k.get("scope") == "own" else "all projects"
+        t.add_row(k["id"][:8], k["prefix"], k["name"], sees, ago(k["last_used_at"]), (k["expires_at"] or "never")[:10])
     console.print(t)
 
 
 @org_app.command("new-key")
-def org_new_key(name: str, days: Annotated[int | None, typer.Option(help="Expire after N days")] = None) -> None:
-    k = client.post("/v1/keys", {"name": name, "days": days})
+def org_new_key(
+    name: str,
+    days: Annotated[int | None, typer.Option(help="Expire after N days")] = None,
+    all_projects: Annotated[
+        bool, typer.Option("--all-projects", help="See all your projects (default: only ones created with this key)")
+    ] = False,
+) -> None:
+    k = client.post("/v1/keys", {"name": name, "days": days, "scope": "all" if all_projects else "own"})
     rprint(f"New key (shown once): [bold]{k['key']}[/bold]")
 
 
