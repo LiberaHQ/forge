@@ -43,6 +43,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [needProject, setNeedProject] = useState<string | null>(null);
   const remembered = useLastProject();
   const collapsed = useLocal("forge.sidebar") === "collapsed";
   const isLogin = pathname === "/login";
@@ -96,6 +97,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                 const disabled = !pid && it.href("x").includes("/projects/");
                 return (
                   <Link key={it.label} href={disabled ? "/projects" : it.href(pid ?? "")} title={it.label}
+                    onClick={disabled ? () => setNeedProject(it.label) : undefined}
                     className={`mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] transition ${
                       active ? "bg-ember-50 font-medium text-ember-500" : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                     } ${collapsed ? "justify-center px-0" : ""}`}>
@@ -129,7 +131,18 @@ export default function Shell({ children }: { children: ReactNode }) {
             }} />}
           </div>
         </header>
-        <main className="w-full max-w-6xl flex-1 px-8 py-8">{children}</main>
+        <main className="w-full max-w-6xl flex-1 px-8 py-8">
+          {needProject && !pid && pathname === "/projects" && (
+            <div role="status" className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900">
+              <span className="mt-0.5">ⓘ</span>
+              <div className="flex-1">
+                <b>Create a project first.</b> {needProject} lives inside a project: make one below, then open {needProject} again.
+              </div>
+              <button onClick={() => setNeedProject(null)} aria-label="Dismiss" className="text-amber-700 hover:text-amber-950">✕</button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );
