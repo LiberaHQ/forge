@@ -28,7 +28,7 @@ def main() -> None:
             org = Org(name=args.org)
             db.add(org)
             db.flush()
-            user = User(org_id=org.id, email=args.email, name=args.name)
+            user = User(org_id=org.id, email=args.email, name=args.name, role="owner")
             db.add(user)
             db.flush()
             print(f"Created org '{args.org}' and user {args.email}")
