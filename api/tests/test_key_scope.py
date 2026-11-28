@@ -64,3 +64,20 @@ def test_limited_keys_get_nothing_org_wide(client, make_user, monkeypatch):
         assert client.request(method, path, json=body, headers=lim).status_code == 403, path
     main_key = next(x for x in client.get("/v1/keys", headers=main).json() if x["name"] == "default")
     assert client.delete(f"/v1/keys/{main_key['id']}", headers=lim).status_code == 404  # can't revoke the main key
+
+
+def test_keys_made_from_a_limited_key_share_its_projects(client, make_user):
+    main = make_user()
+    k1 = client.post("/v1/keys", json={"name": "k1"}, headers=main).json()
+    h1 = {"Authorization": f"Bearer {k1['key']}"}
+    client.post("/v1/projects", json={"name": "helloowo"}, headers=h1)
+    sib = client.post("/v1/keys", json={"name": "laptop"}, headers=h1).json()
+    hs = {"Authorization": f"Bearer {sib['key']}"}
+    assert [p["name"] for p in client.get("/v1/projects", headers=hs).json()] == ["helloowo"]  # same projects
+    client.post("/v1/projects", json={"name": "from-sibling"}, headers=hs)
+    assert {p["name"] for p in client.get("/v1/projects", headers=h1).json()} == {"helloowo", "from-sibling"}
+    assert {k["name"] for k in client.get("/v1/keys", headers=h1).json()} == {"k1", "laptop"}  # its family
+    fresh = client.post("/v1/keys", json={"name": "fresh"}, headers=main).json()  # a full key starts a new family
+    assert client.get("/v1/projects", headers={"Authorization": f"Bearer {fresh['key']}"}).json() == []
+    other = next(k for k in client.get("/v1/keys", headers=h1).json() if k["name"] == "laptop")
+    assert client.delete(f"/v1/keys/{other['id']}", headers=h1).status_code == 204  # can remove a sibling

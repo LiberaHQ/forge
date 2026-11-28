@@ -20,7 +20,7 @@ router = APIRouter(prefix="/v1", tags=["projects"])
 @router.post("/projects", response_model=ProjectOut, status_code=201)
 def create_project(body: ProjectIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     key = getattr(user, "api_key", None)
-    p = Project(org_id=user.org_id, name=body.name, created_by_key_id=key.id if key else None)
+    p = Project(org_id=user.org_id, name=body.name, created_by_key_id=key.family if key else None)
     db.add(p)
     try:
         db.commit()

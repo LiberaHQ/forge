@@ -472,8 +472,8 @@ def my_keys(user: User = Depends(current_user), db: Session = Depends(get_db)) -
     from ..models import ApiKey
 
     rows = db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))).all()
-    if is_limited(user):
-        rows = [k for k in rows if k.id == user.api_key.id]  # only itself, not the account's other keys
+    if is_limited(user):  # only its own family of keys, not the account's other keys
+        rows = [k for k in rows if k.family == user.api_key.family]
     return [
         {
             "id": str(k.id),
@@ -499,7 +499,19 @@ def create_key(body: KeyIn, user: User = Depends(current_user), db: Session = De
     current = getattr(user, "api_key", None)
     if body.scope == "all" and current is not None and current.scope == "own":
         raise HTTPException(403, "a key limited to its own projects can't make a key that sees all of them")
-    db.add(ApiKey(user_id=user.id, name=body.name, prefix=prefix, key_hash=key_hash, expires_at=exp, scope=body.scope))
+    # a key made from a limited key shares that key's projects (same family); otherwise it starts its own
+    family = current.family if (current is not None and current.scope == "own" and body.scope == "own") else None
+    db.add(
+        ApiKey(
+            user_id=user.id,
+            name=body.name,
+            prefix=prefix,
+            key_hash=key_hash,
+            expires_at=exp,
+            scope=body.scope,
+            family_id=family,
+        )
+    )
     db.commit()
     return {"key": key, "prefix": prefix, "name": body.name, "expires_at": exp, "scope": body.scope}
 
@@ -509,7 +521,7 @@ def revoke_key(key_id: uuid.UUID, user: User = Depends(current_user), db: Sessio
     from ..models import ApiKey
 
     k = db.get(ApiKey, key_id)
-    if k is None or k.user_id != user.id or (is_limited(user) and k.id != user.api_key.id):
+    if k is None or k.user_id != user.id or (is_limited(user) and k.family != user.api_key.family):
         raise HTTPException(404, "key not found")
     k.revoked_at = datetime.now(UTC)
     db.commit()

@@ -48,7 +48,7 @@ forge org keys
 forge org revoke-key <id>
 ```
 
-A new key sees only the projects created with it (`--all-projects`, or the checkbox on the Organization page, gives it everything your account can see). Keys made before this existed, and console sessions, see all of your projects.
+A key you make while signed in with a limited key shares that key's projects. A new key made from a full key sees only the projects created with it (`--all-projects`, or the checkbox on the Organization page, gives it everything your account can see). Keys made before this existed, and console sessions, see all of your projects.
 
 ## Single sign-on
 

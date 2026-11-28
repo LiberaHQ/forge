@@ -15,7 +15,7 @@ def can_see(user: User, p: Project) -> bool:
     if p.org_id != user.org_id:
         return False
     key = getattr(user, "api_key", None)
-    return key is None or key.scope != "own" or p.created_by_key_id == key.id
+    return key is None or key.scope != "own" or p.created_by_key_id == key.family
 
 
 def visible_projects(user: User):
@@ -23,7 +23,7 @@ def visible_projects(user: User):
     cond = Project.org_id == user.org_id
     key = getattr(user, "api_key", None)
     if key is not None and key.scope == "own":
-        cond = cond & (Project.created_by_key_id == key.id)
+        cond = cond & (Project.created_by_key_id == key.family)
     return cond
 
 

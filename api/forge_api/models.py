@@ -132,7 +132,13 @@ class ApiKey(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set for browser sessions
     # "all": every project the account can see in its org. "own": only projects created with this key.
     scope: Mapped[str] = mapped_column(String(10), default="all", server_default="all")
+    # Keys made from an "own" key share its projects: they all point at the first key of the family.
+    family_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("api_keys.id", ondelete="SET NULL"))
     user: Mapped[User] = relationship()
+
+    @property
+    def family(self) -> uuid.UUID:
+        return self.family_id or self.id
 
 
 class Project(Base):
