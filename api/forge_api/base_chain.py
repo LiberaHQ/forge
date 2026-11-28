@@ -163,7 +163,7 @@ def claim(db: Session, user: User, tx_hash: str) -> list[Deposit]:
     return out
 
 
-def scan(db: Session, max_blocks: int = 2000) -> int:
+def scan(db: Session, max_blocks: int = 200) -> int:
     """Read new USDC transfers to us from the chain (the worker calls this). Returns how many were found."""
     if not enabled():
         return 0
