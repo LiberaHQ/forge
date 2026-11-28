@@ -239,7 +239,7 @@ export function Datasets({ projectId }: { projectId: string }) {
           <div className="flex gap-3">
             <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)}
               placeholder="name, e.g. wp" required />
-            <select className={`${inputCls} w-32`} value={kind} onChange={(e) => setKind(e.target.value as Dataset["kind"])}>
+            <select className={`${inputCls} w-32!`} value={kind} onChange={(e) => setKind(e.target.value as Dataset["kind"])}>
               <option value="train">train</option>
               <option value="eval">eval</option>
             </select>

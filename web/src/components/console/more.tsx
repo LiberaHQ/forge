@@ -48,7 +48,7 @@ export function ContinueTraining({ run }: { run: Run }) {
     <Card title="Train more">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className="text-zinc-600">Continue from the final checkpoint for</span>
-        <input type="number" min={1} value={steps} onChange={(e) => setSteps(Number(e.target.value))} className={`${inputCls} w-24`} />
+        <input type="number" min={1} value={steps} onChange={(e) => setSteps(Number(e.target.value))} className={`${inputCls} w-24!`} />
         <span className="text-zinc-600">more steps, same settings.</span>
         <Button onClick={async () => {
           try { const r = await post<Run>(`/v1/runs/${run.id}/continue`, { steps }); router.push(`/runs/${r.id}`); }
@@ -138,7 +138,7 @@ function WorkflowDetail({ w, onChange }: { w: Workflow; onChange: () => void }) 
       {w.status === "waiting" && current?.type === "approval" && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <span className="font-medium text-amber-900">{current.message ?? "Waiting for your approval"}</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="note (optional)" className={`${inputCls} w-56`} />
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="note (optional)" className={`${inputCls} w-56!`} />
           <Button onClick={() => act("approve", { note })}>Approve</Button>
           <Button variant="danger" onClick={() => act("reject", { note })}>Reject</Button>
         </div>
@@ -199,7 +199,7 @@ export function CollectionsPage() {
             e.preventDefault();
             try { await post(`/v1/projects/${pid}/collections`, { name }); setName(""); reload(); } catch (x) { setErr(msg(x)); }
           }}>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. story-v3" className={`${inputCls} max-w-xs`} />
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. story-v3" className={`${inputCls} max-w-xs!`} />
             <Button type="submit" disabled={!name}>Create</Button>
           </form>
           <ErrorNote error={err ?? error} />
@@ -207,7 +207,7 @@ export function CollectionsPage() {
         {(data ?? []).map((c) => (
           <Card key={c.id} title={c.name} actions={
             <div className="flex items-center gap-2">
-              <select className={`${inputCls} w-64`} defaultValue="" onChange={async (e) => {
+              <select className={`${inputCls} w-64!`} defaultValue="" onChange={async (e) => {
                 if (!e.target.value) return;
                 try { await post(`/v1/collections/${c.id}/items`, { kind: "run", id: e.target.value }); reload(); } catch (x) { setErr(msg(x)); }
                 e.target.value = "";
@@ -328,7 +328,7 @@ export function BillingPage() {
     <>
       <PageHeader title="Usage & billing"
         sub={useCredits ? "Your credit spend, balance, and GPU / inference usage." : "GPU cost estimates of your runs (at your machine's hourly price) and hosted-inference usage."}
-        actions={<select className={`${inputCls} w-36`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+        actions={<select className={`${inputCls} w-36!`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
           {[7, 30, 90, 365].map((d) => <option key={d} value={d}>Last {d} days</option>)}
         </select>} />
       <ErrorNote error={error} />
@@ -429,8 +429,8 @@ export function OrgSecrets() {
         try { await api(`/v1/org/secrets/${key}`, { method: "PUT", body: JSON.stringify({ value }) }); setKey(""); setValue(""); reload(); }
         catch (x) { setErr(msg(x)); }
       }}>
-        <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="NAME" className={`${inputCls} max-w-48 font-mono`} />
-        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="value" type="password" className={`${inputCls} max-w-xs`} />
+        <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="NAME" className={`${inputCls} max-w-48! font-mono`} />
+        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="value" type="password" className={`${inputCls} max-w-xs!`} />
         <Button type="submit" disabled={!key || !value}>Save</Button>
       </form>
       <ErrorNote error={err ?? error} />
@@ -509,8 +509,8 @@ export function DeployBaseModel() {
           setName("");
         } catch (x) { setNote(msg(x)); }
       }}>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="name, e.g. base" className={`${inputCls} w-48`} />
-        <input value={model} onChange={(e) => setModel(e.target.value)} className={`${inputCls} w-64 font-mono`} />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="name, e.g. base" className={`${inputCls} w-48!`} />
+        <input value={model} onChange={(e) => setModel(e.target.value)} className={`${inputCls} w-64! font-mono`} />
         <Button type="submit" disabled={!name || !model}>Deploy</Button>
         <span className="text-sm text-zinc-500">No training needed: useful as a baseline in routers and the Playground.</span>
       </form>
@@ -573,8 +573,8 @@ export function OrgPage() {
         {admin && (
           <Card title="Invite someone">
             <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => { await post("/v1/org/invites", { email, role }); setEmail(""); reloadInvites(); }); }}>
-              <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" className={`${inputCls} max-w-xs`} />
-              <select value={role} onChange={(e) => setRole(e.target.value)} className={`${inputCls} w-32`}>{["admin", "member", "viewer"].map((r) => <option key={r}>{r}</option>)}</select>
+              <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" className={`${inputCls} max-w-xs!`} />
+              <select value={role} onChange={(e) => setRole(e.target.value)} className={`${inputCls} w-32!`}>{["admin", "member", "viewer"].map((r) => <option key={r}>{r}</option>)}</select>
               <Button type="submit" disabled={!email}>Invite</Button>
             </form>
             <p className="mt-2 text-sm text-zinc-500">They sign in with Google or SSO and land in this org with that role.</p>
@@ -599,7 +599,7 @@ export function OrgPage() {
           <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); act(async () => {
             const k = await post<{ key: string }>("/v1/keys", { name: keyName, scope: keyAll ? "all" : "own" }); setNewKey(k.key); setKeyName(""); reloadKeys();
           }); }}>
-            <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="key name, e.g. laptop" className={`${inputCls} max-w-xs`} />
+            <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="key name, e.g. laptop" className={`${inputCls} max-w-xs!`} />
             {!limited && (
               <label className="flex items-center gap-2 text-sm text-zinc-600">
                 <input type="checkbox" checked={keyAll} onChange={(e) => setKeyAll(e.target.checked)} />
@@ -712,10 +712,10 @@ function ComputeCard({ admin }: { admin: boolean }) {
             setF({ name: "", ssh: "", gpu: "", hourly: "0" }); reload();
           } catch (x) { setErr(msg(x)); }
         }}>
-          <input placeholder="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={`${inputCls} w-32`} />
-          <input placeholder="root@host:port" value={f.ssh} onChange={(e) => setF({ ...f, ssh: e.target.value })} className={`${inputCls} w-56 font-mono`} />
-          <input placeholder="GPU label" value={f.gpu} onChange={(e) => setF({ ...f, gpu: e.target.value })} className={`${inputCls} w-40`} />
-          <input placeholder="$/hour" value={f.hourly} onChange={(e) => setF({ ...f, hourly: e.target.value })} className={`${inputCls} w-24`} />
+          <input placeholder="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={`${inputCls} w-32!`} />
+          <input placeholder="root@host:port" value={f.ssh} onChange={(e) => setF({ ...f, ssh: e.target.value })} className={`${inputCls} w-56! font-mono`} />
+          <input placeholder="GPU label" value={f.gpu} onChange={(e) => setF({ ...f, gpu: e.target.value })} className={`${inputCls} w-40!`} />
+          <input placeholder="$/hour" value={f.hourly} onChange={(e) => setF({ ...f, hourly: e.target.value })} className={`${inputCls} w-24!`} />
           <Button type="submit" disabled={!f.name || !f.ssh}>Add machine</Button>
         </form>
       )}
@@ -746,7 +746,7 @@ function AccessRequests({ onChange }: { onChange?: () => void }) {
   if (error?.includes("main org")) return null;  // only the main org reviews requests
   return (
     <Card title="Requests" actions={
-      <select value={show} onChange={(e) => setShow(e.target.value)} className={`${inputCls} w-32`}>
+      <select value={show} onChange={(e) => setShow(e.target.value)} className={`${inputCls} w-32!`}>
         <option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
       </select>
     }>
@@ -765,7 +765,7 @@ function AccessRequests({ onChange }: { onChange?: () => void }) {
               </div>
               {r.status === "pending" && (
                 <>
-                  <select value={choice[r.id] ?? "own"} onChange={(e) => setChoice({ ...choice, [r.id]: e.target.value })} className={`${inputCls} w-52`}>
+                  <select value={choice[r.id] ?? "own"} onChange={(e) => setChoice({ ...choice, [r.id]: e.target.value })} className={`${inputCls} w-52!`}>
                     <option value="own">Their own workspace</option>
                     <option value="member">Join this org as member</option>
                     <option value="viewer">Join this org as viewer</option>
@@ -867,10 +867,10 @@ export function AdminKeys() {
                 {keys.map((k) => editing === k.id ? (
                   <tr key={k.id}>
                     <td className="py-2">{k.email}</td>
-                    <td><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={`${inputCls} w-40`} /></td>
-                    <td><select value={edit.scope} onChange={(e) => setEdit({ ...edit, scope: e.target.value })} className={`${inputCls} w-36`}>
+                    <td><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} className={`${inputCls} w-40!`} /></td>
+                    <td><select value={edit.scope} onChange={(e) => setEdit({ ...edit, scope: e.target.value })} className={`${inputCls} w-36!`}>
                       <option value="own">own projects</option><option value="all">all projects</option></select></td>
-                    <td colSpan={2}><select value={edit.expiry} onChange={(e) => setEdit({ ...edit, expiry: e.target.value })} className={`${inputCls} w-44`}>
+                    <td colSpan={2}><select value={edit.expiry} onChange={(e) => setEdit({ ...edit, expiry: e.target.value })} className={`${inputCls} w-44!`}>
                       <option value="keep">keep expiry</option><option value="never">never expires</option>
                       <option value="30">30 days from now</option><option value="90">90 days from now</option><option value="365">1 year from now</option></select></td>
                     <td className="space-x-2 text-right whitespace-nowrap"><Button onClick={() => save(k)}>Save</Button><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></td>
@@ -1054,7 +1054,7 @@ export function CreditsPage() {
                     {hasWallet && data.wallets.length > 0 && (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <span className="text-zinc-500">or send from your wallet: $</span>
-                        <input type="number" min={data.min_deposit_usd} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} w-24`} />
+                        <input type="number" min={data.min_deposit_usd} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} w-24!`} />
                         {[10, 20, 50].map((v) => <button key={v} onClick={() => setAmount(String(v))} className="rounded-lg border border-zinc-200 px-2 py-0.5 text-xs">${v}</button>)}
                         <Button onClick={() => run("send", sendWithWallet)} disabled={!!busy}>{busy === "send" ? "Sending…" : `Send ${Number(amount || 0)} USDC`}</Button>
                       </div>
@@ -1064,7 +1064,7 @@ export function CreditsPage() {
                   <li>
                     <b>Credit arrives by itself</b> after {u.confirmations} confirmations (under a minute). In a hurry? Paste your transaction hash:
                     <div className="mt-2 flex gap-2">
-                      <input value={tx} onChange={(e) => setTx(e.target.value.trim())} placeholder="0x…" className={`${inputCls} max-w-md font-mono text-xs`} />
+                      <input value={tx} onChange={(e) => setTx(e.target.value.trim())} placeholder="0x…" className={`${inputCls} max-w-md! font-mono text-xs`} />
                       <Button variant="ghost" disabled={!tx || !!busy} onClick={() => run("claim", async () => {
                         const r = await post<Dep[]>("/v1/credits/deposits", { tx_hash: tx });
                         setNote(r.map((d) => `${d.usdc} USDC: ${d.status === "pending" ? "waiting for confirmations" : d.status}`).join("; "));
@@ -1140,8 +1140,8 @@ export function AdminCredits() {
                   <td className="text-right">
                     {grantTo === p.user_id ? (
                       <span className="flex items-center justify-end gap-2">
-                        <input value={usd} onChange={(e) => setUsd(e.target.value)} className={`${inputCls} w-20`} title="negative takes credit away" />
-                        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="note" className={`${inputCls} w-40`} />
+                        <input value={usd} onChange={(e) => setUsd(e.target.value)} className={`${inputCls} w-20!`} title="negative takes credit away" />
+                        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="note" className={`${inputCls} w-40!`} />
                         <Button onClick={async () => {
                           try { await post("/v1/org/credits/grant", { user_id: p.user_id, usd: Number(usd), note }); setGrantTo(null); setNote(""); reload(); }
                           catch (x) { setErr(msg(x)); }
@@ -1163,7 +1163,7 @@ export function AdminCredits() {
                     {" "}<a href={d.url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">tx</a></span>
                   {d.status === "unmatched" ? (
                     <span className="flex items-center gap-2">
-                      <select value={assign[d.id] ?? ""} onChange={(e) => setAssign({ ...assign, [d.id]: e.target.value })} className={`${inputCls} w-56`}>
+                      <select value={assign[d.id] ?? ""} onChange={(e) => setAssign({ ...assign, [d.id]: e.target.value })} className={`${inputCls} w-56!`}>
                         <option value="">Credit it to…</option>
                         {data.people.map((p) => <option key={p.user_id} value={p.user_id}>{p.email}</option>)}
                       </select>

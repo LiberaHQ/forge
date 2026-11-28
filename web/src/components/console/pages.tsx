@@ -347,11 +347,11 @@ export function ConversationsPage() {
         actions={<Button onClick={makeDataset}>{picked.size ? `Dataset from ${picked.size} selected` : "Dataset from filtered"}</Button>} />
       <ErrorNote error={msg ?? error} />
       <div className="mb-4 flex flex-wrap gap-3">
-        <select className={`${inputCls} w-56`} value={dep} onChange={(e) => setDep(e.target.value)}>
+        <select className={`${inputCls} w-56!`} value={dep} onChange={(e) => setDep(e.target.value)}>
           <option value="">All deployments</option>
           {(deps ?? []).map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
         </select>
-        <select className={`${inputCls} w-56`} value={minScore} onChange={(e) => setMinScore(e.target.value)}>
+        <select className={`${inputCls} w-56!`} value={minScore} onChange={(e) => setMinScore(e.target.value)}>
           <option value="">Any score</option>
           <option value="1">Score 1.0 only</option>
           <option value="0.5">Score ≥ 0.5</option>

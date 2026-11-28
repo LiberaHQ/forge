@@ -137,7 +137,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             }} />}
           </div>
         </header>
-        <main className="w-full max-w-6xl flex-1 px-8 py-8">
+        <main className="w-full min-w-0 flex-1 px-8 py-8">
           {needProject && !pid && pathname === "/projects" && (
             <div role="status" className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900">
               <span className="mt-0.5">ⓘ</span>
