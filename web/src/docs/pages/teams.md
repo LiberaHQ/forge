@@ -28,7 +28,7 @@ forge org role ana@example.com member
 forge org deactivate ana@example.com
 ```
 
-Invited people sign in with Google or SSO and join with their role. Deactivated members' keys stop working; their runs stay.
+Invited people sign in with Google or SSO (when `FORGE_LOGIN_SSO=true`) and join with their role; otherwise give them a key from **API keys → Generate key**. Deactivated members' keys stop working; their runs stay.
 
 ## API keys
 

@@ -22,7 +22,7 @@ Every `forge` command group. Add `--help` to any command for its options.
 | `workflow` | `run`, `check`, `list`, `status`, `approve`, `reject`, `cancel`, `retry` |
 | `harnesses` | `create`, `list`, `start`, `stop`, `delete` |
 | `collections` | `create`, `add`, `show`, `list` |
-| `org` | `members`, `invite`, `role`, `deactivate`, `zdr-default`, `keys`, `new-key`, `revoke-key` |
+| `org` | `members`, `invite`, `role`, `deactivate`, `zdr-default`, `keys`, `new-key`, `revoke-key`, `requests`, `approve`, `reject`, `all-keys`, `give-key`, `edit-key`, `remove-key` |
 | `compute` | `add`, `list`, `remove` |
 | `billing` | (summary), `statement` |
 | `mcp` | (serve), `install` |

@@ -7,6 +7,8 @@ forge project use stories
 forge project list
 ```
 
+Which projects you see depends on the key you use: a key limited to its own projects sees only the ones created with it (or with keys made from it), and nothing org-wide. See [teams](/docs/teams#api-keys).
+
 ## Secrets
 
 ```bash

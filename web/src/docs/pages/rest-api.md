@@ -15,6 +15,8 @@ Authenticate with `Authorization: Bearer <key>` (or `x-api-key` on `/v1/messages
 | Workflows | `/v1/projects/{id}/workflows`, `/v1/workflows/{id}/approve|reject|cancel|retry` |
 | Harnesses | `/v1/projects/{id}/harnesses`, `/v1/harnesses/{id}/start|stop`, `POST /v1/harnesses/{id}/h/{path}` |
 | Org | `/v1/org/members`, `/invites`, `/settings`, `/secrets`, `/compute`, `/v1/keys`, `/v1/billing`, `/v1/billing/statements` |
+| API keys | `/v1/keys` (yours), `/v1/org/keys` (admins: list, generate, `PATCH`, `DELETE`) |
+| Key requests | `POST /v1/access-requests` (no key needed), `/{id}/status`, `/{id}/claim`; admins: `/v1/org/access-requests`, `/{id}/approve`, `/{id}/reject` |
 | SCIM | `/scim/v2/Users`, `/scim/v2/ServiceProviderConfig` |
 
 Uploads and downloads use short-lived signed links, so storage credentials never leave the server.

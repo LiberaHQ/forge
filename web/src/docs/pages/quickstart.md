@@ -13,7 +13,7 @@ forge login --api-url http://localhost:8800
 forge whoami
 ```
 
-Create a key on the console's **Organization** page, or sign in to the console with Google or SSO.
+The console signs in with an API key too. No key yet? Click **Request an API key** on the sign-in page; an admin approves it and you collect it there.
 
 ## 2. Create a project and upload data
 
