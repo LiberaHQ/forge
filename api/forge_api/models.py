@@ -68,6 +68,7 @@ class DeploymentStatus(enum.StrEnum):
     provisioning = "provisioning"
     ready = "ready"
     failed = "failed"
+    offline = "offline"  # never stored: what the API reports for a loaded deployment while no serving machine is up
 
 
 class RunStatus(enum.StrEnum):

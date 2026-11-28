@@ -52,7 +52,7 @@ export interface Checkpoint {
 }
 export interface Deployment {
   id: string; project_id: string; name: string; model: string; checkpoint_id: string | null; base_model: string;
-  status: "provisioning" | "ready" | "failed"; error: string | null; created_at: string;
+  status: "provisioning" | "ready" | "failed" | "offline"; error: string | null; created_at: string;
   zdr: boolean; online_eval: Record<string, unknown> | null;
   defaults: Record<string, number> | null;
   version?: number; live_version?: number | null; tags?: string[] | null;

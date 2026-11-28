@@ -170,6 +170,10 @@ class DeploymentOut(BaseModel):
 
 def _out(db: Session, d: Deployment) -> DeploymentOut:
     p = db.get(Project, d.project_id)
+    status = d.status
+    if status == DeploymentStatus.ready and _node(db) is None:
+        # "ready" in the database means loaded the last time a server ran; nothing answers without one
+        status = DeploymentStatus.offline
     return DeploymentOut(
         id=d.id,
         project_id=d.project_id,
@@ -177,7 +181,7 @@ def _out(db: Session, d: Deployment) -> DeploymentOut:
         model=f"{p.name}/{d.name}",
         checkpoint_id=d.checkpoint_id,
         base_model=d.base_model,
-        status=d.status,
+        status=status,
         error=d.error,
         zdr=d.zdr,
         online_eval=d.online_eval,
