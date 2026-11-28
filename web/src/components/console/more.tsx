@@ -659,7 +659,24 @@ function Statements() {
   );
 }
 
-interface ComputeList { default: string; storage: { backend: string; where: string }; targets: { id: string; name: string; ssh: string; gpu: string; hourly_usd: number; worker_online: boolean; start_worker: string }[] }
+interface MachineState { healthy: boolean; detected_gpu: string; problem: string | null; busy_run_id: string | null; serving: boolean }
+interface ComputeList {
+  default: string; pool: string; default_machine: MachineState & { name: string }; storage: { backend: string; where: string };
+  targets: ({ id: string; name: string; ssh: string; gpu: string; hourly_usd: number; worker_online: boolean; start_worker: string } & MachineState)[];
+}
+
+function MachineBadge({ m }: { m?: MachineState }) {
+  if (!m) return null;
+  if (!m.healthy) return <span className="text-xs text-red-600" title={m.problem ?? ""}>down{m.problem ? `: ${m.problem.slice(0, 60)}` : ""}</span>;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <Badge status="ready" />
+      {m.serving && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-800 dark:bg-[#17283d] dark:text-blue-300">serving</span>}
+      {m.busy_run_id ? <Link href={`/runs/${m.busy_run_id}`} className="text-xs text-ember-500 hover:underline">running {m.busy_run_id.slice(0, 8)}</Link>
+        : !m.serving && <span className="text-xs text-zinc-500">idle</span>}
+    </span>
+  );
+}
 
 function ComputeCard({ admin }: { admin: boolean }) {
   const { data, reload } = useApi<ComputeList>("/v1/org/compute");
@@ -668,16 +685,19 @@ function ComputeCard({ admin }: { admin: boolean }) {
   return (
     <Card title="Where things run">
       <div className="space-y-1 text-sm">
-        <div><span className="font-medium">Default GPU machine:</span> {data?.default}</div>
+        <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Default GPU machine:</span> {data?.default}
+          {data?.default_machine.detected_gpu && <span className="text-zinc-500">({data.default_machine.detected_gpu})</span>}
+          <MachineBadge m={data?.default_machine} /></div>
+        {data?.pool && <div className="text-zinc-500">Auto switching: {data.pool}.</div>}
         <div><span className="font-medium">Data:</span> {data?.storage.backend} storage at <span className="font-mono">{data?.storage.where}</span></div>
       </div>
       <table className="mt-3 w-full text-sm">
-        <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Machine</th><th>SSH</th><th>GPU</th><th>$/hour</th><th>Worker</th></tr></thead>
+        <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">Machine</th><th>SSH</th><th>GPU</th><th>$/hour</th><th>Status</th></tr></thead>
         <tbody className="divide-y divide-zinc-100">
           {(data?.targets ?? []).map((c) => (
             <tr key={c.id} title={c.start_worker}>
-              <td className="py-2 font-medium">{c.name}</td><td className="font-mono text-xs">{c.ssh}</td><td>{c.gpu}</td><td>{c.hourly_usd}</td>
-              <td>{c.worker_online ? <Badge status="ready" /> : <span className="text-xs text-zinc-500">offline: {c.start_worker}</span>}</td>
+              <td className="py-2 font-medium">{c.name}</td><td className="font-mono text-xs">{c.ssh}</td><td>{c.gpu || c.detected_gpu}</td><td>{c.hourly_usd}</td>
+              <td>{c.worker_online || c.healthy ? <MachineBadge m={c} /> : <span className="text-xs text-zinc-500">no worker yet (the main worker starts one within a minute)</span>}</td>
             </tr>
           ))}
         </tbody>

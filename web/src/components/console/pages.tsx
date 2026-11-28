@@ -86,7 +86,7 @@ export function InferencePage() {
 
 interface ServingStatus {
   state: "serving" | "starting" | "paused" | "off"; desired: boolean; base_model: string; healthy: boolean;
-  heartbeat_seconds_ago: number | null; message: string | null; gpu_busy_with: { id: string; kind: string } | null;
+  heartbeat_seconds_ago: number | null; message: string | null; machine: string | null; gpu_busy_with: { id: string; kind: string } | null;
 }
 
 /** The serving switch: the worker starts or stops the model server on the GPU machine. */
@@ -126,6 +126,7 @@ export function ServingCard() {
             {st.gpu_busy_with && <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">
               GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>}
           </div>
+          {st.desired && st.machine && <p className="text-xs text-zinc-500">on GPU machine <b>{st.machine}</b> (moves to another healthy machine if this one goes down)</p>}
           {st.message && <p className="font-mono text-xs text-zinc-500">{st.message}</p>}
           {!st.desired && (
             <input className={`${inputCls} mt-2 max-w-sm`} value={base} onChange={(e) => setBase(e.target.value)}

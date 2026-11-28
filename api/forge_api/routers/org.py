@@ -715,9 +715,27 @@ class ComputeIn(BaseModel):
     max_cost_usd: float = Field(default=5.0, ge=0)
 
 
-def _compute_out(c) -> dict:
+def _machine(db: Session, name: str) -> dict:
+    """What the pool knows about a machine: is it answering, what GPU, what is it doing."""
+    from ..models import MachineStatus, ServingNode
+
+    m = db.get(MachineStatus, name)
+    node = db.get(ServingNode, "default")
+    fresh = m is not None and m.checked_at is not None and (datetime.now(UTC) - m.checked_at).total_seconds() < 150
+    return {
+        "healthy": bool(fresh and m.healthy),
+        "checked": m.checked_at if m else None,
+        "detected_gpu": m.gpu if m else "",
+        "problem": (m.message if m and not m.healthy else None) if fresh else "no worker has checked it recently",
+        "busy_run_id": str(m.busy_run_id) if m and m.busy_run_id else None,
+        "serving": bool(node and node.desired and node.machine == name),
+    }
+
+
+def _compute_out(c, db: Session | None = None) -> dict:
     alive = c.heartbeat_at is not None and (datetime.now(UTC) - c.heartbeat_at).total_seconds() < 120
     return {
+        **(_machine(db, c.name) if db is not None else {}),
         "id": str(c.id),
         "name": c.name,
         "ssh": f"{c.ssh_user}@{c.ssh_host}:{c.ssh_port}",
@@ -740,7 +758,10 @@ def list_compute(user: User = Depends(current_user), db: Session = Depends(get_d
         rows = []
     return {
         "default": "the machine in the server's .env (FORGE_GPU_SSH_HOST)",
-        "targets": [_compute_out(c) for c in rows],
+        "default_machine": {"name": "default", **_machine(db, "default")},
+        "pool": "runs that don't name a machine go to whichever healthy machine is free; serving moves to a "
+        "healthy machine when its machine goes away",
+        "targets": [_compute_out(c, db) for c in rows],
         "storage": {"backend": s.storage_backend, "where": s.s3_bucket or s.storage_dir},
     }
 

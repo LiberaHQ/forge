@@ -905,12 +905,20 @@ def compute_add(
 @compute_app.command("list")
 def compute_list() -> None:
     r = client.get("/v1/org/compute")
-    t = Table("NAME", "SSH", "GPU", "$/H", "WORKER")
-    t.add_row("(default)", r["default"], "", "", "")
+    t = Table("NAME", "SSH", "GPU", "$/H", "STATUS")
+
+    def state(m: dict) -> str:
+        if not m.get("healthy"):
+            return f"[red]down[/red] {(m.get('problem') or '')[:50]}"
+        doing = "serving" if m.get("serving") else ""
+        if m.get("busy_run_id"):
+            doing = (doing + ", " if doing else "") + f"running {m['busy_run_id'][:8]}"
+        return f"[green]up[/green] {doing or 'idle'}"
+
+    dm = r.get("default_machine") or {}
+    t.add_row("(default)", r["default"], dm.get("detected_gpu", ""), "", state(dm))
     for c in r["targets"]:
-        t.add_row(
-            c["name"], c["ssh"], c["gpu"], f"{c['hourly_usd']:.3f}", "online" if c["worker_online"] else "offline"
-        )
+        t.add_row(c["name"], c["ssh"], c["gpu"] or c.get("detected_gpu", ""), f"{c['hourly_usd']:.3f}", state(c))
     console.print(t)
     rprint(f"[dim]Data: {r['storage']['backend']} storage at {r['storage']['where']}[/dim]")
 

@@ -56,6 +56,7 @@ def _status(db: Session, n: ServingNode) -> dict:
         "healthy": live,
         "heartbeat_seconds_ago": round(age, 1) if age is not None else None,
         "message": n.message,
+        "machine": n.machine,
         "gpu_busy_with": {"id": str(busy.id), "kind": busy.kind.value} if busy else None,
     }
 

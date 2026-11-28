@@ -1,9 +1,13 @@
 """The forge worker: runs queued jobs on the GPU machine and, when serving is switched on
 (console Inference page, or `forge serving start`), keeps your deployments served there too.
 
-    uv run python -m forge_worker              # jobs + serving switch
+    uv run python -m forge_worker              # jobs + serving switch, plus a worker for every compute target
     uv run python -m forge_worker --once       # run at most one job, then exit
     uv run python -m forge_worker --no-serving # jobs only (serving handled elsewhere)
+    uv run python -m forge_worker --no-pool    # only the .env machine; start compute workers yourself
+
+All GPU machines form one pool (see pool.py): runs go to whichever healthy machine is free, a machine that's down
+takes nothing, and serving moves to a healthy machine when its machine goes away.
 
 One small GPU can't train and serve at once, so serving pauses while a job runs and resumes
 right after; deployments answer 503 with Retry-After in between.
@@ -22,6 +26,7 @@ from forge_api.workflows import advance as advance_workflows
 from .checks import run_check
 from .harnesses import HarnessManager
 from .online import score_conversations
+from .pool import DEFAULT, Probe, Supervisor, another_idle_machine, choose_serving_machine, serving_machine, set_busy
 from .provider import ProviderError, SSHProvider
 from .runner import Runner, claim_next, orphaned_runs, reap, reap_job_servers
 from .serving import ServingManager
@@ -90,6 +95,7 @@ def main() -> None:
     ap.add_argument("--once", action="store_true", help="handle at most one run, then exit")
     ap.add_argument("--no-serving", action="store_true", help="ignore the serving switch")
     ap.add_argument("--idle-seconds", type=float, default=5.0)
+    ap.add_argument("--no-pool", action="store_true", help="don't start workers for the compute targets")
     ap.add_argument(
         "--compute",
         help="run jobs for this compute target (forge compute add) instead of the .env machine; "
@@ -102,11 +108,13 @@ def main() -> None:
         from .settings import settings_for_compute
 
         s = settings_for_compute(compute)
-        args.no_serving = True
     else:
         s = get_worker_settings()
+    name = compute or DEFAULT
     provider = SSHProvider(s)
-    runner = Runner(provider, s)
+    runner = Runner(provider, s, name=name)
+    probe = Probe(provider, name)
+    pool = Supervisor() if not compute and not args.no_pool and not args.once else None
     mgr: ServingManager | None = None
     harness_mgr = HarnessManager()
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
@@ -138,8 +146,14 @@ def main() -> None:
                 last_reap_error = str(e)
             else:
                 last_reap_error = ""
+            if pool is not None:
+                pool.tick()
+            up = probe.healthy()
+            if not compute and not args.no_serving and (moved := choose_serving_machine()):
+                print(f"serving: moving to machine {moved}")
             if not args.no_serving:
                 want, base = serving_switch()
+                want = want and up and serving_machine() == name  # serving lives on one machine of the pool
                 if want:
                     if mgr is None or mgr.base != base:
                         if mgr is not None:
@@ -160,7 +174,9 @@ def main() -> None:
             if not compute:  # hosted harnesses, workflows and online evals: the default worker only
                 background_duties(harness_mgr)
 
-            rid = claim_next(compute)
+            # a machine that doesn't answer takes no jobs; the serving machine leaves unpinned jobs to idle ones
+            serving_here = mgr is not None and mgr.pid is not None
+            rid = claim_next(compute, pinned_only=serving_here and another_idle_machine(name)) if up else None
             if rid is None:
                 if args.once:
                     print("no queued runs")
@@ -172,9 +188,15 @@ def main() -> None:
             if mgr is not None and mgr.pid is not None and kind not in ("grade", "judge", "pipeline"):  # no GPU needed
                 mgr.pause(f"paused: {kind} run {str(rid)[:8]} is using the GPU; resumes when it ends")
                 print(f"serving: paused for run {rid}")
-            print(f"run {rid}: starting")
-            status = runner.execute(rid)
+            print(f"run {rid}: starting on {name}")
+            set_busy(name, rid)
+            try:
+                status = runner.execute(rid)
+            finally:
+                set_busy(name, None)
             print(f"run {rid}: {status.value}")
+            if status.value == "queued":
+                probe.healthy(force=True)  # it failed before training: check the machine before taking more
             if args.once:
                 return
     except KeyboardInterrupt:
@@ -183,6 +205,8 @@ def main() -> None:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         harness_mgr.stop_all()
+        if pool is not None:
+            pool.stop_all()
         if mgr is not None:
             mgr.stop_server()
             mgr._set_node(healthy=False, message="worker stopped")

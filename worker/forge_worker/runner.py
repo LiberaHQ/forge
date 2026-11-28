@@ -66,9 +66,18 @@ def run_compute(run: Run) -> str | None:
     return (run.spec or {}).get("compute") or None
 
 
-def claim_next(compute: str | None = None) -> uuid.UUID | None:
-    """Atomically take the oldest queued run for this worker's machine. SKIP LOCKED lets several workers
+def claim_next(compute: str | None = None, pinned_only: bool = False) -> uuid.UUID | None:
+    """Atomically take the oldest queued run this worker's machine may run: one pinned to it, or one that names no
+    machine (any machine in the pool takes those; pinned_only skips them). SKIP LOCKED lets several workers
     (one per GPU machine) share one queue."""
+    name = compute or "default"
+
+    def mine(r: Run) -> bool:
+        rc = run_compute(r)
+        if rc is not None:
+            return rc == compute
+        return not pinned_only and name not in ((r.spec or {}).get("avoid") or [])
+
     with SessionLocal() as db:
         rows = db.scalars(
             select(Run)
@@ -77,9 +86,11 @@ def claim_next(compute: str | None = None) -> uuid.UUID | None:
             .limit(50)
             .with_for_update(skip_locked=True)
         ).all()
-        run = next((r for r in rows if run_compute(r) == compute), None)
+        run = next((r for r in rows if mine(r)), None)
         if run is None:
             return None
+        if compute and run_compute(run) is None:  # an unpinned run lands here: remember where it runs
+            run.spec = {**run.spec, "compute": compute, "auto_compute": True}
         if run.kind not in SUPPORTED:
             transition(db, run, RunStatus.failed, f"the worker can't run {run.kind.value} runs yet")
             return None
@@ -202,10 +213,11 @@ def _fmt_metrics(row: dict) -> str:
 
 
 class Runner:
-    def __init__(self, provider: Provider, settings: WorkerSettings, sleep=time.sleep):
+    def __init__(self, provider: Provider, settings: WorkerSettings, sleep=time.sleep, name: str = "default"):
         self.p = provider
         self.s = settings
         self.sleep = sleep
+        self.name = name  # this machine in the pool ("default" or a compute target)
 
     def execute(self, run_id: uuid.UUID) -> RunStatus:
         with SessionLocal() as db:
@@ -600,10 +612,34 @@ class Runner:
         with SessionLocal() as db:
             run = db.get(Run, rid)
             if run.status in (RunStatus.provisioning, RunStatus.running):
+                if platform and pid is None and self._move(db, run, msg):
+                    return RunStatus.queued
                 if platform:
                     run.result = {**(run.result or {}), "platform_failure": True}
                 transition(db, run, RunStatus.failed, msg)
             return run.status
+
+    def _move(self, db, run: Run, msg: str) -> bool:
+        """Training never started because this machine failed: queue the run again for another machine."""
+        from .pool import MAX_MOVES
+
+        spec = dict(run.spec or {})
+        if (spec.get("compute") and not spec.get("auto_compute")) or int(spec.get("moves") or 0) >= MAX_MOVES:
+            return False  # pinned to this machine, or it already moved enough
+        spec.pop("compute", None)
+        spec.pop("auto_compute", None)
+        spec["avoid"] = sorted({*(spec.get("avoid") or []), self.name})
+        spec["moves"] = int(spec.get("moves") or 0) + 1
+        run.spec = spec
+        run.gpu_pid = None
+        log(
+            db,
+            run,
+            f"machine {self.name} failed before training started ({msg[:200]}); queued for another machine",
+            "warning",
+        )
+        transition(db, run, RunStatus.queued)
+        return True
 
     def _forget_pid_if_gone(self, rid: uuid.UUID, pid: int) -> None:
         """Keep gpu_pid while the process may still run (the reaper finishes the job), clear it once gone."""

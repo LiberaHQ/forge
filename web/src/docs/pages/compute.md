@@ -5,11 +5,24 @@ The default machine is the one in `.env` (`FORGE_GPU_SSH_HOST`). Add more:
 
 ```bash
 forge compute add big --ssh root@203.0.113.7:2222 --gpu "RTX 4090 24GB" --hourly-usd 0.40
-uv run python -m forge_worker --compute big          # one worker per machine
-forge project settings --compute big                 # this project's runs go there
 ```
 
-Or per run: `--set compute=big`. Follow-up evals run on the machine that trained the checkpoint. `forge compute list` shows each machine and whether its worker is online.
+That's all: the main worker (`uv run python -m forge_worker`) starts a worker for every machine you add within a minute, restarts it if it stops, and stops it when you remove the machine. Run with `--no-pool` to start compute workers yourself (`--compute big`).
+
+## Auto switching
+
+All machines work as one pool:
+
+- **Runs go to any healthy machine.** A run that doesn't name a machine is taken by whichever machine is free first, so two machines run two jobs at once.
+- **A machine that's down takes nothing.** Each worker checks its machine every 30 seconds (SSH plus `nvidia-smi`) and only takes jobs while it answers.
+- **Failed setup moves the run.** If a machine fails before training starts (SSH refused, setup broke), the run goes back in the queue for another machine instead of failing, up to two times. A failure after training started is refunded instead (see [Credits](/docs/credits)).
+- **Serving follows a healthy machine.** Serving runs on one machine. If that machine stops answering, serving moves to another healthy one (preferring an idle one) and reloads your deployments there. While a machine serves, it leaves new jobs to idle machines.
+
+To keep a project or a run on one machine, pin it: `forge project settings --compute big`, or `--set compute=big` per run. Pinned runs wait for that machine. Follow-up evals run on the machine that trained the checkpoint.
+
+The **Organization** page shows each machine: up or down, the GPU it found, and whether it's serving or which run it's on. `forge compute list` shows the same.
+
+> **Note**: run the worker in one place only. Two forge installs pointed at the same GPU machine stop each other's jobs.
 
 ## What the worker does on a machine
 
@@ -18,6 +31,6 @@ Or per run: `--set compute=big`. Follow-up evals run on the machine that trained
 - Stops a job's process when you cancel it, even if the worker restarted in between.
 - Enforces `FORGE_GPU_MAX_RUNTIME_MIN` and `FORGE_GPU_MAX_COST_USD` per run.
 
-Only the default worker serves models, hosts harnesses, scores live traffic and advances workflows.
+Hosted harnesses, live-traffic scoring, workflows and the USDC deposit watcher run in the main worker only.
 
 > **Warning**: forge doesn't rent or stop machines for you. Stop rented GPUs when you're done.

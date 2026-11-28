@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -84,7 +85,8 @@ TERMINAL = {RunStatus.succeeded, RunStatus.failed, RunStatus.cancelled}
 # Which status a run may move to next. Anything may be cancelled or fail until it's finished.
 TRANSITIONS: dict[RunStatus, set[RunStatus]] = {
     RunStatus.queued: {RunStatus.provisioning, RunStatus.cancelled, RunStatus.failed},
-    RunStatus.provisioning: {RunStatus.running, RunStatus.cancelled, RunStatus.failed},
+    # back to queued: its machine failed before training started, another machine takes it (worker pool)
+    RunStatus.provisioning: {RunStatus.running, RunStatus.cancelled, RunStatus.failed, RunStatus.queued},
     RunStatus.running: {RunStatus.succeeded, RunStatus.cancelled, RunStatus.failed},
 }
 
@@ -322,6 +324,8 @@ class ServingNode(Base):
     # What the user asked for (the console's Start/Stop) and what the worker is doing about it.
     desired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     message: Mapped[str | None] = mapped_column(Text)
+    # Which GPU machine serves (MachineStatus.name); the default worker moves it to a healthy one.
+    machine: Mapped[str | None] = mapped_column(String(100))
     # Who started serving pays for its uptime (credits); billed_at is how far it has been charged.
     started_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -495,6 +499,19 @@ class ComputeTarget(Base):
     max_cost_usd: Mapped[float] = mapped_column(Float, default=5.0)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # its worker's last pass
     created_at: Mapped[datetime] = _created()
+
+
+class MachineStatus(Base):
+    """What each worker last saw of its GPU machine ("default" is the .env one, others are compute targets).
+    Workers only take jobs while their machine answers; the default worker picks a healthy machine to serve on."""
+
+    __tablename__ = "machine_status"
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    healthy: Mapped[bool] = mapped_column(Boolean, default=False)
+    gpu: Mapped[str] = mapped_column(String(200), default="")
+    message: Mapped[str | None] = mapped_column(Text)
+    busy_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)  # the job it's running now
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last probe (worker alive)
 
 
 class AccessRequest(Base):
