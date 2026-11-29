@@ -42,6 +42,17 @@ def build_dataset(spec: GRPOSpec, env_entry):
     if spec.max_train_examples and spec.max_train_examples > 0:
         ds = ds.select(range(min(spec.max_train_examples, len(ds))))
     env = env_entry.make()
+    if len(ds):  # try the first row now, so a dataset that doesn't fit the environment fails with a clear reason
+        first = dict(ds[0])
+        try:
+            env.reset(first)
+        except (KeyError, TypeError, ValueError) as e:
+            fields = ", ".join(sorted(first)) or "none"
+            raise SystemExit(
+                f"the environment can't read this dataset's rows ({e.__class__.__name__}: {e}). "
+                f"Rows have the fields: {fields}. GRPO needs a dataset of tasks this environment understands, "
+                f"like the ones you evaluate it on."
+            ) from e
 
     def to_prompt(row):
         task = dict(row)

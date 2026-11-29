@@ -10,6 +10,7 @@ import { Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/componen
 import { api, del, getCreds, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { DropZone } from "@/components/DropZone";
+import { pickCode } from "@/lib/match";
 import { PageHeader } from "./pages";
 
 function msg(e: unknown) {
@@ -212,12 +213,10 @@ function NewWorkflow({ pid, onDone }: { pid: string; onDone: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
-  const comps = versions?.[0]?.components ?? {};
-  const ready = (datasets ?? []).filter((d) => d.status === "ready");
+  const pick = pickCode(versions?.[0]?.components, datasets);
   const ctx: WfCtx = {
-    train: ready.find((d) => d.kind === "train")?.name ?? "my-train-data",
-    tasks: ready.find((d) => d.kind === "eval")?.name ?? "my-eval-tasks",
-    agent: comps.agents?.[0] ?? "my-agent", env: comps.environments?.[0] ?? "my-env", grader: comps.graders?.[0] ?? "my-grader",
+    train: pick.train || "my-train-data", tasks: pick.tasks || "my-eval-tasks",
+    agent: pick.agent || "my-agent", env: pick.env || "my-env", grader: pick.grader || "my-grader",
     model: "Qwen/Qwen3-0.6B", project: (projects ?? []).find((p) => p.id === pid)?.name ?? "my",
   };
   const value = text ?? WF_TEMPLATES[0].yaml(ctx);

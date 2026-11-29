@@ -6,6 +6,7 @@ import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { DropZone } from "@/components/DropZone";
+import { pickCode } from "@/lib/match";
 import MetricChart from "./MetricChart";
 import { DeploymentVersions } from "./more";
 
@@ -499,8 +500,9 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
   const v = versions && versions.length ? (f.version === "latest" ? versions[0] : versions.find((x) => String(x.version) === f.version)) : undefined;
   const names = (k: string) => v?.components?.[k] ?? [];
   const run = f.run || trained[0]?.id || "";
-  const ds = f.dataset || (datasets ?? []).find((d) => d.kind === "eval" && d.status === "ready")?.name || "";
-  const pick = (k: "agent" | "env" | "grader", kind: string) => f[k] || names(kind)[0] || "";
+  const best = pickCode(v?.components, datasets);
+  const ds = f.dataset || best.tasks || (datasets ?? []).find((d) => d.status === "ready")?.name || "";
+  const pick = (k: "agent" | "env" | "grader", kind: string) => f[k] || best[k] || names(kind)[0] || "";
 
   if (versions && versions.length === 0) {
     return (
@@ -639,9 +641,11 @@ function GrpoFields({ projectId, onSpec }: { projectId: string; onSpec: (s: Reco
   const [f, setF] = useState({ model: "Qwen/Qwen3-0.6B", dataset: "", version: "latest", env: "", grader: "", steps: "50", gens: "4", lr: "0.00001", secrets: [] as string[] });
   const v = versions && versions.length ? (f.version === "latest" ? versions[0] : versions.find((x) => String(x.version) === f.version)) : undefined;
   const names = (k: string) => v?.components?.[k] ?? [];
-  const ds = f.dataset || (datasets ?? []).find((d) => d.status === "ready")?.name || "";
-  const env = f.env || names("environments")[0] || "";
-  const grader = f.grader || names("graders")[0] || "";
+  const best = pickCode(v?.components, datasets);
+  const env = f.env || best.env;
+  const grader = f.grader || (f.env ? (names("graders").includes(f.env) ? f.env : names("graders")[0] ?? "") : best.grader);
+  const ds = f.dataset || (f.env ? pickCode({ ...v?.components, environments: [env] }, datasets).train : best.train)
+    || (datasets ?? []).find((d) => d.status === "ready")?.name || "";
 
   useEffect(() => {
     if (!v || !ds || !env || !grader || !f.model.trim()) { onSpec(null); return; }
