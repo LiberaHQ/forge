@@ -31,9 +31,10 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
   const { data: all, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
   const runs = all ? all.filter((r) => kinds.includes(r.kind)) : null;
   const isEval = kinds.includes("eval");
+  const canTrain = kinds.includes("sft");  // the New run form makes training runs only
   // eval and regrade ("grade") runs share the Evals page
   const [showNew, setShowNew] = useState(false);
-  const [kind, setKind] = useState<Run["kind"]>(kinds[0]);
+  const [kind, setKind] = useState<Run["kind"]>("sft");
   const [spec, setSpec] = useState(JSON.stringify(EXAMPLE_SPEC, null, 2));
   const [formError, setFormError] = useState<string | null>(null);
   const [est, setEst] = useState<Estimate | null>(null);
@@ -72,9 +73,9 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
       <Card title={title} actions={
         <div className="flex items-center gap-4 text-sm">
           {isEval && <Link href={`/compare?project=${projectId}`} className="hover:underline">Compare evals</Link>}
-          {!isEval && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : "New run"}</Button>}
+          {canTrain && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : "New run"}</Button>}
         </div>}>
-        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Run one with forge eval run." : "No training runs yet."}</Empty> : (
+        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Run one with forge eval run." : canTrain ? "No training runs yet." : "No pipeline runs yet. Start one with forge pipelines run."}</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
               <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th><th /></tr>
@@ -111,7 +112,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           </table>
         )}
       </Card>
-      {showNew && <Card title="New training run">
+      {showNew && canTrain && <Card title="New training run">
         <form onSubmit={create} className="space-y-3">
           <p className="text-sm text-zinc-500">
             The run is queued; the worker (uv run python -m forge_worker) starts it on your GPU machine.
