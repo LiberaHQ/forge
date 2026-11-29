@@ -7,13 +7,15 @@ Turn it on with `FORGE_CREDITS_ENABLED=true`. Everyone pays, owners and admins i
 
 | What | Price | Setting |
 |---|---|---|
-| Training run (sft, grpo, distill, opsd, decision) | GPU cost × markup, charged as it runs | `FORGE_CREDIT_MARKUP` (2.0), `FORGE_CREDIT_KINDS` |
-| Starting a run | needs at least this much credit | `FORGE_CREDIT_MIN_START_USD` (1.00) |
+| Training runs (sft, grpo, distill, opsd, decision), evals and promotions | GPU cost × markup, counted live while it runs, at least $0.05 a run once it starts | `FORGE_CREDIT_MARKUP` (2.0), `FORGE_CREDIT_MIN_RUN_USD` (0.05), `FORGE_CREDIT_KINDS` |
+| Starting any of those | needs at least this much credit | `FORGE_CREDIT_MIN_START_USD` (1.00) |
 | New deployment | one-time fee | `FORGE_CREDIT_DEPLOY_USD` (0.50) |
 | Requests to a deployment or router | per million tokens, prompt + completion | `FORGE_CREDIT_PER_MTOK_USD` (1.00) |
 | Serving machine | per hour it's up, paid by whoever started it | `FORGE_CREDIT_SERVING_HOUR_USD` (1.00) |
 
-GPU cost is the run's time × the machine's hourly price (`FORGE_GPU_HOURLY_USD`, or the compute target's price). Evals aren't charged unless you add `eval` to `FORGE_CREDIT_KINDS`.
+GPU cost is the run's time × the machine's hourly price (`FORGE_GPU_HOURLY_USD`, or the compute target's price). Everything that uses a GPU is charged to a person: runs to whoever started them, runs a workflow starts to the workflow's owner, the eval that follows a training run to that run's owner. Grade, judge and pipeline runs don't use a GPU and aren't charged.
+
+The **History** on the Credits page updates every few seconds: a run in progress shows its cost so far with a "running, still counting" marker, today's requests and serving keep adding up, and finished runs show how they ended (succeeded, failed, cancelled).
 
 What happens at $0:
 

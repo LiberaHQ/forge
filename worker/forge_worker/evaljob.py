@@ -322,7 +322,10 @@ class EvalJob:
                     reported = done
                 if self.s.hourly_usd:
                     run.cost_estimate_usd = round(minutes / 60 * self.s.hourly_usd, 4)
-                    db.commit()
+                from forge_api.credits import meter_training
+
+                meter_training(db, run)  # the person's balance and history show the eval's cost as it runs
+                db.commit()
                 if run.status == RunStatus.cancelled:
                     proc.kill()
                     log(db, run, "stopped the eval after cancel")

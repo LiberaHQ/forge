@@ -63,7 +63,9 @@ class Settings(BaseSettings):
     credit_markup: float = 2.0  # charge = GPU cost estimate x this
     credit_min_start_usd: float = 1.0  # balance needed to start a run
     credit_min_purchase_usd: float = 1.0  # smaller deposits are recorded but not credited
-    credit_kinds: str = "sft,grpo,distill,opsd,decision"  # run kinds that use credit (add eval to charge evals)
+    # run kinds that use credit: everything that runs on a GPU (grade, judge and pipeline runs don't)
+    credit_kinds: str = "sft,grpo,distill,opsd,decision,eval,promote"
+    credit_min_run_usd: float = 0.05  # least a GPU run costs once it has started (setup, loading the model)
     credit_exempt_admins: bool = False  # true: owners/admins of the main org are never charged
     credit_deploy_usd: float = 0.50  # one-time charge for creating a deployment
     credit_per_mtok_usd: float = 1.00  # inference through the gateway, per million tokens (prompt + completion)

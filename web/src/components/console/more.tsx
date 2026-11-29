@@ -943,9 +943,9 @@ interface Dep { id: string; tx_hash: string; from: string; usdc: number; status:
 interface CreditInfo {
   enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_deposit_usd: number;
   charged_kinds: string[]; wallets: string[]; deposits: Dep[];
-  prices: { training: string; deploy_usd: number; per_mtok_usd: number; serving_hour_usd: number };
+  prices: { training: string; min_run_usd: number; deploy_usd: number; per_mtok_usd: number; serving_hour_usd: number };
   usdc: { enabled: boolean; network: string; network_name: string; chain_id: number; token: string; deposit_address: string | null; confirmations: number; explorer: string };
-  entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; created_at: string }[];
+  entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; status: string | null; live: boolean; created_at: string }[];
 }
 
 type Eth = { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> };
@@ -967,7 +967,7 @@ async function switchChain(c: CreditInfo["usdc"]) {
 const DEP_BADGE: Record<string, string> = { credited: "succeeded", pending: "pending", unmatched: "failed", too_small: "failed" };
 
 export function CreditsPage() {
-  const { data, reload } = useApi<CreditInfo>("/v1/credits", 10000);
+  const { data, reload } = useApi<CreditInfo>("/v1/credits", 5000);
   const [amount, setAmount] = useState("20");
   const [tx, setTx] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -1020,7 +1020,7 @@ export function CreditsPage() {
             {data.enabled && (
               <table className="mt-4 w-full text-sm">
                 <tbody className="divide-y divide-zinc-100">
-                  <tr><td className="py-1.5 text-zinc-500">Training run</td><td className="text-right">{data.prices.training}<div className="text-xs text-zinc-400">${data.min_start_usd.toFixed(2)} needed to start</div></td></tr>
+                  <tr><td className="py-1.5 text-zinc-500">Training, evals, promotions</td><td className="text-right">{data.prices.training}<div className="text-xs text-zinc-400">at least ${data.prices.min_run_usd.toFixed(2)} a run · ${data.min_start_usd.toFixed(2)} needed to start</div></td></tr>
                   <tr><td className="py-1.5 text-zinc-500">New deployment</td><td className="text-right">${data.prices.deploy_usd.toFixed(2)} once</td></tr>
                   <tr><td className="py-1.5 text-zinc-500">Requests</td><td className="text-right">${data.prices.per_mtok_usd.toFixed(2)} / 1M tokens</td></tr>
                   <tr><td className="py-1.5 text-zinc-500">Serving machine</td><td className="text-right">${data.prices.serving_hour_usd.toFixed(2)} / hour<div className="text-xs text-zinc-400">paid by whoever starts it</div></td></tr>
@@ -1100,10 +1100,19 @@ export function CreditsPage() {
             <table className="w-full text-sm">
               <tbody className="divide-y divide-zinc-100">
                 {data.entries.map((e) => (
-                  <tr key={e.id}>
+                  <tr key={e.id} className={e.live ? "bg-amber-50/60 dark:bg-amber-500/5" : ""}>
                     <td className="py-2 text-zinc-500">{ago(e.created_at)}</td>
                     <td>{e.kind}</td>
                     <td>{e.run_id ? <Link className="text-ember-500 hover:underline" href={`/runs/${e.run_id}`}>{e.note}</Link> : e.note}</td>
+                    <td className="whitespace-nowrap">
+                      {e.live ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+                          <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" /></span>
+                          {e.status === "running" || e.status === "provisioning" ? "running, still counting" : "today, still counting"}
+                        </span>
+                      ) : e.status ? <Badge status={e.status} /> : null}
+                    </td>
                     <td className={`text-right font-mono ${e.usd < 0 ? "text-red-600" : "text-green-700"}`}>{e.usd < 0 ? "-" : "+"}${Math.abs(e.usd).toFixed(2)}</td>
                   </tr>
                 ))}

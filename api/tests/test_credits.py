@@ -69,6 +69,7 @@ def chain(monkeypatch):
     for k, v in {
         "credits_enabled": True,
         "credit_exempt_admins": True,
+        "credit_min_run_usd": 0.0,
         "credit_markup": 2.0,
         "credit_min_start_usd": 1.0,
         "credit_min_purchase_usd": 1.0,
@@ -283,3 +284,72 @@ def test_estimate_block_refund_and_alerts(client, make_user, chain, tmp_path, mo
     assert any(a[0] == "credit_low" and a[1] == "cus@example.com" for a in sent)
     banner = client.get("/v1/credits", headers=h).json()
     assert banner["low_usd"] == 2.0 and banner["balance_usd"] < 2.0 and banner["alerts"] == ["webhook"]
+
+
+def test_every_gpu_run_is_charged_and_history_is_live(client, make_user, chain, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from forge_api import credits
+    from forge_api.models import RunKind, RunStatus
+    from forge_api.services import transition
+
+    s = get_settings()
+    monkeypatch.setattr(s, "credit_min_run_usd", 0.05)
+    monkeypatch.setattr(s, "gpu_hourly_usd", 3.6)  # $0.001 a second
+    admin, h = _customer(client, make_user)
+    uid = client.get("/v1/me", headers=h).json()["user_id"]
+    pid = client.post("/v1/projects", json={"name": "gpu"}, headers=h).json()["id"]
+    client.post("/v1/org/credits/grant", json={"user_id": uid, "usd": 5}, headers=admin)
+    assert {"eval", "promote"} <= credits.kinds() and "grade" not in credits.kinds()
+
+    now = datetime.now(UTC)
+    with db.SessionLocal() as ses:
+        # an eval in progress: its live row shows in the history as it runs
+        ev = Run(
+            project_id=pid,
+            kind=RunKind.eval,
+            spec={"model": "m"},
+            user_id=uid,
+            status=RunStatus.running,
+            started_at=now - timedelta(seconds=30),
+            cost_estimate_usd=0.2,
+        )
+        # a promotion reports no cost: 100 s on the GPU x $3.60/h = $0.10, x2 = $0.20
+        pr = Run(
+            project_id=pid,
+            kind=RunKind.promote,
+            spec={"model": "m"},
+            user_id=uid,
+            status=RunStatus.running,
+            started_at=now - timedelta(seconds=100),
+        )
+        # a short eval costs the minimum
+        tiny = Run(
+            project_id=pid,
+            kind=RunKind.eval,
+            spec={"model": "m"},
+            user_id=uid,
+            status=RunStatus.running,
+            started_at=now,
+            cost_estimate_usd=0.0001,
+        )
+        ses.add_all([ev, pr, tiny])
+        ses.flush()
+        credits.meter_training(ses, ev)
+        ses.commit()
+        ev_id, pr_id, tiny_id = ev.id, pr.id, tiny.id
+
+    hist = client.get("/v1/credits", headers=h).json()["entries"]
+    live = next(e for e in hist if e["run_id"] == str(ev_id))
+    assert live["kind"] == "eval" and live["live"] is True and live["status"] == "running" and live["usd"] == -0.4
+
+    with db.SessionLocal() as ses:
+        for rid in (ev_id, pr_id, tiny_id):
+            transition(ses, ses.get(Run, rid), RunStatus.succeeded)
+            ses.commit()
+    hist = client.get("/v1/credits", headers=h).json()["entries"]
+    charges = {e["run_id"]: e for e in hist if e["kind"] == "charge"}
+    assert charges[str(ev_id)]["usd"] == -0.4 and charges[str(ev_id)]["status"] == "succeeded"
+    assert charges[str(pr_id)]["usd"] == pytest.approx(-0.2, abs=0.011)
+    assert charges[str(tiny_id)]["usd"] == -0.05
+    assert not any(e["live"] for e in hist if e["run_id"] == str(ev_id))

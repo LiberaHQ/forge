@@ -44,9 +44,30 @@ def balance(db: Session, user_id: uuid.UUID) -> int:
     return int(db.scalar(select(func.coalesce(func.sum(CreditEntry.cents), 0)).where(CreditEntry.user_id == user_id)))
 
 
-def cost_cents(run: Run) -> int:
-    """What the run costs in credit so far: its GPU cost estimate x markup, rounded up to a cent."""
-    return math.ceil((run.cost_estimate_usd or 0.0) * get_settings().credit_markup * 100)
+GPU_KINDS = {"sft", "grpo", "distill", "opsd", "decision", "eval", "promote"}
+
+
+def gpu_usd(db: Session | None, run: Run) -> float:
+    """The run's GPU cost so far: the worker's estimate, or (for jobs that don't report one, like promotions)
+    the time since it started x the machine's hourly price."""
+    if run.cost_estimate_usd:
+        return run.cost_estimate_usd
+    if db is None or run.started_at is None or run.kind.value not in GPU_KINDS:
+        return 0.0
+    from .estimate import hourly
+
+    end = run.finished_at or datetime.now(UTC)
+    return max(0.0, (end - run.started_at).total_seconds()) / 3600 * hourly(db, run.spec or {})
+
+
+def cost_cents(run: Run, db: Session | None = None) -> int:
+    """What the run costs in credit so far: GPU cost x markup, rounded up to a cent, and at least
+    FORGE_CREDIT_MIN_RUN_USD once it has started on a GPU."""
+    s = get_settings()
+    cents = math.ceil(gpu_usd(db, run) * s.credit_markup * 100)
+    if run.started_at is not None and run.kind.value in GPU_KINDS:
+        cents = max(cents, math.ceil(s.credit_min_run_usd * 100))
+    return cents
 
 
 def can_start(db: Session, user: User, kind: RunKind) -> tuple[bool, str]:
@@ -61,15 +82,15 @@ def can_start(db: Session, user: User, kind: RunKind) -> tuple[bool, str]:
 
 
 def meter_training(db: Session, run: Run) -> None:
-    """Upsert a live 'training' ledger row reflecting current GPU cost. Called while the run is in progress so the
-    balance shown to the user stays current. No commit here; the caller commits."""
+    """Upsert a live ledger row reflecting the run's current GPU cost (kind "training", or "eval"/"promote").
+    Called while the run is in progress so the balance shown stays current. No commit here; the caller commits."""
     from .models import TERMINAL
 
     if not applies(db, run) or run.status in TERMINAL:
         return
     if db.scalar(select(CreditEntry).where(CreditEntry.run_id == run.id, CreditEntry.kind == "charge")):
         return
-    cents = cost_cents(run)
+    cents = cost_cents(run, db)
     if cents <= 0:
         return
     ref = f"training:{run.id}"
@@ -77,7 +98,7 @@ def meter_training(db: Session, run: Run) -> None:
     if row is None:
         row = CreditEntry(
             user_id=run.user_id,
-            kind="training",
+            kind=run.kind.value if run.kind.value in ("eval", "promote") else "training",
             ref=ref,
             run_id=run.id,
             note=f"{run.kind.value} run {str(run.id)[:8]}",
@@ -98,7 +119,7 @@ def settle(db: Session, run: Run) -> None:
     live = db.scalar(select(CreditEntry).where(CreditEntry.ref == f"training:{run.id}"))
     if live is not None:
         db.delete(live)
-    cents = cost_cents(run)
+    cents = cost_cents(run, db)
     short = f"{run.kind.value} run {str(run.id)[:8]}"
     if cents > 0:
         db.add(
@@ -143,7 +164,7 @@ def over_budget(db: Session, run: Run) -> bool:
     if not applies(db, run):
         return False
     live = db.scalar(select(CreditEntry.cents).where(CreditEntry.ref == f"training:{run.id}")) or 0
-    return cost_cents(run) > balance(db, run.user_id) - live
+    return cost_cents(run, db) > balance(db, run.user_id) - live
 
 
 # --- deployments, inference and serving -----------------------------------------------------------------------------

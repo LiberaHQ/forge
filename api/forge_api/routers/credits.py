@@ -13,6 +13,7 @@ import json
 import re
 import time
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -31,15 +32,37 @@ ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 TX = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
 
-def _entry(e: CreditEntry) -> dict:
+def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = False) -> dict:
+    """status: the run's state for run charges; live: the amount is still growing (a run in progress, the serving
+    machine up today, today's requests)."""
+    today = date.today().isoformat()
+    ref = e.ref or ""
+    live = (
+        ref.startswith("training:")
+        or (ref.startswith("serving:") and ref.endswith(today) and serving_live)
+        or (ref.startswith("inference:") and ref.endswith(today))
+    )
     return {
         "id": e.id,
         "usd": e.cents / 100,
         "kind": e.kind,
         "note": e.note,
         "run_id": str(e.run_id) if e.run_id else None,
+        "status": (run_status or {}).get(e.run_id),
+        "live": live,
+        "updated": e.qty if live and not ref.startswith("training:") else None,
         "created_at": e.created_at,
     }
+
+
+def _entries(db: Session, rows: list[CreditEntry]) -> list[dict]:
+    from ..models import Run, ServingNode
+
+    ids = {e.run_id for e in rows if e.run_id}
+    statuses = {r.id: r.status.value for r in db.scalars(select(Run).where(Run.id.in_(ids)))} if ids else {}
+    node = db.get(ServingNode, "default")
+    serving = bool(node and node.desired and node.healthy)
+    return [_entry(e, statuses, serving) for e in rows]
 
 
 def _dep(d: Deposit) -> dict:
@@ -77,6 +100,7 @@ def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)
         "charged_kinds": sorted(k.strip() for k in s.credit_kinds.split(",") if k.strip()),
         "prices": {
             "training": f"GPU cost x {s.credit_markup:g}",
+            "min_run_usd": s.credit_min_run_usd,
             "deploy_usd": s.credit_deploy_usd,
             "per_mtok_usd": s.credit_per_mtok_usd,
             "serving_hour_usd": s.credit_serving_hour_usd,
@@ -93,7 +117,7 @@ def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)
         },
         "wallets": [w.address for w in wallets],
         "deposits": [_dep(d) for d in deps],
-        "entries": [_entry(e) for e in rows],
+        "entries": _entries(db, list(rows)),
     }
 
 
