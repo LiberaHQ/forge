@@ -15,7 +15,7 @@ from .evaljob import EvalFailed, clean_env, safe_extract, secret_env
 
 def run_check(wf, step: dict, params: dict, timeout: float = 120) -> dict:
     spec = step.get("spec") or {}
-    bundle = spec.get("bundle", "")
+    bundle = spec.get("bundle") or "version:latest"  # no bundle: the project's latest pushed code
     if bundle.startswith("version:"):
         from sqlalchemy import select
 

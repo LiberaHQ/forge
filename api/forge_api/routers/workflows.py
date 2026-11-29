@@ -23,8 +23,22 @@ router = APIRouter(prefix="/v1", tags=["workflows"])
 
 
 class WorkflowIn(BaseModel):
-    spec: dict[str, Any]
+    spec: dict[str, Any] | None = None
+    yaml: str | None = None  # the same workflow as YAML text (the console's editor sends this)
     name: str | None = None
+
+    def parsed(self) -> dict[str, Any]:
+        if self.spec is not None:
+            return self.spec
+        import yaml as _yaml
+
+        try:
+            data = _yaml.safe_load(self.yaml or "")
+        except _yaml.YAMLError as e:
+            raise HTTPException(422, f"that isn't valid YAML: {str(e).splitlines()[0]}") from e
+        if not isinstance(data, dict):
+            raise HTTPException(422, "a workflow is a mapping with name and steps")
+        return data
 
 
 class WorkflowOut(BaseModel):
@@ -71,7 +85,7 @@ def create_workflow(
 ):
     project_for(db, user, project_id)
     try:
-        wf = engine.start(db, project_id, body.spec, body.name, user_id=user.id)
+        wf = engine.start(db, project_id, body.parsed(), body.name, user_id=user.id)
         engine.advance(db)  # queue the first step right away
     except engine.WorkflowError as e:
         raise HTTPException(422, str(e)) from e
@@ -81,11 +95,12 @@ def create_workflow(
 
 @router.post("/projects/{project_id}/workflows/validate")
 def validate_workflow(project_id: uuid.UUID, body: WorkflowIn, user: User = Depends(current_user)) -> dict:
+    spec = body.parsed()
     try:
-        engine.validate(body.spec)
+        engine.validate(spec)
     except engine.WorkflowError as e:
         raise HTTPException(422, str(e)) from e
-    return {"ok": True, "steps": [s["name"] for s in body.spec["steps"]]}
+    return {"ok": True, "steps": [s["name"] for s in spec["steps"]]}
 
 
 @router.get("/projects/{project_id}/workflows", response_model=list[WorkflowOut])

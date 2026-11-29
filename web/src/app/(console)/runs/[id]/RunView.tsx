@@ -10,6 +10,7 @@ import { api, del, evalResult, post, TRAINING_KINDS, type Checkpoint, type Run, 
 import { ContinueTraining, RunTags } from "@/components/console/more";
 import { useApi } from "@/lib/hooks";
 import { EvalSection } from "@/components/RunSections";
+import { QueueNote, type QueueInfo } from "@/components/console/ProjectSections";
 
 const ACTIVE = new Set(["queued", "provisioning", "running"]);
 
@@ -18,6 +19,7 @@ export default function RunView() {
   const router = useRouter();
   const { data: run, error, reload } = useApi<Run>(`/v1/runs/${id}`, 5000);
   const { data: checkpoints } = useApi<Checkpoint[]>(`/v1/runs/${id}/checkpoints`, 10000);
+  const { data: queue } = useApi<QueueInfo>(run?.status === "queued" ? `/v1/projects/${run.project_id}/queue` : null, 5000);
   const { data: siblings } = useApi<Run[]>(run ? `/v1/projects/${run.project_id}/runs` : null);
   const events = useEvents(id, run ? ACTIVE.has(run.status) : true);
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -55,6 +57,7 @@ export default function RunView() {
             <h1 className="text-[28px] font-semibold tracking-tight">{name}</h1>
             <span className="font-mono text-[15px] text-zinc-500">{prefix}_{run.id.replace(/-/g, "").slice(0, 12)}</span>
             <Badge status={run.status} />
+            {run.status === "queued" && <QueueNote q={queue} id={run.id} />}
           </div>
           {tags.length > 0 && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 text-[15px] text-zinc-500">

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
 import { api, del, getCreds, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { DropZone } from "@/components/DropZone";
 import { PageHeader } from "./pages";
 
 function msg(e: unknown) {
@@ -63,16 +64,6 @@ export function ContinueTraining({ run }: { run: Run }) {
 // --- workflows ------------------------------------------------------------------------------
 
 const MARK: Record<string, string> = { succeeded: "✓", failed: "✗", running: "…", waiting: "?" };
-const EXAMPLE = `{
-  "name": "story-release",
-  "steps": [
-    {"name": "train", "type": "sft", "spec": {"model": "Qwen/Qwen3-0.6B", "dataset": "wp", "max_steps": 50}},
-    {"name": "ok", "type": "approval", "message": "Training done. Promote and deploy?"},
-    {"name": "promote", "type": "promote", "checkpoint_id": "{{steps.train.checkpoint_id}}"},
-    {"name": "deploy", "type": "deploy", "deployment": "story-model-v3", "checkpoint_id": "{{steps.train.checkpoint_id}}"}
-  ]
-}`;
-
 export function WorkflowsPage() {
   const pid = useParams<{ id: string }>().id;
   const { data, error, reload } = useApi<Workflow[]>(`/v1/projects/${pid}/workflows`, 5000);
@@ -154,24 +145,110 @@ function WorkflowDetail({ w, onChange }: { w: Workflow; onChange: () => void }) 
   );
 }
 
+interface WfTemplate { label: string; yaml: (c: WfCtx) => string }
+interface WfCtx { train: string; tasks: string; agent: string; env: string; grader: string; model: string; project: string }
+
+const WF_TEMPLATES: WfTemplate[] = [
+  {
+    label: "Train, evaluate, ask me, then deploy",
+    yaml: (c) => `name: train-and-ship
+steps:
+  - name: train
+    type: sft
+    spec: {model: ${c.model}, dataset: ${c.train}, max_steps: 100}
+  - name: eval
+    type: eval
+    spec: {agent: ${c.agent}, env: ${c.env}, grader: ${c.grader}, dataset: ${c.tasks},
+           checkpoint_id: "{{steps.train.checkpoint_id}}"}
+    gate: {metric: mean_score, min: 0.8}        # stop here unless the score is at least 0.8
+  - name: ship-it
+    type: approval
+    message: "Eval passed. Deploy the new model?"
+  - name: promote
+    type: promote
+    checkpoint_id: "{{steps.train.checkpoint_id}}"
+  - name: deploy
+    type: deploy
+    deployment: ${c.project}-model                # an existing name gets a new version, no downtime
+    checkpoint_id: "{{steps.train.checkpoint_id}}"
+`,
+  },
+  {
+    label: "Does training beat the base model?",
+    yaml: (c) => `name: beat-the-base
+steps:
+  - name: baseline
+    type: eval
+    spec: {agent: ${c.agent}, env: ${c.env}, grader: ${c.grader}, dataset: ${c.tasks}, model: ${c.model}}
+  - name: train
+    type: sft
+    spec: {model: ${c.model}, dataset: ${c.train}, max_steps: 100}
+  - name: trained
+    type: eval
+    spec: {agent: ${c.agent}, env: ${c.env}, grader: ${c.grader}, dataset: ${c.tasks},
+           checkpoint_id: "{{steps.train.checkpoint_id}}"}
+`,
+  },
+  {
+    label: "Reinforcement learning with my grader (GRPO), then evaluate",
+    yaml: (c) => `name: grpo-then-eval
+steps:
+  - name: grpo
+    type: grpo
+    spec: {model: ${c.model}, dataset: ${c.train}, env: ${c.env}, grader: ${c.grader}, max_steps: 50}
+  - name: eval
+    type: eval
+    spec: {agent: ${c.agent}, env: ${c.env}, grader: ${c.grader}, dataset: ${c.tasks},
+           checkpoint_id: "{{steps.grpo.checkpoint_id}}"}
+`,
+  },
+  { label: "Blank", yaml: () => "name: my-workflow\nsteps:\n  - name: train\n    type: sft\n    spec: {model: Qwen/Qwen3-0.6B, dataset: my-data, max_steps: 50}\n" },
+];
+
 function NewWorkflow({ pid, onDone }: { pid: string; onDone: () => void }) {
-  const [text, setText] = useState(EXAMPLE);
+  const { data: versions } = useApi<Version[]>(`/v1/projects/${pid}/versions`);
+  const { data: datasets } = useApi<{ name: string; kind: string; status: string }[]>(`/v1/projects/${pid}/datasets`);
+  const { data: projects } = useApi<{ id: string; name: string }[]>("/v1/projects");
+  const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  async function start() {
+  const [ok, setOk] = useState<string | null>(null);
+  const comps = versions?.[0]?.components ?? {};
+  const ready = (datasets ?? []).filter((d) => d.status === "ready");
+  const ctx: WfCtx = {
+    train: ready.find((d) => d.kind === "train")?.name ?? "my-train-data",
+    tasks: ready.find((d) => d.kind === "eval")?.name ?? "my-eval-tasks",
+    agent: comps.agents?.[0] ?? "my-agent", env: comps.environments?.[0] ?? "my-env", grader: comps.graders?.[0] ?? "my-grader",
+    model: "Qwen/Qwen3-0.6B", project: (projects ?? []).find((p) => p.id === pid)?.name ?? "my",
+  };
+  const value = text ?? WF_TEMPLATES[0].yaml(ctx);
+
+  async function call(path: string) {
+    setErr(null); setOk(null);
     try {
-      const spec = JSON.parse(text);
-      await post(`/v1/projects/${pid}/workflows`, { spec });
-      onDone();
+      const r = await post<{ steps?: string[] }>(`/v1/projects/${pid}/workflows${path}`, { yaml: value });
+      if (path) setOk(`Looks good: ${(r.steps ?? []).join(" → ")}`); else onDone();
     } catch (e) { setErr(msg(e)); }
   }
   return (
     <Card title="New workflow">
-      <p className="mb-3 text-sm text-zinc-500">
-        JSON here, or YAML with <code>forge workflow run file.yaml</code>. Steps that run your code (eval, GRPO, pipelines) need
-        {" "}<code>&quot;bundle&quot;: &quot;version:latest&quot;</code> in their spec (push code with <code>forge project push</code>), or start them from the CLI.
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-zinc-500">Start from</span>
+        <select className={`${inputCls} w-96!`} defaultValue="0" onChange={(e) => { setText(WF_TEMPLATES[Number(e.target.value)].yaml(ctx)); setOk(null); setErr(null); }}>
+          {WF_TEMPLATES.map((t, i) => <option key={t.label} value={i}>{t.label}</option>)}
+        </select>
+      </div>
+      <p className="mb-2 text-sm text-zinc-500">
+        Steps run top to bottom. Steps that run your code (eval, GRPO, pipelines) use your latest pushed code
+        {versions?.[0] ? ` (v${versions[0].version})` : ""}; <code>{"{{steps.train.checkpoint_id}}"}</code> passes one step&apos;s result to the next.
+        {versions && versions.length === 0 && <span className="text-amber-700"> Push code on the Code page before using eval or GRPO steps.</span>}
+        {" "}<Link href="/docs/workflows" className="text-ember-500 hover:underline">All step types</Link>
       </p>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14} className={`${inputCls} font-mono text-xs`} />
-      <div className="mt-3 flex gap-2"><Button onClick={start}>Start</Button></div>
+      <textarea value={value} onChange={(e) => { setText(e.target.value); setOk(null); }} rows={18} spellCheck={false} className={`${inputCls} font-mono text-xs`} />
+      <div className="mt-3 flex items-center gap-2">
+        <Button variant="ghost" onClick={() => call("/validate")}>Check</Button>
+        <Button onClick={() => call("")}>Start</Button>
+        {ok && <span className="text-sm text-green-700">{ok}</span>}
+      </div>
       <ErrorNote error={err} />
     </Card>
   );
@@ -247,16 +324,52 @@ export function CollectionsPage() {
 
 interface Version { version: number; sha256: string; message: string; components: Record<string, string[]>; created_by: string; created_at: string }
 
+function PushCode({ pid, onDone }: { pid: string; onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  async function push(e: React.FormEvent) {
+    e.preventDefault();
+    if (!file) return;
+    setBusy(true); setErr(null); setOk(null);
+    try {
+      const v = await api<{ version: number; components: Record<string, string[]>; skipped: string[] }>(
+        `/v1/projects/${pid}/versions/upload?message=${encodeURIComponent(message)}`,
+        { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+      const parts = Object.entries(v.components).map(([k, n]) => `${n.length} ${k}`).join(", ");
+      setOk(`Saved as v${v.version}${parts ? `: ${parts}` : ""}` + (v.skipped.length ? `. Left out (over 20 MB): ${v.skipped.join(", ")}` : ""));
+      setFile(null); setMessage(""); onDone();
+    } catch (x) { setErr(msg(x)); } finally { setBusy(false); }
+  }
+  return (
+    <Card title="Push code">
+      <form onSubmit={push} className="space-y-3">
+        <DropZone accept=".zip,.tgz,.tar.gz,application/zip,application/gzip" file={file} onFile={setFile}
+          hint="a .zip (or .tar.gz) of the folder that holds forge.yaml, up to 50 MB" />
+        <div className="flex gap-2">
+          <input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What changed? (optional)" className={`${inputCls} max-w-md!`} />
+          <Button type="submit" disabled={!file || busy}>{busy ? "Pushing…" : "Push"}</Button>
+        </div>
+        {ok && <p className="text-sm text-green-700">{ok}</p>}
+        <ErrorNote error={err} />
+      </form>
+    </Card>
+  );
+}
+
 export function CodePage() {
   const pid = useParams<{ id: string }>().id;
-  const { data, error } = useApi<Version[]>(`/v1/projects/${pid}/versions`);
+  const { data, error, reload } = useApi<Version[]>(`/v1/projects/${pid}/versions`);
   const [open, setOpen] = useState<number | null>(null);
   return (
     <>
-      <PageHeader title="Code" sub="Versions of your project code (agents, environments, graders, pipelines). Push with forge project push." />
+      <PageHeader title="Code" sub="Versions of your project code (agents, environments, graders, pipelines). Push here, or with forge project push." />
       <ErrorNote error={error} />
+      <div className="mb-6"><PushCode pid={pid} onDone={reload} /></div>
       <Card title="Versions">
-        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No versions yet. Run forge project push in the folder with forge.yaml.</Empty> : (
+        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No versions yet. Upload a zip above, or run forge project push in the folder with forge.yaml.</Empty> : (
           <div className="divide-y divide-zinc-100">
             {data.map((v) => (
               <div key={v.version} className="py-3 text-sm">

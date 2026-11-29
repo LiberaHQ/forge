@@ -54,6 +54,9 @@ class ScoreOut(BaseModel):
     explanation: str
     seconds: float
     annotations: dict | None = None
+    human_score: float | None = None
+    human_note: str | None = None
+    rated_by: str | None = None
 
 
 @router.get("/runs/{run_id}/scores", response_model=list[ScoreOut])
@@ -72,9 +75,59 @@ def scores(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = 
             explanation=r.explanation,
             seconds=r.seconds,
             annotations=r.annotations,
+            human_score=r.human_score,
+            human_note=r.human_note,
+            rated_by=r.rated_by,
         )
         for r in sorted(rows, key=natural)
     ]
+
+
+class RatingIn(BaseModel):
+    score: float | None = Field(default=None, ge=0, le=1)  # None clears your rating
+    note: str = Field(default="", max_length=2000)
+
+
+@router.put("/runs/{run_id}/scores/{task_id}/rating", response_model=ScoreOut)
+def rate(
+    run_id: uuid.UUID, task_id: str, body: RatingIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Your own score for one answer, kept next to the grader's."""
+    from datetime import UTC, datetime
+
+    run_for(db, user, run_id)
+    row = db.scalar(select(EvalScore).where(EvalScore.run_id == run_id, EvalScore.task_id == task_id))
+    if row is None:
+        raise HTTPException(404, "no such task in this eval")
+    row.human_score = body.score
+    row.human_note = (body.note or None) if body.score is not None else None
+    row.rated_by = user.email if body.score is not None else None
+    row.rated_at = datetime.now(UTC) if body.score is not None else None
+    db.commit()
+    return ScoreOut(
+        task_id=row.task_id,
+        score=row.score,
+        error=row.error,
+        explanation=row.explanation,
+        seconds=row.seconds,
+        annotations=row.annotations,
+        human_score=row.human_score,
+        human_note=row.human_note,
+        rated_by=row.rated_by,
+    )
+
+
+@router.get("/runs/{run_id}/agreement")
+def agreement(run_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """How well the grader matches people on the answers someone rated: pass/fail agreement (both at or above 0.5,
+    or both below) and the mean gap between the two scores."""
+    run_for(db, user, run_id)
+    rated = [r for r in db.scalars(select(EvalScore).where(EvalScore.run_id == run_id)) if r.human_score is not None]
+    if not rated:
+        return {"rated": 0, "agree": None, "mean_gap": None}
+    agree = sum((r.score >= 0.5) == (r.human_score >= 0.5) for r in rated) / len(rated)
+    gap = sum(abs(r.score - r.human_score) for r in rated) / len(rated)
+    return {"rated": len(rated), "agree": round(agree, 3), "mean_gap": round(gap, 3)}
 
 
 def _jsonl(key: str) -> list[dict]:

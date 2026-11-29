@@ -3,12 +3,18 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Card, Empty } from "@/components/ui";
-import { api, evalResult, type Run, type Score, type Span, type Trace } from "@/lib/api";
+import { api, evalResult, put, type Run, type Score, type Span, type Trace } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 
 export function EvalSection({ run }: { run: Run }) {
   const done = run.status === "succeeded";
-  const { data: scores } = useApi<Score[]>(done ? `/v1/runs/${run.id}/scores` : null);
+  const { data: scores, reload: reloadScores } = useApi<Score[]>(done ? `/v1/runs/${run.id}/scores` : null);
+  const { data: agree, reload: reloadAgree } = useApi<{ rated: number; agree: number | null; mean_gap: number | null }>(
+    done && run.kind === "eval" ? `/v1/runs/${run.id}/agreement` : null);
+  async function rate(taskId: string, score: number | null) {
+    await put(`/v1/runs/${run.id}/scores/${encodeURIComponent(taskId)}/rating`, { score });
+    reloadScores(); reloadAgree();
+  }
   const [failedOnly, setFailedOnly] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   if (run.kind === "judge") return <JudgeSection run={run} scores={scores} />;
@@ -44,6 +50,11 @@ export function EvalSection({ run }: { run: Run }) {
       )}
       <Card title="Scores" actions={
         <div className="flex items-center gap-4 text-sm">
+          {agree && agree.rated > 0 && (
+            <span className="text-zinc-500" title="Pass (0.5 or more) or fail, compared on the answers you rated">
+              You and the grader agree on <b className="text-zinc-900 dark:text-zinc-100">{Math.round((agree.agree ?? 0) * 100)}%</b> of {agree.rated} rated · average gap {agree.mean_gap?.toFixed(2)}
+            </span>
+          )}
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={failedOnly} onChange={(e) => setFailedOnly(e.target.checked)} />
             Failed only
@@ -54,7 +65,7 @@ export function EvalSection({ run }: { run: Run }) {
         {!done ? <Empty>Scores appear when the eval finishes.</Empty> : shown.length === 0 ? <Empty>Nothing to show.</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
-              <tr><th className="pb-2">Task</th><th>Score</th><th>Why</th><th className="text-right">Time</th></tr>
+              <tr><th className="pb-2">Task</th><th>Score</th><th>Why</th>{run.kind === "eval" && <th title="Your own rating, kept next to the grader's">You</th>}<th className="text-right">Time</th></tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {shown.map((s) => (
@@ -66,6 +77,17 @@ export function EvalSection({ run }: { run: Run }) {
                     {(s.error ?? s.explanation).split("\n")[0]}
                     {open === s.task_id && <TraceView runId={run.id} taskId={s.task_id} />}
                   </td>
+                  {run.kind === "eval" && (
+                    <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()} title={s.rated_by ? `rated by ${s.rated_by}` : "Rate this answer"}>
+                      {[[1, "👍", "good answer"], [0, "👎", "bad answer"]].map(([v, icon, label]) => (
+                        <button key={String(v)} aria-label={String(label)} onClick={() => rate(s.task_id, s.human_score === v ? null : (v as number))}
+                          className={`mr-1 rounded-md px-1.5 py-0.5 text-sm transition ${s.human_score === v ? "bg-ember-100 dark:bg-ember-500/20" : "opacity-40 hover:opacity-100"}`}>
+                          {icon}
+                        </button>
+                      ))}
+                      {s.human_score != null && Math.abs(s.human_score - s.score) >= 0.5 && <span className="text-xs text-amber-700" title="the grader scored it differently">≠</span>}
+                    </td>
+                  )}
                   <td className="text-right text-zinc-500">{s.seconds.toFixed(1)}s</td>
                 </tr>
               ))}

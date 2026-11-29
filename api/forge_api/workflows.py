@@ -53,6 +53,7 @@ from .models import (
 RUN_STEPS = {"sft", "grpo", "distill", "eval", "grade", "pipeline", "opsd", "decision"}
 OTHER_STEPS = {"promote", "deploy", "approval", "gate", "check"}
 STEP_TYPES = RUN_STEPS | OTHER_STEPS
+CODE_STEPS = {"eval", "grpo", "pipeline"}  # without spec.bundle they use the project's latest pushed code
 REF = re.compile(r"\{\{\s*steps\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_.]+)\s*\}\}")
 
 
@@ -89,8 +90,8 @@ def validate(spec: dict) -> dict:
             raise WorkflowError(f"step '{name}': gate must be a mapping")
         if typ == "gate" and not st.get("step"):
             raise WorkflowError(f"step '{name}': a gate step needs 'step' (whose result it checks)")
-        if typ == "check" and not (st.get("check") and (st.get("spec") or {}).get("bundle")):
-            raise WorkflowError(f"step '{name}': a check step needs 'check' (from forge.yaml) and spec.bundle")
+        if typ == "check" and not st.get("check"):
+            raise WorkflowError(f"step '{name}': a check step needs 'check' (a name from forge.yaml)")
         seen.add(name)
     for key, hooks in (spec.get("hooks") or {}).items():
         if key not in ("on_start", "on_success", "on_failure", "on_finish", "on_step"):
@@ -215,6 +216,9 @@ def _set(db: Session, wf: Workflow, step: str, **values: Any) -> None:
 def _start_run(db: Session, wf: Workflow, st: dict) -> Run:
     typ = st["type"]
     spec = resolve(st["spec"], wf.state)
+    if typ in CODE_STEPS and not spec.get("bundle"):  # steps that run your code use the latest pushed version
+        spec["bundle"] = "version:latest"
+        spec.setdefault("project_file", "forge.yaml")
     if str(spec.get("bundle", "")).startswith("version:"):  # pushed code: "version:latest" or "version:3"
         from .models import ProjectVersion
 

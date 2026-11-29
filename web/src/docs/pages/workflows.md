@@ -24,6 +24,10 @@ forge workflow run workflow.yaml -f
 forge workflow approve <id>
 ```
 
+Or in the console: **Workflows → New workflow** opens a YAML editor with ready-made starting points (train, evaluate, ask me, deploy; does training beat the base model; GRPO then evaluate), filled in with your datasets and code. **Check** validates it, **Start** runs it. Each workflow shows its steps live; approval steps wait for **Approve** or **Reject** there.
+
+Steps that run your code (eval, GRPO, pipelines, checks) use the project's latest pushed code when their spec has no `bundle`; pin one with `bundle: version:3`. From the CLI, `forge workflow run` uploads the folder you run it in instead.
+
 ## Steps
 
 | Type | What it does |

@@ -5,9 +5,10 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -182,6 +183,48 @@ def push_version(
     db.add(v)
     db.commit()
     return _ver_out(v)
+
+
+@router.post("/projects/{project_id}/versions/upload", status_code=201)
+async def upload_version(
+    project_id: uuid.UUID, request: Request, message: str = "", user: User = Depends(current_user)
+):
+    """Push code from the browser: the body is a .zip or .tar.gz of the folder holding forge.yaml."""
+    from starlette.concurrency import run_in_threadpool
+
+    from ..code_upload import MAX_UPLOAD
+
+    data = await request.body()
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "the archive is larger than 50 MB: upload code, not data")
+    return await run_in_threadpool(_record_upload, project_id, data, message, user)
+
+
+def _record_upload(project_id: uuid.UUID, data: bytes, message: str, user: User) -> dict:
+    import tempfile
+
+    from ..code_upload import CodeUploadError, bundle_archive
+    from ..db import SessionLocal
+    from .evals import bundle_key
+
+    with SessionLocal() as db:
+        user = db.merge(user)
+        project_for(db, user, project_id)
+        try:
+            blob, sha, comps, skipped = bundle_archive(data)
+        except CodeUploadError as e:
+            raise HTTPException(422, str(e)) from e
+        key = bundle_key(project_id, sha)
+        st = get_storage()
+        if not st.exists(key):
+            with tempfile.NamedTemporaryFile(suffix=".tgz") as f:
+                f.write(blob)
+                f.flush()
+                st.put_file(key, Path(f.name))
+        out = push_version(
+            project_id, VersionIn(bundle=key, sha256=sha, message=message[:500], components=comps), user, db
+        )
+        return {**out, "skipped": skipped}
 
 
 @router.get("/projects/{project_id}/versions")

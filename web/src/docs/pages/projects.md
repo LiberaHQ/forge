@@ -28,6 +28,8 @@ forge project pull 3 --dest ./v3
 
 A version is a snapshot of the folder holding `forge.yaml`; the console's **Code** page shows which runs used it.
 
+You can also push from the browser: zip the folder that holds `forge.yaml` and drop it on the **Code** page (up to 50 MB). It's bundled exactly like `forge project push`, so the same files give the same version. Datasets upload the same way on the **Datasets** page: drop a `.jsonl` file.
+
 ## Collections and tags
 
 ```bash

@@ -64,6 +64,8 @@ On the platform the model is served on the GPU and your code runs in a separate 
 
 ## After it runs
 
+On the eval's page, rate answers yourself with 👍 / 👎 next to the grader's score. The Scores card then shows how often you and the grader agree (both pass at 0.5 or more, or both fail) and the average gap, and marks answers where you disagree with ≠: a quick way to check a grader before you trust it, or before you use it as a GRPO reward. API: `PUT /v1/runs/{id}/scores/{task}/rating` with `{"score": 0..1, "note"}`, `GET /v1/runs/{id}/agreement`.
+
 - `forge eval resume <eval>` reruns only the tasks that errored.
 - `forge grade run --grader G --run <eval>` rescores saved traces without calling the model.
 - `forge judge run --judge J --run <eval>` labels them ([judges](/docs/judges)).

@@ -30,6 +30,10 @@ All methods train a LoRA adapter on an open base model (`--model Qwen/Qwen3-0.6B
 
 Add `--eval-dataset` with `--harness` (or `--agent/--env/--grader`) and the final checkpoint is evaluated as soon as training finishes.
 
+## Waiting in the queue
+
+Runs wait for a free GPU machine. A queued run shows its place and an estimated start, like "2nd in line · about 6 min", in the run list and on its page. The estimate uses how long your recent runs of each kind took and how far along the running ones are; it says "waiting for a GPU machine to come up" when none is answering. API: `GET /v1/projects/{id}/queue`.
+
 ## Limits
 
 Each run stops if it passes `FORGE_GPU_MAX_RUNTIME_MIN` or its cost estimate passes `FORGE_GPU_MAX_COST_USD`. A [monthly budget](/docs/billing) stops new runs once reached. Checkpoints are saved every 25 steps, so a stopped GPU resumes where it left off.

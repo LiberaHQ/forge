@@ -8,6 +8,8 @@ forge train run --method grpo --model Qwen/Qwen3-0.6B --train-dataset math --har
   --set num_generations=4 max_completion_length=256 max_steps=50
 ```
 
+Or in the console: **Training → New run → GRPO** lets you pick the base model, the prompts dataset, the code version, the grader (the reward) and the environment from your pushed code, plus steps, answers per prompt and learning rate.
+
 ## Loss variants
 
 | Setting | Effect |

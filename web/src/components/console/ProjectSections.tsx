@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { DropZone } from "@/components/DropZone";
 import MetricChart from "./MetricChart";
 import { DeploymentVersions } from "./more";
 
@@ -30,6 +31,8 @@ interface Estimate {
 export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Run["kind"][]; title: string }) {
   const { data: all, error, reload } = useApi<Run[]>(`/v1/projects/${projectId}/runs`, 5000);
   const runs = all ? all.filter((r) => kinds.includes(r.kind)) : null;
+  const anyQueued = (runs ?? []).some((r) => r.status === "queued");
+  const { data: queue } = useApi<QueueInfo>(anyQueued ? `/v1/projects/${projectId}/queue` : null, 5000);
   const isEval = kinds.includes("eval");
   const canTrain = kinds.includes("sft");  // the New run form makes training runs only
   // eval and regrade ("grade") runs share the Evals page
@@ -38,25 +41,32 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
   const [spec, setSpec] = useState(JSON.stringify(EXAMPLE_SPEC, null, 2));
   const [formError, setFormError] = useState<string | null>(null);
   const [est, setEst] = useState<Estimate | null>(null);
+  const [grpoSpec, setGrpoSpec] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
     if (!showNew) return;
     const t = setTimeout(async () => {
       try {
-        setEst(await post<Estimate>(`/v1/projects/${projectId}/runs/estimate`, { kind, spec: JSON.parse(spec) }));
+        const body = kind === "grpo" ? grpoSpec : JSON.parse(spec);
+        setEst(body ? await post<Estimate>(`/v1/projects/${projectId}/runs/estimate`, { kind, spec: body }) : null);
       } catch { setEst(null); }
     }, 500);
     return () => clearTimeout(t);
-  }, [showNew, kind, spec, projectId]);
+  }, [showNew, kind, spec, grpoSpec, projectId]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(spec);
-    } catch {
-      setFormError("The spec isn't valid JSON.");
-      return;
+    if (kind === "grpo") {
+      if (!grpoSpec) { setFormError("Pick a dataset, environment and grader first."); return; }
+      parsed = grpoSpec;
+    } else {
+      try {
+        parsed = JSON.parse(spec);
+      } catch {
+        setFormError("The spec isn't valid JSON.");
+        return;
+      }
     }
     try {
       await post(`/v1/projects/${projectId}/runs`, { kind, spec: parsed });
@@ -90,7 +100,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
                   <td className="text-zinc-600 dark:text-zinc-400">
                     {r.spec.checkpoint_id ? `ckpt ${String(r.spec.checkpoint_id).slice(0, 8)}` : String(r.spec.model ?? "—")}
                   </td>
-                  <td><Badge status={r.status} /></td>
+                  <td><Badge status={r.status} />{r.status === "queued" && <QueueNote q={queue} id={r.id} />}</td>
                   {isEval && <td className="font-mono">{evalResult(r)?.mean_score.toFixed(3) ?? "—"}</td>}
                   <td>{duration(r.started_at, r.finished_at)}</td>
                   <td className="text-zinc-500">{ago(r.created_at)}</td>
@@ -120,11 +130,12 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           </p>
           <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as Run["kind"])}>
             <option value="sft">SFT (supervised fine-tuning)</option>
-            <option value="grpo">GRPO (reinforcement learning, needs env, grader and bundle in the spec)</option>
+            <option value="grpo">GRPO (reinforcement learning: your grader&apos;s score is the reward)</option>
             <option value="distill">Distill (needs teacher: base_url, model, api_key_secret in the spec)</option>
           </select>
+          {kind === "grpo" ? <GrpoFields projectId={projectId} onSpec={setGrpoSpec} /> : (
           <textarea className={`${inputCls} h-64 font-mono text-xs`} value={spec}
-            onChange={(e) => setSpec(e.target.value)} spellCheck={false} />
+            onChange={(e) => setSpec(e.target.value)} spellCheck={false} />)}
           {est?.estimate && (
             <div className={`rounded-lg border px-3 py-2 text-sm ${est.blocked ? "border-red-200 bg-red-50 text-red-800" : "border-zinc-200 bg-zinc-50 text-zinc-700"}`}>
               Estimated: <b>{est.estimate.steps} steps</b>, about <b>{Math.max(1, Math.round(est.estimate.seconds / 60))} min</b> of GPU
@@ -246,9 +257,8 @@ export function Datasets({ projectId }: { projectId: string }) {
               <option value="eval">eval</option>
             </select>
           </div>
-          <input type="file" accept=".jsonl,.json,application/x-ndjson" required
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block text-sm file:mr-3 file:rounded-md file:border-0 file:bg-zinc-200 file:px-3 file:py-1.5 file:text-sm dark:file:bg-zinc-800" />
+          <DropZone accept=".jsonl,.json,application/x-ndjson" file={file} hint=".jsonl: one JSON object per line"
+            onFile={(f) => { setFile(f); if (f && !name.trim()) setName(f.name.replace(/\.(jsonl|json)$/i, "").replace(/[^a-zA-Z0-9_-]+/g, "-")); }} />
           <ErrorNote error={formError} />
           <Button type="submit" disabled={!!busy || !file}>{busy ?? "Upload"}</Button>
         </form>
@@ -596,5 +606,96 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
         <Button type="submit" disabled={busy || !ds || (f.target === "run" ? !run : !f.model.trim())}>{busy ? "Queuing…" : "Run eval"}</Button>
       </form>
     </Card>
+  );
+}
+
+export interface QueueInfo { machines_up: number; running: number; runs: Record<string, { position: number; ahead: number; wait_seconds: number | null }> }
+
+function waitText(sec: number): string {
+  if (sec < 45) return "starting now";
+  const m = Math.round(sec / 60);
+  return m < 60 ? `about ${m} min` : `about ${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+const ORD = (n: number) => `${n}${["th", "st", "nd", "rd"][((n % 100) - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th"}`;
+
+/** "2nd in line · about 6 min" under a queued run's status. */
+export function QueueNote({ q, id }: { q: QueueInfo | null; id: string }) {
+  const me = q?.runs[id];
+  if (!q || !me) return null;
+  return (
+    <div className="mt-0.5 text-xs text-zinc-500">
+      {q.machines_up === 0 ? "waiting for a GPU machine to come up"
+        : <>{ORD(me.position)} in line · {me.wait_seconds === null ? "no estimate" : waitText(me.wait_seconds)}</>}
+    </div>
+  );
+}
+
+/** GRPO from pushed code: the grader's score is the reward. */
+function GrpoFields({ projectId, onSpec }: { projectId: string; onSpec: (s: Record<string, unknown> | null) => void }) {
+  const { data: versions } = useApi<CodeVersion[]>(`/v1/projects/${projectId}/versions`);
+  const { data: datasets } = useApi<Dataset[]>(`/v1/projects/${projectId}/datasets`);
+  const { data: secrets } = useApi<Secret[]>(`/v1/projects/${projectId}/secrets`);
+  const [f, setF] = useState({ model: "Qwen/Qwen3-0.6B", dataset: "", version: "latest", env: "", grader: "", steps: "50", gens: "4", lr: "0.00001", secrets: [] as string[] });
+  const v = versions && versions.length ? (f.version === "latest" ? versions[0] : versions.find((x) => String(x.version) === f.version)) : undefined;
+  const names = (k: string) => v?.components?.[k] ?? [];
+  const ds = f.dataset || (datasets ?? []).find((d) => d.status === "ready")?.name || "";
+  const env = f.env || names("environments")[0] || "";
+  const grader = f.grader || names("graders")[0] || "";
+
+  useEffect(() => {
+    if (!v || !ds || !env || !grader || !f.model.trim()) { onSpec(null); return; }
+    onSpec({
+      model: f.model.trim(), dataset: ds, env, grader, bundle: `version:${f.version}`,
+      max_steps: Number(f.steps) || 50, num_generations: Number(f.gens) || 4, learning_rate: Number(f.lr) || 1e-5,
+      secrets: f.secrets,
+    });
+  }, [v, ds, env, grader, f, onSpec]);
+
+  if (versions && versions.length === 0) {
+    return <p className="rounded-lg bg-zinc-50 p-3 text-sm text-zinc-600 dark:bg-zinc-800/50">GRPO rewards the model with your grader&apos;s score, so it needs your code. Push it first: on the <Link href={`/projects/${projectId}/code`} className="text-ember-500 hover:underline">Code</Link> page, or with forge project push.</p>;
+  }
+  const set = (k: keyof typeof f, val: string | string[]) => setF((x) => ({ ...x, [k]: val }));
+  const label = "space-y-1 text-sm";
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <label className={label}><span className="font-medium">Base model</span>
+        <input className={inputCls} value={f.model} onChange={(e) => set("model", e.target.value)} /></label>
+      <label className={label}><span className="font-medium">Prompts</span> <span className="text-xs text-zinc-500">a dataset of tasks</span>
+        <select className={inputCls} value={ds} onChange={(e) => set("dataset", e.target.value)}>
+          {(datasets ?? []).filter((d) => d.status === "ready").map((d) => <option key={d.id} value={d.name}>{d.name} ({d.kind}, {d.row_count ?? "?"} rows)</option>)}
+        </select></label>
+      <label className={label}><span className="font-medium">Code version</span>
+        <select className={inputCls} value={f.version} onChange={(e) => setF((x) => ({ ...x, version: e.target.value, env: "", grader: "" }))}>
+          <option value="latest">latest{versions?.[0] ? ` (v${versions[0].version})` : ""}</option>
+          {(versions ?? []).map((x) => <option key={x.version} value={String(x.version)}>v{x.version}{x.message ? ` · ${x.message.slice(0, 50)}` : ""}</option>)}
+        </select></label>
+      <label className={label}><span className="font-medium">Reward</span> <span className="text-xs text-zinc-500">the grader that scores each answer</span>
+        <select className={inputCls} value={grader} onChange={(e) => set("grader", e.target.value)}>
+          {names("graders").map((n) => <option key={n}>{n}</option>)}
+        </select></label>
+      <label className={label}><span className="font-medium">Environment</span> <span className="text-xs text-zinc-500">how tasks are given</span>
+        <select className={inputCls} value={env} onChange={(e) => set("env", e.target.value)}>
+          {names("environments").map((n) => <option key={n}>{n}</option>)}
+        </select></label>
+      <div className="grid grid-cols-3 gap-2">
+        <label className={label}><span className="font-medium">Steps</span><input type="number" min={1} className={inputCls} value={f.steps} onChange={(e) => set("steps", e.target.value)} /></label>
+        <label className={label}><span className="font-medium" title="answers per prompt, compared with each other">Answers</span><input type="number" min={2} className={inputCls} value={f.gens} onChange={(e) => set("gens", e.target.value)} /></label>
+        <label className={label}><span className="font-medium">Learning rate</span><input className={inputCls} value={f.lr} onChange={(e) => set("lr", e.target.value)} /></label>
+      </div>
+      {(secrets ?? []).length > 0 && (
+        <div className="text-sm md:col-span-2"><span className="font-medium">Secrets your code may read</span>
+          <div className="mt-1 flex flex-wrap gap-3">
+            {(secrets ?? []).map((sc) => (
+              <label key={sc.key} className="flex items-center gap-1.5">
+                <input type="checkbox" checked={f.secrets.includes(sc.key)}
+                  onChange={(e) => set("secrets", e.target.checked ? [...f.secrets, sc.key] : f.secrets.filter((n) => n !== sc.key))} />
+                <span className="font-mono text-xs">{sc.key}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

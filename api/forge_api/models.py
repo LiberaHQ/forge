@@ -219,6 +219,11 @@ class EvalScore(Base):
     explanation: Mapped[str] = mapped_column(Text, default="")
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
     annotations: Mapped[dict | None] = mapped_column(JSON)  # from a judge run
+    # A person's own rating of the answer (0..1), to check whether the grader agrees with people.
+    human_score: Mapped[float | None] = mapped_column(Float)
+    human_note: Mapped[str | None] = mapped_column(Text)
+    rated_by: Mapped[str | None] = mapped_column(String(320))
+    rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Checkpoint(Base):

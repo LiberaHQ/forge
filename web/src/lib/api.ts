@@ -29,6 +29,7 @@ export function evalResult(r: Run): EvalResult | null {
 export interface Score {
   task_id: string; score: number; error: string | null; explanation: string; seconds: number;
   annotations?: Record<string, unknown> | null;
+  human_score?: number | null; human_note?: string | null; rated_by?: string | null;
 }
 export interface ToolCall { id?: string; function: { name: string; arguments: string } }
 export interface TraceMessage { role: string; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }

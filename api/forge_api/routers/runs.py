@@ -68,6 +68,7 @@ def estimate_run(
 @router.post("/projects/{project_id}/runs", response_model=RunOut, status_code=201)
 def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project_for(db, user, project_id)
+    use_code_version(db, project_id, body.spec)  # bundle "version:latest" (console forms) -> the pushed code
     if body.kind == RunKind.distill:
         t = body.spec.get("teacher") or {}
         if not (body.spec.get("model") and body.spec.get("dataset") and t.get("base_url") and t.get("model")):
@@ -256,6 +257,20 @@ def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) 
         spec.setdefault("model", source.spec.get("model"))
     if not spec.get("model"):
         raise HTTPException(422, "give spec.model (a base model) or spec.checkpoint_id")
+
+
+@router.get("/projects/{project_id}/queue")
+def queue(project_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """This project's queued runs: place in the shared queue and the estimated wait. The queue is shared by every
+    project, so runs ahead of yours are counted but not shown."""
+    from ..queue import positions
+
+    project_for(db, user, project_id)
+    q = positions(db)
+    mine = {
+        str(r) for r in db.scalars(select(Run.id).where(Run.project_id == project_id, Run.status == RunStatus.queued))
+    }
+    return {**q, "runs": {k: v for k, v in q["runs"].items() if k in mine}}
 
 
 @router.get("/projects/{project_id}/runs", response_model=list[RunOut])
