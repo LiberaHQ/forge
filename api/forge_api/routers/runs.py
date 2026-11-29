@@ -177,8 +177,52 @@ def check_training_spec(db: Session, user: User, project_id: uuid.UUID, spec: di
         raise HTTPException(422, "lr_scheduler must be cosine, linear, constant or inverse_sqrt")
 
 
+def use_code_version(db: Session, project_id: uuid.UUID, spec: dict) -> None:
+    """spec.bundle "version:latest" or "version:3": the code pushed with forge project push (what the console's
+    New eval form sends). Checks the agent, env and grader names against that version."""
+    from ..models import ProjectVersion
+
+    if not str(spec.get("bundle", "")).startswith("version:"):
+        return
+    want = spec["bundle"].split(":", 1)[1]
+    q = select(ProjectVersion).where(ProjectVersion.project_id == project_id)
+    if want == "latest":
+        q = q.order_by(ProjectVersion.version.desc())
+    elif want.isdigit():
+        q = q.where(ProjectVersion.version == int(want))
+    else:
+        raise HTTPException(422, "bundle must be version:latest or version:<number>")
+    v = db.scalars(q).first()
+    if v is None:
+        raise HTTPException(422, f"no pushed code version {want}: push your code first (forge project push)")
+    comps = v.components or {}
+    for kind, key in (("agents", "agent"), ("environments", "env"), ("graders", "grader"), ("harnesses", "harness")):
+        name = spec.get(key)
+        if name and name not in (comps.get(kind) or []):
+            have = ", ".join(comps.get(kind) or []) or "none"
+            raise HTTPException(422, f"code version {v.version} has no {key} '{name}' (it has: {have})")
+    spec["bundle"] = v.bundle
+    spec["code_version"] = v.version
+    spec.setdefault("project_file", "forge.yaml")
+
+
 def check_eval_spec(db: Session, user: User, project_id: uuid.UUID, spec: dict) -> None:
-    """Fills spec.model from the checkpoint's run when only a checkpoint is given."""
+    """Fills spec.model from the checkpoint's run when only a checkpoint is given, spec.checkpoint_id from
+    spec.run_id (that training run's final stored checkpoint), and spec.bundle from a pushed code version."""
+    use_code_version(db, project_id, spec)
+    if spec.get("run_id") and not spec.get("checkpoint_id"):
+        try:
+            src = run_for(db, user, uuid.UUID(str(spec["run_id"])))
+        except ValueError as e:
+            raise HTTPException(422, "run_id is not a run id") from e
+        last = db.scalars(
+            select(Checkpoint)
+            .where(Checkpoint.run_id == src.id, Checkpoint.r2_prefix.startswith("runs/"))
+            .order_by(Checkpoint.step.desc())
+        ).first()
+        if last is None:
+            raise HTTPException(422, f"run {str(src.id)[:8]} has no finished checkpoint yet")
+        spec["checkpoint_id"] = str(last.id)
     sets = spec.get("sets") or [{}]
     if not isinstance(sets, list) or not all(isinstance(s, dict) for s in sets):
         raise HTTPException(422, "sets must be a list of {name, agent, env, grader, dataset, ...}")

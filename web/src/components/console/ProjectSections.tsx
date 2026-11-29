@@ -73,9 +73,9 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
       <Card title={title} actions={
         <div className="flex items-center gap-4 text-sm">
           {isEval && <Link href={`/compare?project=${projectId}`} className="hover:underline">Compare evals</Link>}
-          {canTrain && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : "New run"}</Button>}
+          {(canTrain || isEval) && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : isEval ? "New eval" : "New run"}</Button>}
         </div>}>
-        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Run one with forge eval run." : canTrain ? "No training runs yet." : "No pipeline runs yet. Start one with forge pipelines run."}</Empty> : (
+        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Start one with New eval." : canTrain ? "No training runs yet." : "No pipeline runs yet. Start one with forge pipelines run."}</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
               <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th><th /></tr>
@@ -112,6 +112,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           </table>
         )}
       </Card>
+      {showNew && isEval && <NewEval projectId={projectId} runs={all ?? []} onDone={() => { setShowNew(false); reload(); }} />}
       {showNew && canTrain && <Card title="New training run">
         <form onSubmit={create} className="space-y-3">
           <p className="text-sm text-zinc-500">
@@ -464,5 +465,136 @@ function DeploymentMetrics({ id }: { id: string }) {
           series={[{ name: "p50", color: "#d9541e", points: pts("p50_ms") }, { name: "p95", color: "#2a5fd8", points: pts("p95_ms") }]} />
       )}
     </div>
+  );
+}
+
+interface CodeVersion { version: number; message: string; components: Record<string, string[]>; created_at: string }
+
+const TRAINED: Run["kind"][] = ["sft", "grpo", "distill", "opsd", "decision"];
+
+/** Start an eval from pushed code: pick what to test, the tasks, and the agent / environment / grader by name. */
+function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; onDone: () => void }) {
+  const { data: versions } = useApi<CodeVersion[]>(`/v1/projects/${projectId}/versions`);
+  const { data: datasets } = useApi<Dataset[]>(`/v1/projects/${projectId}/datasets`);
+  const { data: secrets } = useApi<Secret[]>(`/v1/projects/${projectId}/secrets`);
+  const trained = runs.filter((r) => TRAINED.includes(r.kind) && r.status === "succeeded");
+  const [f, setF] = useState({
+    version: "latest", target: "run", run: "", model: "Qwen/Qwen3-0.6B", dataset: "", agent: "", env: "", grader: "",
+    limit: "", samples: "1", secrets: [] as string[],
+  });
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f, v: string | string[]) => setF((x) => ({ ...x, [k]: v }));
+
+  const v = versions && versions.length ? (f.version === "latest" ? versions[0] : versions.find((x) => String(x.version) === f.version)) : undefined;
+  const names = (k: string) => v?.components?.[k] ?? [];
+  const run = f.run || trained[0]?.id || "";
+  const ds = f.dataset || (datasets ?? []).find((d) => d.kind === "eval" && d.status === "ready")?.name || "";
+  const pick = (k: "agent" | "env" | "grader", kind: string) => f[k] || names(kind)[0] || "";
+
+  if (versions && versions.length === 0) {
+    return (
+      <Card title="New eval">
+        <p className="text-sm text-zinc-600">
+          Evals score answers with your own code (an agent, an environment and a grader). Push it first from the folder
+          with forge.yaml: <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs dark:bg-zinc-800">forge project push -m &quot;first version&quot;</code>,
+          then come back here. See the <Link href="/docs/evals" className="text-ember-500 hover:underline">evals docs</Link>.
+        </p>
+      </Card>
+    );
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr(null);
+    const spec: Record<string, unknown> = {
+      bundle: `version:${f.version}`, dataset: ds,
+      agent: pick("agent", "agents"), env: pick("env", "environments"), grader: pick("grader", "graders"),
+      num_samples: Number(f.samples) || 1, secrets: f.secrets,
+    };
+    if (f.target === "run") spec.run_id = run; else spec.model = f.model.trim();
+    if (f.limit) spec.limit = Number(f.limit);
+    try { await post(`/v1/projects/${projectId}/runs`, { kind: "eval", spec }); onDone(); }
+    catch (x) { setErr(x instanceof Error ? x.message : String(x)); }
+    finally { setBusy(false); }
+  }
+
+  const label = "space-y-1 text-sm";
+  const sel = (k: "agent" | "env" | "grader", kind: string, title: string, hint: string) => (
+    <label className={label}>
+      <span className="font-medium">{title}</span> <span className="text-xs text-zinc-500">{hint}</span>
+      <select className={inputCls} value={pick(k, kind)} onChange={(e) => set(k, e.target.value)}>
+        {names(kind).map((n) => <option key={n}>{n}</option>)}
+      </select>
+    </label>
+  );
+  return (
+    <Card title="New eval">
+      <form onSubmit={submit} className="space-y-4">
+        <p className="text-sm text-zinc-500">The model answers every task in the dataset; your grader scores each answer from 0 to 1.</p>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className={label}>
+            <span className="font-medium">What to test</span>
+            <div className="flex gap-4 text-sm">
+              <label className="flex items-center gap-1.5"><input type="radio" checked={f.target === "run"} onChange={() => set("target", "run")} /> A trained model</label>
+              <label className="flex items-center gap-1.5"><input type="radio" checked={f.target === "model"} onChange={() => set("target", "model")} /> A base model</label>
+            </div>
+            {f.target === "run" ? (
+              trained.length === 0 ? <p className="text-xs text-zinc-500">No finished training runs yet.</p> : (
+                <select className={inputCls} value={run} onChange={(e) => set("run", e.target.value)}>
+                  {trained.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.id.slice(0, 8)} · {r.kind} · {String(r.spec.model ?? "")} · {String(r.spec.dataset ?? "")}
+                    </option>
+                  ))}
+                </select>
+              )
+            ) : <input className={inputCls} value={f.model} onChange={(e) => set("model", e.target.value)} placeholder="Qwen/Qwen3-0.6B" />}
+          </div>
+          <label className={label}>
+            <span className="font-medium">Tasks</span> <span className="text-xs text-zinc-500">an eval dataset</span>
+            <select className={inputCls} value={ds} onChange={(e) => set("dataset", e.target.value)}>
+              {(datasets ?? []).filter((d) => d.status === "ready").map((d) => (
+                <option key={d.id} value={d.name}>{d.name} ({d.kind}, {d.row_count ?? "?"} rows)</option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
+            <span className="font-medium">Code version</span>
+            <select className={inputCls} value={f.version} onChange={(e) => setF((x) => ({ ...x, version: e.target.value, agent: "", env: "", grader: "" }))}>
+              <option value="latest">latest{versions?.[0] ? ` (v${versions[0].version})` : ""}</option>
+              {(versions ?? []).map((x) => <option key={x.version} value={String(x.version)}>v{x.version}{x.message ? ` · ${x.message.slice(0, 50)}` : ""}</option>)}
+            </select>
+          </label>
+          {sel("grader", "graders", "Grader", "how answers are scored")}
+          {sel("env", "environments", "Environment", "how tasks are given")}
+          {sel("agent", "agents", "Agent", "how the model is asked")}
+          <label className={label}>
+            <span className="font-medium">Only the first</span> <span className="text-xs text-zinc-500">tasks (empty = all)</span>
+            <input type="number" min={1} className={inputCls} value={f.limit} onChange={(e) => set("limit", e.target.value)} />
+          </label>
+          <label className={label}>
+            <span className="font-medium">Answers per task</span> <span className="text-xs text-zinc-500">more than 1 reports pass@k</span>
+            <input type="number" min={1} max={64} className={inputCls} value={f.samples} onChange={(e) => set("samples", e.target.value)} />
+          </label>
+        </div>
+        {(secrets ?? []).length > 0 && (
+          <div className="text-sm">
+            <span className="font-medium">Secrets your code may read</span> <span className="text-xs text-zinc-500">e.g. the AI judge&apos;s key</span>
+            <div className="mt-1 flex flex-wrap gap-3">
+              {(secrets ?? []).map((sc) => (
+                <label key={sc.key} className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={f.secrets.includes(sc.key)}
+                    onChange={(e) => set("secrets", e.target.checked ? [...f.secrets, sc.key] : f.secrets.filter((n) => n !== sc.key))} />
+                  <span className="font-mono text-xs">{sc.key}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+        <ErrorNote error={err} />
+        <Button type="submit" disabled={busy || !ds || (f.target === "run" ? !run : !f.model.trim())}>{busy ? "Queuing…" : "Run eval"}</Button>
+      </form>
+    </Card>
   );
 }
