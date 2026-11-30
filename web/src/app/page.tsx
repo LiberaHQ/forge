@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LogoMark } from "@/components/Logo";
+import { LogoMark, X_URL, XIcon, XLink } from "@/components/Logo";
 
 // Marketing homepage. Every number on it comes from real ancore runs on the practice GPU
 // (Qwen3-0.6B on a GTX 1660 Super), so nothing here is a made-up customer or claim.
@@ -86,9 +86,12 @@ function Nav() {
           {links.map(([l, h]) => <a key={h} href={h} className="hover:text-[#1c1b18]">{l}</a>)}
           <Link href="/docs" className="hover:text-[#1c1b18]">Docs</Link>
         </nav>
-        <Link href="/projects" className="rounded-full bg-[#1c1b18] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#3a3833]">
-          Open console
-        </Link>
+        <div className="flex items-center gap-4">
+          <XLink className="text-[#5b5850] hover:text-[#1c1b18]" />
+          <Link href="/projects" className="rounded-full bg-[#1c1b18] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#3a3833]">
+            Open console
+          </Link>
+        </div>
       </div>
     </header>
   );
@@ -315,7 +318,7 @@ function CtaSection() {
 function Footer() {
   return (
     <footer className="border-t border-[#e7e4dc] bg-[#f4f2ec]">
-      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-[1fr_auto_auto]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-[1fr_auto_auto_auto]">
         <div>
           <Logo />
           <p className="mt-3 max-w-xs text-[14px] text-[#7a756a]">Train, evaluate and serve your own open models.</p>
@@ -334,6 +337,14 @@ function Footer() {
             <a href="#train" className="block hover:text-[#1c1b18]">Train</a>
             <a href="#evaluate" className="block hover:text-[#1c1b18]">Evaluate</a>
             <a href="#serve" className="block hover:text-[#1c1b18]">Serve</a>
+          </div>
+        </div>
+        <div className="text-[14px]">
+          <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.2em] text-[#9a958a]">Follow</div>
+          <div className="space-y-2 text-[#5b5850]">
+            <a href={X_URL} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:text-[#1c1b18]">
+              <XIcon size={14} /> @Ancore_si
+            </a>
           </div>
         </div>
       </div>

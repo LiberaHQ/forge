@@ -6,7 +6,7 @@ import { MobileNav, Search, Toc } from "@/docs/client";
 import { allPages } from "@/docs/load";
 import { Markdown, headings } from "@/docs/markdown";
 import { NAV } from "@/docs/nav";
-import { LogoMark } from "@/components/Logo";
+import { LogoMark, XLink } from "@/components/Logo";
 
 type Params = { params: Promise<{ slug?: string[] }> };
 
@@ -58,6 +58,7 @@ async function Doc({ params }: Params) {
           <nav className="hidden items-center gap-5 text-sm text-zinc-600 sm:flex">
             <Link href="/docs/rest-api" className="hover:text-zinc-900">API</Link>
             <Link href="/" className="hover:text-zinc-900">Home</Link>
+            <XLink className="text-zinc-500 hover:text-zinc-900" />
             <Link href="/projects" className="rounded-lg bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700">Console</Link>
           </nav>
         </div>

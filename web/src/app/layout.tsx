@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   applicationName: "ancore",
   keywords: ["fine-tuning", "LoRA", "GRPO", "evals", "open models", "model training", "AI inference", "Qwen", "OpenAI-compatible"],
   openGraph: { type: "website", siteName: "ancore", title: TITLE, description: DESCRIPTION, url: "/" },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
+  twitter: { card: "summary_large_image", site: "@Ancore_si", creator: "@Ancore_si", title: TITLE, description: DESCRIPTION },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
