@@ -169,8 +169,8 @@ function ConsoleMock() {
     <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-xl border border-[#e2ded4] bg-white shadow-[0_1px_0_#e7e4dc,0_20px_50px_-30px_rgba(28,27,24,0.18)]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src="/console-preview.png"
-        alt="ancore console showing a GRPO math training run, step chart, and evaluation table"
+        src="/console-grpo.png"
+        alt="ancore console: a GRPO run of Qwen3-0.6B on math, the grader score by step, and the final eval at 0.767"
         className="block h-auto w-full"
       />
     </div>
