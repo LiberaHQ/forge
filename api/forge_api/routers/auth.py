@@ -173,7 +173,7 @@ def sign_in(db: Session, email: str, name: str, via: str, next_path: str, sso: b
     if user is not None and not user.active:
         return _to_console(error=f"{email}'s account is deactivated")
     if user is None and invite is None and email not in allowed and not sso:
-        return _to_console(error=f"{email or 'This account'} is not allowed to sign in to this forge")
+        return _to_console(error=f"{email or 'This account'} is not allowed to sign in to this ancore")
     if user is None:
         if invite is not None:
             org_id, role = invite.org_id, invite.role
@@ -302,7 +302,7 @@ def oidc_callback(
 
 @router.post("/logout", status_code=204)
 def logout(authorization: str | None = Header(None), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Ends a browser session. Long-lived API keys (forge login) are left alone."""
+    """Ends a browser session. Long-lived API keys (ancore login) are left alone."""
     row = db.scalar(select(ApiKey).where(ApiKey.key_hash == hash_key((authorization or "").removeprefix("Bearer "))))
     if row is not None and row.name.startswith(SESSION_PREFIX):
         row.revoked_at = datetime.now(UTC)

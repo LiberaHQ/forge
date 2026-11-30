@@ -7,6 +7,7 @@ import { api, clearCreds, getCreds, type Me, type Project } from "@/lib/api";
 import { rememberProject, setLocal, useLastProject, useLocal } from "@/lib/project";
 import { useApi } from "@/lib/hooks";
 import { Icons } from "./icons";
+import { LogoMark } from "@/components/Logo";
 
 type NavItem = { label: string; href: (pid: string) => string; icon: keyof typeof Icons; match: RegExp; external?: boolean };
 const NAV: { group: string; items: NavItem[] }[] = [
@@ -75,11 +76,9 @@ export default function Shell({ children }: { children: ReactNode }) {
     <div className="forge-shell flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
       <aside className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-[#25272d] dark:bg-[#16171b] transition-[width] ${collapsed ? "w-[68px]" : "w-60"}`}>
         <div className="flex h-16 items-center justify-between border-b border-zinc-200 px-4">
-          <Link href="/" aria-label="forge home" className="flex items-center gap-2">
-            <svg width="28" height="22" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
-              <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
-            </svg>
-            {!collapsed && <span className="font-serif text-[22px] leading-none">forge</span>}
+          <Link href="/" aria-label="ancore home" className="flex items-center gap-2">
+            <LogoMark size={28} />
+            {!collapsed && <span className="font-serif text-[22px] leading-none">ancore</span>}
           </Link>
           {!collapsed && (
             <button onClick={toggle} title="Collapse sidebar" className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700">

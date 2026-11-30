@@ -1,8 +1,8 @@
 """A tool-using agent task: the model answers questions about a CSV file by running Python in a sandbox.
 
 Shows tools (@tool), a sandbox, task files (blob:<sha256>), a harness, a subagent and an orchestrator.
-    forge blobs upload sales.csv                    # -> blob:…, put it in tasks.jsonl as "file"
-    forge eval run --harness analyst --dataset analyst-tasks --model Qwen/Qwen3-0.6B
+    ancore blobs upload sales.csv                    # -> blob:…, put it in tasks.jsonl as "file"
+    ancore eval run --harness analyst --dataset analyst-tasks --model Qwen/Qwen3-0.6B
 """
 
 from __future__ import annotations

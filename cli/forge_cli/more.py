@@ -55,7 +55,7 @@ def show(w: dict) -> None:
             line += f" — {s['message']}"
         rprint(line)
     if w["status"] == "waiting":
-        rprint(f"[yellow]Waiting for approval:[/] forge workflow approve {w['id'][:8]}  (or reject)")
+        rprint(f"[yellow]Waiting for approval:[/] ancore workflow approve {w['id'][:8]}  (or reject)")
     if w.get("error"):
         rprint(f"[red]{w['error']}[/red]")
 
@@ -342,7 +342,7 @@ def judge_run(
     }
     r = client.post(f"/v1/projects/{p['id']}/runs", body)
     rprint(
-        f"Queued judge run [bold]{r['id'][:8]}[/bold] on eval {src['id'][:8]}. Results: forge judge show {r['id'][:8]}"
+        f"Queued judge run [bold]{r['id'][:8]}[/bold] on eval {src['id'][:8]}. Results: ancore judge show {r['id'][:8]}"
     )
 
 
@@ -495,7 +495,7 @@ def pipelines_run(
     r = client.post(f"/v1/projects/{p['id']}/runs", {"kind": "pipeline", "spec": spec})
     rprint(
         f"Queued pipeline run [bold]{r['id'][:8]}[/bold] → dataset {output}. "
-        f"Follow it with: forge eval logs {r['id'][:8]} -f"
+        f"Follow it with: ancore eval logs {r['id'][:8]} -f"
     )
 
 
@@ -898,7 +898,7 @@ def compute_add(
     c = client.post("/v1/org/compute", body)
     rprint(
         f"Added [bold]{name}[/bold] ({c['ssh']}). Start its worker with:\n  {c['start_worker']}\n"
-        f"Send a project's runs there: forge project settings --compute {name}"
+        f"Send a project's runs there: ancore project settings --compute {name}"
     )
 
 

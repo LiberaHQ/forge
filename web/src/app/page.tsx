@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { LogoMark } from "@/components/Logo";
 
-// Marketing homepage. Every number on it comes from real forge runs on the practice GPU
+// Marketing homepage. Every number on it comes from real ancore runs on the practice GPU
 // (Qwen3-0.6B on a GTX 1660 Super), so nothing here is a made-up customer or claim.
 
 
@@ -18,21 +19,21 @@ export default function Home() {
         <PlatformSection />
         <RouterSection />
         <Pillar id="train" label="Train" title="Train it on your own work."
-          intro="Bring examples or a grader, pick an open model, and forge rents the GPU time, trains a LoRA adapter, checkpoints as it goes and brings the weights home."
+          intro="Bring examples or a grader, pick an open model, and ancore rents the GPU time, trains a LoRA adapter, checkpoints as it goes and brings the weights home."
           items={[
             ["Supervised fine-tuning from your data.", "Upload chat or prompt/answer JSONL; every line is checked before and after upload, and a broken file names the exact line."],
             ["Reinforcement learning from your grader.", "GRPO samples several answers per prompt and learns from the scores your own Grader class gives them."],
             ["Survives a stopped machine.", "Checkpoints every 25 steps and resumes automatically, with time and cost limits that stop runaway jobs."],
           ]} />
         <Pillar id="evaluate" label="Evaluate" title="Measure what matters to you."
-          intro="Write an Agent, an Environment and a Grader in plain Python. forge runs them against any model or checkpoint and keeps every trace."
+          intro="Write an Agent, an Environment and a Grader in plain Python. ancore runs them against any model or checkpoint and keeps every trace."
           items={[
             ["Your evals, not a leaderboard.", "Register classes in forge.yaml; the same code scores base models, checkpoints and, during GRPO, training samples."],
             ["Every answer is inspectable.", "Per-task scores in Postgres, full traces in storage, a failed-only trace viewer and task-by-task comparison of any two runs."],
             ["Your code runs without your secrets.", "Eval code ships as a hashed bundle and runs in its own process with no platform keys, under a per-task time limit."],
           ]} />
         <Pillar id="serve" label="Serve" title="Production endpoints in minutes."
-          intro="Promote a checkpoint, deploy it, and call it like any OpenAI model with your forge key, as <project>/<name>."
+          intro="Promote a checkpoint, deploy it, and call it like any OpenAI model with your ancore key, as <project>/<name>."
           items={[
             ["Promotion that proves it works.", "A checkpoint is copied to a stable place and test-loaded with a real request before anything can deploy it."],
             ["Many adapters, one GPU.", "The serving manager loads and unloads LoRA adapters per deployment and restarts the server if it dies."],
@@ -60,10 +61,8 @@ function Eyebrow({ children }: { children: ReactNode }) {
 function Logo() {
   return (
     <span className="flex items-center gap-2">
-      <svg width="26" height="20" viewBox="0 0 26 20" aria-hidden className="text-[#d9541e]">
-        <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
-      </svg>
-      <span className="font-serif text-[22px] leading-none tracking-tight">forge</span>
+      <LogoMark size={26} />
+      <span className="font-serif text-[22px] leading-none tracking-tight">ancore</span>
     </span>
   );
 }
@@ -82,7 +81,7 @@ function Nav() {
   return (
     <header className="sticky top-0 z-20 border-b border-[#e7e4dc] bg-[#faf9f5]/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-        <Link href="/" aria-label="forge home"><Logo /></Link>
+        <Link href="/" aria-label="ancore home"><Logo /></Link>
         <nav className="hidden gap-7 text-[14px] text-[#5b5850] md:flex">
           {links.map(([l, h]) => <a key={h} href={h} className="hover:text-[#1c1b18]">{l}</a>)}
           <Link href="/docs" className="hover:text-[#1c1b18]">Docs</Link>
@@ -150,8 +149,8 @@ function SectionHead({ label, title, children }: { label: string; title: ReactNo
 function PlatformSection() {
   return (
     <section id="platform" className="border-b border-[#e7e4dc] px-6 py-24">
-      <SectionHead label="forge platform" title="One loop: train, evaluate, serve, improve">
-        forge is one platform for the whole life of a model you own: datasets, training runs, evals, checkpoints and
+      <SectionHead label="ancore platform" title="One loop: train, evaluate, serve, improve">
+        ancore is one platform for the whole life of a model you own: datasets, training runs, evals, checkpoints and
         deployments, driven from a CLI, a web console or an API.
       </SectionHead>
       <ConsoleMock />
@@ -168,7 +167,7 @@ function ConsoleMock() {
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/console-preview.png"
-        alt="forge console showing a GRPO math training run, step chart, and evaluation table"
+        alt="ancore console showing a GRPO math training run, step chart, and evaluation table"
         className="block h-auto w-full"
       />
     </div>
@@ -236,15 +235,15 @@ function Pillar({ id, label, title, intro, items }: { id: string; label: string;
 
 function CliSection() {
   const lines: [string, string][] = [
-    ["$", "forge datasets upload wp.jsonl --name wp"],
+    ["$", "ancore datasets upload wp.jsonl --name wp"],
     ["", "wp.jsonl: 2,030 valid rows, 1.9 MB · Dataset wp is ready with 2,030 rows."],
-    ["$", "forge train run --model Qwen/Qwen3-0.6B --train-dataset wp"],
+    ["$", "ancore train run --model Qwen/Qwen3-0.6B --train-dataset wp"],
     ["", "Queued sft run dbc12e13 · step 20 loss 3.136 · adapter saved · succeeded"],
-    ["$", "forge eval run --agent math --env math --grader math --dataset math --run 26dc165d"],
+    ["$", "ancore eval run --agent math --env math --grader math --dataset math --run 26dc165d"],
     ["", "mean score 0.767, pass rate 76.7%, 0 errors over 30 tasks"],
-    ["$", "forge checkpoints promote --run 26dc165d && forge inference deploy --name math-model --run 26dc165d"],
+    ["$", "ancore checkpoints promote --run 26dc165d && ancore inference deploy --name math-model --run 26dc165d"],
     ["", "Checkpoint 4e463e1e is available · Deployment worker-test/math-model is ready"],
-    ["$", "forge inference chat math-model \"What is 17 times 3?\""],
+    ["$", "ancore inference chat math-model \"What is 17 times 3?\""],
     ["", "17 × 3 = 51 … Answer: 51   ·   3.13s, first token 1.58s"],
   ];
   return (
@@ -299,7 +298,7 @@ function CtaSection() {
         Start forging your first model.
       </h2>
       <p className="mx-auto mt-5 max-w-lg text-[17px] text-[#5b5850]">
-        Log in with your forge key, upload a dataset and queue a run. The worker takes it from there.
+        Log in with your ancore key, upload a dataset and queue a run. The worker takes it from there.
       </p>
       <div className="mt-9 flex justify-center gap-3">
         <Link href="/projects" className="rounded-full bg-[#1c1b18] px-5 py-2.5 text-[14px] font-medium text-white hover:bg-[#3a3833]">
@@ -339,11 +338,11 @@ function Footer() {
         </div>
       </div>
       <div className="mx-auto flex max-w-6xl justify-between border-t border-[#e7e4dc] px-6 py-5 text-[12px] text-[#9a958a]">
-        <span>© 2026 forge</span>
+        <span>© 2026 ancore</span>
         <span className="font-mono">Built on one GTX 1660 Super</span>
       </div>
       <div aria-hidden className="select-none overflow-hidden text-center font-serif text-[22vw] leading-[0.75] tracking-tighter text-[#ebe7dd]">
-        forge
+        ancore
       </div>
     </footer>
   );

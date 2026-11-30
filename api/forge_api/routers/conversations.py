@@ -159,7 +159,7 @@ def update_deployment(
             if not oe.get(k):
                 raise HTTPException(422, f"online_eval needs {k}")
         if not get_storage().exists(oe["bundle"]):
-            raise HTTPException(422, "code bundle not found; upload it first (forge inference online-eval does this)")
+            raise HTTPException(422, "code bundle not found; upload it first (ancore inference online-eval does this)")
         rate = float(oe.get("sample_rate", 1.0))
         if not 0 < rate <= 1:
             raise HTTPException(422, "sample_rate must be between 0 and 1")

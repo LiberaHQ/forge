@@ -12,7 +12,7 @@ interface Side { model: string; messages: Msg[]; pending: string; busy: boolean;
 
 const blank = (model = ""): Side => ({ model, messages: [], pending: "", busy: false, error: null, stats: null });
 
-/** One call to the forge gateway with the browser's API key; streams when asked. */
+/** One call to the ancore gateway with the browser's API key; streams when asked. */
 async function callModel(model: string, messages: Msg[], opts: { temperature: number; maxTokens: number; stream: boolean; repetitionPenalty: number },
   onDelta: (t: string) => void): Promise<Stats> {
   const { url, key } = getCreds();
@@ -107,7 +107,7 @@ export default function PlaygroundView() {
     <div className="space-y-6">
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold">Playground</h1>
-        <span className="text-sm text-zinc-500">Calls the forge gateway with your API key, exactly as your apps would.</span>
+        <span className="text-sm text-zinc-500">Calls the ancore gateway with your API key, exactly as your apps would.</span>
       </div>
       <ErrorNote error={error} />
       {models && list.length === 0 && (

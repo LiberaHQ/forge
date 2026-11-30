@@ -179,7 +179,7 @@ def check_training_spec(db: Session, user: User, project_id: uuid.UUID, spec: di
 
 
 def use_code_version(db: Session, project_id: uuid.UUID, spec: dict) -> None:
-    """spec.bundle "version:latest" or "version:3": the code pushed with forge project push (what the console's
+    """spec.bundle "version:latest" or "version:3": the code pushed with ancore project push (what the console's
     New eval form sends). Checks the agent, env and grader names against that version."""
     from ..models import ProjectVersion
 
@@ -195,7 +195,7 @@ def use_code_version(db: Session, project_id: uuid.UUID, spec: dict) -> None:
         raise HTTPException(422, "bundle must be version:latest or version:<number>")
     v = db.scalars(q).first()
     if v is None:
-        raise HTTPException(422, f"no pushed code version {want}: push your code first (forge project push)")
+        raise HTTPException(422, f"no pushed code version {want}: push your code first (ancore project push)")
     comps = v.components or {}
     for kind, key in (("agents", "agent"), ("environments", "env"), ("graders", "grader"), ("harnesses", "harness")):
         name = spec.get(key)

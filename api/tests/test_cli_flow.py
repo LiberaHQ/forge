@@ -85,4 +85,4 @@ def test_train_run_needs_known_dataset(forge, make_user):
 def test_bad_key_is_not_saved(forge):
     r = forge("login", "--key", "forge_wrong")
     assert r.exit_code == 1
-    assert "forge login" in forge("whoami").output
+    assert "ancore login" in forge("whoami").output

@@ -11,7 +11,7 @@ The same model plays both roles. Shown a **hint** (a reference answer, a rule, a
 | `eval` | No training: reports the reverse KL between student and hinted teacher, and pass rates without and with the hint |
 
 ```bash
-forge train run --method opsd --model Qwen/Qwen3-0.6B --train-dataset math-hints --opsd-mode online --set max_steps=50
+ancore train run --method opsd --model Qwen/Qwen3-0.6B --train-dataset math-hints --opsd-mode online --set max_steps=50
 ```
 
 ## Hints
@@ -23,4 +23,4 @@ hinters:
   reference: {class: forge_sdk.hinters:FieldHinter, config: {field: answer, template: "The answer is {value}."}}
 ```
 
-`forge hints materialize --hinter reference --dataset math --name math-hints` writes a hinter's hints into a dataset. To measure what a hint is worth, run an eval with `--hinter reference`: the tasks run once without and once with the hint.
+`ancore hints materialize --hinter reference --dataset math --name math-hints` writes a hinter's hints into a dataset. To measure what a hint is worth, run an eval with `--hinter reference`: the tasks run once without and once with the hint.

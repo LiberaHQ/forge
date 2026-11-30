@@ -231,7 +231,7 @@ def _start_run(db: Session, wf: Workflow, st: dict) -> Run:
         )
         v = db.scalars(q).first()
         if v is None:
-            raise WorkflowError(f"step '{st['name']}': no pushed code version {want} (forge project push)")
+            raise WorkflowError(f"step '{st['name']}': no pushed code version {want} (ancore project push)")
         spec["bundle"] = v.bundle
     if typ == "eval" and spec.get("checkpoint_id") and not spec.get("model"):
         ck = db.get(Checkpoint, uuid.UUID(str(spec["checkpoint_id"])))

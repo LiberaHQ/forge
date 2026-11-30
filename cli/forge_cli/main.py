@@ -1,4 +1,4 @@
-"""forge: train, eval and serve open models on rented GPUs."""
+"""ancore: train, eval and serve open models on rented GPUs."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ STATUS_COLOR = {
     "pending": "yellow",
     "ready": "green",
 }
-ProjectOpt = Annotated[str | None, typer.Option("--project", "-p", help="Project name (default: forge project use)")]
+ProjectOpt = Annotated[str | None, typer.Option("--project", "-p", help="Project name (default: ancore project use)")]
 
 
 def status(s: str) -> str:
@@ -74,11 +74,11 @@ def ago(iso: str | None) -> str:
 def resolve_project(name: str | None) -> dict:
     name = name or config.current_project()
     if not name:
-        raise fail("no project chosen. Run [bold]forge project init <name>[/bold] or pass --project.")
+        raise fail("no project chosen. Run [bold]ancore project init <name>[/bold] or pass --project.")
     for p in client.get("/v1/projects"):
         if p["name"] == name:
             return p
-    raise fail(f"project '{name}' not found. See [bold]forge project list[/bold].")
+    raise fail(f"project '{name}' not found. See [bold]ancore project list[/bold].")
 
 
 def resolve_run(run_id: str, project: str | None = None) -> dict:
@@ -97,7 +97,7 @@ def resolve_run(run_id: str, project: str | None = None) -> dict:
 
 @app.command()
 def login(
-    api_url: Annotated[str, typer.Option(help="forge API address")] = config.DEFAULT_URL,
+    api_url: Annotated[str, typer.Option(help="ancore API address")] = config.DEFAULT_URL,
     key: Annotated[str | None, typer.Option(help="API key (prompted, hidden, if left out)")] = None,
 ) -> None:
     """Save your API key in ~/.forge (only readable by you)."""
@@ -134,7 +134,7 @@ def whoami() -> None:
 
 @app.command()
 def health() -> None:
-    """Check that the forge API is up."""
+    """Check that the ancore API is up."""
     client.call("GET", "/health", need_key=False)
     rprint(f"[green]ok[/green] {config.api_url()}")
 
@@ -370,7 +370,7 @@ def train_run(
     names = {d["name"] for d in client.get(f"/v1/projects/{p['id']}/datasets")}
     for ds in filter(None, (train_dataset, eval_dataset)):
         if ds not in names:
-            raise fail(f"dataset '{ds}' is not in project '{p['name']}'. Upload it with forge datasets upload.")
+            raise fail(f"dataset '{ds}' is not in project '{p['name']}'. Upload it with ancore datasets upload.")
     spec: dict[str, Any] = json.loads(config_file.read_text()) if config_file else {}
     spec.pop("output_dir", None)  # the platform decides where outputs go
     spec.update(model=model, dataset=train_dataset)
@@ -452,7 +452,7 @@ def train_run(
         rprint(f"Estimated: {est['steps']} steps, about {max(1, est['seconds'] // 60)} min, {cost} ({est['basis']}).")
     run = client.post(f"/v1/projects/{p['id']}/runs", {"kind": method, "spec": spec})
     rprint(f"Queued {method} run [bold]{run['id'][:8]}[/bold] on {model} with dataset {train_dataset}.")
-    rprint(f"Follow it with: [bold]forge train logs {run['id'][:8]} -f[/bold]")
+    rprint(f"Follow it with: [bold]ancore train logs {run['id'][:8]} -f[/bold]")
 
 
 @train_app.command("list")
@@ -658,7 +658,7 @@ def eval_run(
     r = client.post(f"/v1/projects/{p['id']}/runs", {"kind": "eval", "spec": spec})
     target = f"checkpoint {checkpoint[:8]}" if checkpoint else model
     rprint(f"Queued eval [bold]{r['id'][:8]}[/bold] of {target} on dataset {dataset}.")
-    rprint(f"Follow it with: [bold]forge eval logs {r['id'][:8]} -f[/bold]")
+    rprint(f"Follow it with: [bold]ancore eval logs {r['id'][:8]} -f[/bold]")
 
 
 @eval_app.command("list")
@@ -784,7 +784,7 @@ def grade_run(
     r = client.post(f"/v1/projects/{p['id']}/runs", body)
     rprint(
         f"Queued regrade [bold]{r['id'][:8]}[/bold] of eval {src['id'][:8]} with {grader}. "
-        f"Follow it with: forge eval logs {r['id'][:8]} -f"
+        f"Follow it with: ancore eval logs {r['id'][:8]} -f"
     )
 
 
@@ -831,7 +831,7 @@ def checkpoints_promote(
         raise fail(f"promotion failed: {c['promotion_error']}")
     rprint(
         f"Checkpoint {ck['id'][:8]} is [green]available[/green]. Deploy it with "
-        f"[bold]forge inference deploy --name <name> --checkpoint-id {ck['id']}[/bold]"
+        f"[bold]ancore inference deploy --name <name> --checkpoint-id {ck['id']}[/bold]"
     )
 
 
@@ -1278,17 +1278,17 @@ def mcp_main(ctx: typer.Context) -> None:
 def mcp_install(
     run: Annotated[bool, typer.Option("--run", help="Run the command instead of printing it")] = False,
 ) -> None:
-    """Register the forge MCP server with Claude Code (user scope)."""
+    """Register the ancore MCP server with Claude Code (user scope)."""
     import shutil
     import subprocess
     import sys
 
-    forge = shutil.which("forge") or f"{sys.executable} -m forge_cli.main"
-    cmd = ["claude", "mcp", "add", "--scope", "user", "forge", "--", *forge.split(), "mcp"]
+    exe = shutil.which("ancore") or shutil.which("forge") or f"{sys.executable} -m forge_cli.main"
+    cmd = ["claude", "mcp", "add", "--scope", "user", "ancore", "--", *exe.split(), "mcp"]
     if not run:
-        rprint("Run this to add the read-only forge MCP server to Claude Code:\n")
+        rprint("Run this to add the read-only ancore MCP server to Claude Code:\n")
         rprint("  " + " ".join(cmd))
-        rprint("\nIt reads with the API key from forge login (or FORGE_API_KEY). Restart Claude Code afterwards.")
+        rprint("\nIt reads with the API key from ancore login (or FORGE_API_KEY). Restart Claude Code afterwards.")
         return
     if shutil.which("claude") is None:
         raise fail("the claude command is not installed")
@@ -1306,7 +1306,7 @@ def inference_chat(
     temperature: Annotated[float, typer.Option()] = 0.7,
     stream: Annotated[bool, typer.Option(help="Print the answer as it arrives")] = True,
 ) -> None:
-    """Send one test prompt through the gateway with your forge key, like your apps would."""
+    """Send one test prompt through the gateway with your ancore key, like your apps would."""
     import json as _json
 
     import httpx
@@ -1314,11 +1314,11 @@ def inference_chat(
     if "/" not in model:
         proj = config.current_project()
         if not proj:
-            raise fail("give the model as <project>/<name>, or pick a project with forge project use")
+            raise fail("give the model as <project>/<name>, or pick a project with ancore project use")
         model = f"{proj}/{model}"
     key = config.api_key()
     if not key:
-        raise fail("not logged in. Run forge login first.")
+        raise fail("not logged in. Run ancore login first.")
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
     body = {
         "model": model,
@@ -1358,7 +1358,7 @@ def inference_chat(
                 print(data["choices"][0]["message"]["content"])
                 usage = data.get("usage")
     except httpx.HTTPError as e:
-        raise fail(f"can't reach the forge API at {config.api_url()} ({e.__class__.__name__})") from e
+        raise fail(f"can't reach the ancore API at {config.api_url()} ({e.__class__.__name__})") from e
     parts = [f"{time.time() - t0:.2f}s"]
     if first is not None:
         parts.append(f"first token {first:.2f}s")

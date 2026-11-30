@@ -20,13 +20,13 @@ hooks:
 ```
 
 ```bash
-forge workflow run workflow.yaml -f
-forge workflow approve <id>
+ancore workflow run workflow.yaml -f
+ancore workflow approve <id>
 ```
 
 Or in the console: **Workflows → New workflow** opens a YAML editor with ready-made starting points (train, evaluate, ask me, deploy; does training beat the base model; GRPO then evaluate), filled in with your datasets and code. **Check** validates it, **Start** runs it. Each workflow shows its steps live; approval steps wait for **Approve** or **Reject** there.
 
-Steps that run your code (eval, GRPO, pipelines, checks) use the project's latest pushed code when their spec has no `bundle`; pin one with `bundle: version:3`. From the CLI, `forge workflow run` uploads the folder you run it in instead.
+Steps that run your code (eval, GRPO, pipelines, checks) use the project's latest pushed code when their spec has no `bundle`; pin one with `bundle: version:3`. From the CLI, `ancore workflow run` uploads the folder you run it in instead.
 
 ## Steps
 
@@ -35,7 +35,7 @@ Steps that run your code (eval, GRPO, pipelines, checks) use the project's lates
 | `sft`, `grpo`, `distill`, `opsd`, `decision`, `eval`, `grade`, `pipeline` | Queues a run with `spec` and waits for it |
 | `gate` | Checks an earlier step's result |
 | `check` | Polls your own function until it says go |
-| `approval` | Waits for a person (console buttons or `forge workflow approve/reject`) |
+| `approval` | Waits for a person (console buttons or `ancore workflow approve/reject`) |
 | `promote`, `deploy` | Ships a checkpoint; deploying to an existing name adds a [version](/docs/deployments#versions-without-downtime) |
 
 Later steps read earlier outputs: `{{steps.<name>.run_id}}`, `.checkpoint_id`, `.dataset`, `.result.mean_score`, `.deployment`.
@@ -69,4 +69,4 @@ def traffic_ok(ctx):
 
 ## Hooks and reruns
 
-Webhooks (`on_start`, `on_step`, `on_success`, `on_failure`, `on_finish`) receive the workflow's state as JSON. `forge workflow retry <id>` reruns a failed workflow and reuses the steps that already succeeded. Steps that run your code use the bundle uploaded by `forge workflow run`, or `"bundle": "version:latest"` for [pushed code](/docs/projects#code-versions).
+Webhooks (`on_start`, `on_step`, `on_success`, `on_failure`, `on_finish`) receive the workflow's state as JSON. `ancore workflow retry <id>` reruns a failed workflow and reuses the steps that already succeeded. Steps that run your code use the bundle uploaded by `ancore workflow run`, or `"bundle": "version:latest"` for [pushed code](/docs/projects#code-versions).

@@ -86,7 +86,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           {isEval && <Link href={`/compare?project=${projectId}`} className="hover:underline">Compare evals</Link>}
           {(canTrain || isEval) && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : isEval ? "New eval" : "New run"}</Button>}
         </div>}>
-        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Start one with New eval." : canTrain ? "No training runs yet." : "No pipeline runs yet. Start one with forge pipelines run."}</Empty> : (
+        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Start one with New eval." : canTrain ? "No training runs yet." : "No pipeline runs yet. Start one with ancore pipelines run."}</Empty> : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
               <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th><th /></tr>
@@ -412,7 +412,7 @@ export function Deployments({ projectId }: { projectId: string }) {
             <span className="text-zinc-500">
               Online eval: {d.online_eval
                 ? <span className="font-mono text-zinc-700">{String(d.online_eval.grader)} on {Math.round(Number(d.online_eval.sample_rate) * 100)}% of requests</span>
-                : <span>off (turn on with <code className="text-xs">forge inference online-eval {d.name} --grader …</code>)</span>}
+                : <span>off (turn on with <code className="text-xs">ancore inference online-eval {d.name} --grader …</code>)</span>}
             </span>
             <Link href={`/projects/${projectId}/conversations`} className="text-ember-500 hover:underline">Conversations →</Link>
           </div>
@@ -509,7 +509,7 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
       <Card title="New eval">
         <p className="text-sm text-zinc-600">
           Evals score answers with your own code (an agent, an environment and a grader). Push it first from the folder
-          with forge.yaml: <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs dark:bg-zinc-800">forge project push -m &quot;first version&quot;</code>,
+          with forge.yaml: <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs dark:bg-zinc-800">ancore project push -m &quot;first version&quot;</code>,
           then come back here. See the <Link href="/docs/evals" className="text-ember-500 hover:underline">evals docs</Link>.
         </p>
       </Card>
@@ -657,7 +657,7 @@ function GrpoFields({ projectId, onSpec }: { projectId: string; onSpec: (s: Reco
   }, [v, ds, env, grader, f, onSpec]);
 
   if (versions && versions.length === 0) {
-    return <p className="rounded-lg bg-zinc-50 p-3 text-sm text-zinc-600 dark:bg-zinc-800/50">GRPO rewards the model with your grader&apos;s score, so it needs your code. Push it first: on the <Link href={`/projects/${projectId}/code`} className="text-ember-500 hover:underline">Code</Link> page, or with forge project push.</p>;
+    return <p className="rounded-lg bg-zinc-50 p-3 text-sm text-zinc-600 dark:bg-zinc-800/50">GRPO rewards the model with your grader&apos;s score, so it needs your code. Push it first: on the <Link href={`/projects/${projectId}/code`} className="text-ember-500 hover:underline">Code</Link> page, or with ancore project push.</p>;
   }
   const set = (k: keyof typeof f, val: string | string[]) => setF((x) => ({ ...x, [k]: val }));
   const label = "space-y-1 text-sm";

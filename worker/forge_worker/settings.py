@@ -32,7 +32,7 @@ def get_worker_settings() -> WorkerSettings:
 
 
 def settings_for_compute(name: str) -> WorkerSettings:
-    """WorkerSettings for a named compute target (registered with forge compute add)."""
+    """WorkerSettings for a named compute target (registered with ancore compute add)."""
     from sqlalchemy import select
 
     from forge_api.db import SessionLocal
@@ -41,7 +41,7 @@ def settings_for_compute(name: str) -> WorkerSettings:
     with SessionLocal() as db:
         c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == name))
         if c is None:
-            raise SystemExit(f"no compute target '{name}' (add it with forge compute add)")
+            raise SystemExit(f"no compute target '{name}' (add it with ancore compute add)")
         base = get_worker_settings()
         return WorkerSettings(
             ssh_host=c.ssh_host,

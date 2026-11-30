@@ -4,7 +4,7 @@ Reinforcement learning with your grader as the reward.
 For each prompt the model writes several answers; your [grader](/docs/graders) scores each 0 to 1; the model moves toward the answers that beat their group.
 
 ```bash
-forge train run --method grpo --model Qwen/Qwen3-0.6B --train-dataset math --harness math \
+ancore train run --method grpo --model Qwen/Qwen3-0.6B --train-dataset math --harness math \
   --set num_generations=4 max_completion_length=256 max_steps=50
 ```
 

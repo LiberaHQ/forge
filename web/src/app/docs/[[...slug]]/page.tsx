@@ -6,6 +6,7 @@ import { MobileNav, Search, Toc } from "@/docs/client";
 import { allPages } from "@/docs/load";
 import { Markdown, headings } from "@/docs/markdown";
 import { NAV } from "@/docs/nav";
+import { LogoMark } from "@/components/Logo";
 
 type Params = { params: Promise<{ slug?: string[] }> };
 
@@ -21,7 +22,7 @@ function find(slug?: string[]) {
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { page } = find((await params).slug);
-  return { title: page ? `${page.title} · forge docs` : "forge docs", description: page?.description };
+  return { title: { absolute: page ? `${page.title} · ancore docs` : "ancore docs" }, description: page?.description };
 }
 
 export default function DocsPage({ params }: Params) {
@@ -49,10 +50,8 @@ async function Doc({ params }: Params) {
             group, pages: slugs.map((s) => ({ slug: s, title: pages.find((x) => x.slug === s)!.title })),
           }))} />
           <Link href="/docs" className="flex items-center gap-2">
-            <svg width="26" height="20" viewBox="0 0 26 20" aria-hidden className="text-ember-500">
-              <path d="M2 4h17l5 4h-6v3.5c0 2.5-2 4.5-4.5 4.5H11l2 3H6l2-3H6.5C4 16 2 14 2 11.5z" fill="currentColor" />
-            </svg>
-            <span className="font-serif text-[22px] leading-none">forge</span>
+            <LogoMark size={26} />
+            <span className="font-serif text-[22px] leading-none">ancore</span>
             <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">docs</span>
           </Link>
           <div className="flex flex-1 justify-end sm:justify-center"><Search items={search} /></div>

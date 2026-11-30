@@ -79,7 +79,7 @@ export function WorkflowsPage() {
         <ErrorNote error={error} />
         <Card title="Workflows">
           {!data ? <Empty>Loading…</Empty> : data.length === 0 ? (
-            <Empty>No workflows yet. Start one here, or from the CLI: forge workflow run workflow.yaml</Empty>
+            <Empty>No workflows yet. Start one here, or from the CLI: ancore workflow run workflow.yaml</Empty>
           ) : (
             <div className="divide-y divide-zinc-100">
               {data.map((w) => (
@@ -364,11 +364,11 @@ export function CodePage() {
   const [open, setOpen] = useState<number | null>(null);
   return (
     <>
-      <PageHeader title="Code" sub="Versions of your project code (agents, environments, graders, pipelines). Push here, or with forge project push." />
+      <PageHeader title="Code" sub="Versions of your project code (agents, environments, graders, pipelines). Push here, or with ancore project push." />
       <ErrorNote error={error} />
       <div className="mb-6"><PushCode pid={pid} onDone={reload} /></div>
       <Card title="Versions">
-        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No versions yet. Upload a zip above, or run forge project push in the folder with forge.yaml.</Empty> : (
+        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No versions yet. Upload a zip above, or run ancore project push in the folder with forge.yaml.</Empty> : (
           <div className="divide-y divide-zinc-100">
             {data.map((v) => (
               <div key={v.version} className="py-3 text-sm">
@@ -832,7 +832,7 @@ function ComputeCard({ admin }: { admin: boolean }) {
         </form>
       )}
       <ErrorNote error={err} />
-      <p className="mt-2 text-xs text-zinc-500">Send a project&apos;s runs to a machine with <code>forge project settings --compute NAME</code> (or <code>&quot;compute&quot;</code> in a run spec).</p>
+      <p className="mt-2 text-xs text-zinc-500">Send a project&apos;s runs to a machine with <code>ancore project settings --compute NAME</code> (or <code>&quot;compute&quot;</code> in a run spec).</p>
     </Card>
   );
 }
@@ -1041,7 +1041,7 @@ export function AdminKeys() {
               </select>
             </div>
             <div><Button type="submit">Generate key</Button></div>
-            <p className="text-xs text-zinc-500">The key is shown once. Send it to the person yourself; forge doesn&apos;t email it.</p>
+            <p className="text-xs text-zinc-500">The key is shown once. Send it to the person yourself; ancore doesn&apos;t email it.</p>
           </form>
         </Card>
       )}

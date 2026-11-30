@@ -1,4 +1,4 @@
-// Small typed client for the forge API. The API key lives in this browser's
+// Small typed client for the ancore API. The API key lives in this browser's
 // localStorage (fine for a local console; Phase 4 moves to proper sessions).
 
 export type RunStatus = "queued" | "provisioning" | "running" | "succeeded" | "failed" | "cancelled";

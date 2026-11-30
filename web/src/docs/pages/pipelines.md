@@ -16,7 +16,7 @@ def make_stories(ctx):
 ```
 
 ```bash
-forge pipelines run make-stories --output stories-v2 --input story-prompts --param min_len=20 --secret API_KEY
+ancore pipelines run make-stories --output stories-v2 --input story-prompts --param min_len=20 --secret API_KEY
 ```
 
 The worker runs it in its own process (no GPU, only the secrets you pass), checks every row like an upload and saves the output dataset. Use `--overwrite` to replace an existing one. A pipeline run's output is available to [workflows](/docs/workflows) as `{{steps.<name>.dataset}}`.

@@ -264,7 +264,7 @@ class Runner:
                 spec, warnings = build_spec(run.spec, rid, trainer_spec_fields()[fields_for])
                 bundle = run.spec.get("bundle")
                 if kind == RunKind.grpo and not (bundle and get_storage().exists(bundle)):
-                    raise RunFailed("GRPO needs your code bundle (env and grader); run forge train run again")
+                    raise RunFailed("GRPO needs your code bundle (env and grader); run ancore train run again")
                 project_id, pspec = run.project_id, dict(run.spec)
                 init_prefix = None
                 if pspec.get("from_checkpoint"):

@@ -1,4 +1,4 @@
-# forge
+# ancore
 
 My own model customization platform (train, eval, serve open models on rented GPUs).
 Phase 1 (prove the loop by hand) is done. Phase 2 (train from the CLI) is in progress: 2.1 and 2.2 are built.
@@ -10,7 +10,7 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   migrations/                 Alembic migrations
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner: trains queued runs on your GPU machine over SSH
-cli/                          the `forge` command: login, project, secrets, datasets, train
+cli/                          the `ancore` command: login, project, secrets, datasets, train
 sdk/                          forge_sdk: Agent, Environment, Grader, SimulatedUser, Trace for evals
 examples/math/                worked eval example (forge.yaml, classes, 30 tasks)
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
@@ -38,7 +38,7 @@ uv sync
 ```
 
 ```bash
-createdb forge && createdb forge_test
+createdb ancore && createdb forge_test
 ```
 
 ```bash
@@ -68,7 +68,7 @@ uv run uvicorn forge_api.main:app --port 8800 --reload
 In another terminal:
 
 ```bash
-set -a; . ./.env; set +a; uv run forge health && uv run forge whoami
+set -a; . ./.env; set +a; uv run ancore health && uv run ancore whoami
 ```
 
 ```bash
@@ -78,30 +78,30 @@ curl -s -X POST localhost:8800/v1/projects -H "Authorization: Bearer $FORGE_API_
 Use the CLI (activate the env once per terminal with `source .venv/bin/activate`, or prefix with `uv run`):
 
 ```bash
-forge login
+ancore login
 ```
 
 ```bash
-forge project init writing
+ancore project init writing
 ```
 
 ```bash
-forge datasets upload trainer/data/wp_train.jsonl --name wp
+ancore datasets upload trainer/data/wp_train.jsonl --name wp
 ```
 
 ```bash
-forge train run --model Qwen/Qwen3-0.6B --train-dataset wp --config trainer/configs/sft_qwen3_0.6b_wp.json
+ancore train run --model Qwen/Qwen3-0.6B --train-dataset wp --config trainer/configs/sft_qwen3_0.6b_wp.json
 ```
 
 ```bash
-forge train list
+ancore train list
 ```
 
 ```bash
-forge train logs <run> -f
+ancore train logs <run> -f
 ```
 
-Uploads are checked line by line on your laptop and again on the server, which marks the dataset ready with its row count (or failed with the first bad line). `forge datasets preview wp` shows the first rows.  `forge secrets put --key HF_TOKEN` asks for the value hidden.
+Uploads are checked line by line on your laptop and again on the server, which marks the dataset ready with its row count (or failed with the first bad line). `ancore datasets preview wp` shows the first rows.  `ancore secrets put --key HF_TOKEN` asks for the value hidden.
 Run ids can be shortened to the 8 characters the tables show. Repeat `--set` for each field (`--set max_steps=20 --set save_steps=10`).
 
 **Training on the GPU (worker).** Put the machine's SSH details in `.env` (`FORGE_GPU_SSH_HOST`, `FORGE_GPU_SSH_PORT`,
@@ -113,7 +113,7 @@ uv run python -m forge_worker
 
 It takes queued runs one at a time: copies the trainer code and the dataset to the machine (installing libraries on a
 fresh box), starts training, streams loss and checkpoints into the run's logs, stops the process if you
-`forge train stop` it or it passes the time or cost limit, and finally copies the adapter into storage
+`ancore train stop` it or it passes the time or cost limit, and finally copies the adapter into storage
 (`runs/<run-id>/adapter/`) and marks the run succeeded or failed. It never rents or destroys machines: start and
 stop the Vast instance yourself. `--once` handles a single run and exits.
 
@@ -121,7 +121,7 @@ stop the Vast instance yourself. `--once` handles a single run and exits.
 and run them against any OpenAI-compatible endpoint (the trainer's `serve.py` through the SSH tunnel, vLLM, OpenAI):
 
 ```bash
-uv run forge eval local --project examples/math/forge.yaml --agent math --env math --grader math --dataset examples/math/tasks.jsonl --base-url http://localhost:8000/v1 --model Qwen/Qwen3-0.6B
+uv run ancore eval local --project examples/math/forge.yaml --agent math --env math --grader math --dataset examples/math/tasks.jsonl --base-url http://localhost:8000/v1 --model Qwen/Qwen3-0.6B
 ```
 
 It prints the mean score, pass rate and the tasks that failed with the grader's reason, and writes one trace per task
@@ -131,25 +131,25 @@ trace; the eval keeps going.
 **Evals on the platform (Phase 3.3).** From the folder with your `forge.yaml`:
 
 ```bash
-forge datasets upload tasks.jsonl --name math --kind eval
+ancore datasets upload tasks.jsonl --name math --kind eval
 ```
 
 ```bash
-forge eval run --agent math --env math --grader math --dataset math --model Qwen/Qwen3-0.6B
+ancore eval run --agent math --env math --grader math --dataset math --model Qwen/Qwen3-0.6B
 ```
 
 ```bash
-forge eval run --agent math --env math --grader math --dataset math --run <training-run>
+ancore eval run --agent math --env math --grader math --dataset math --run <training-run>
 ```
 
 The CLI packs the folder (code only, no `.env*`, files over 20 MB skipped) into a tarball named by its hash and uploads
 it once. The worker serves the model (or the run's final checkpoint) on the GPU, then runs your classes in a separate
 process on your laptop that gets no `FORGE_*` settings or other secrets, with a time limit per task. Scores land in
-Postgres, traces in storage: `forge eval list`, `forge eval scores <id> --failed`, `forge eval trace <id> <task>`, or
-the run page and Compare page in the console. `forge train run ... --eval-dataset math --agent math --env math
+Postgres, traces in storage: `ancore eval list`, `ancore eval scores <id> --failed`, `ancore eval trace <id> <task>`, or
+the run page and Compare page in the console. `ancore train run ... --eval-dataset math --agent math --env math
 --grader math` queues an eval of the final checkpoint automatically.
 
-**GRPO (Phase 3.4).** `forge train run --method grpo --model Qwen/Qwen3-0.6B --train-dataset math-train --env math
+**GRPO (Phase 3.4).** `ancore train run --method grpo --model Qwen/Qwen3-0.6B --train-dataset math-train --env math
 --grader math` trains with your Grader's score as the reward (single-turn: `Environment.reset(task)` is the prompt).
 Logs show reward and answer length per step. On the 6 GB card keep it small (`--set max_steps=12 --set
 max_completion_length=200`); it is meant for the 24 GB+ machine.
@@ -157,21 +157,21 @@ max_completion_length=200`); it is meant for the 24 GB+ machine.
 **Deploy (Phase 4).**
 
 ```bash
-forge checkpoints promote --run <training-run>
+ancore checkpoints promote --run <training-run>
 ```
 
 ```bash
-forge inference deploy --name story-model --run <training-run>
+ancore inference deploy --name story-model --run <training-run>
 ```
 
-Then switch serving on from the console (**Inference → Start serving**) or with `forge serving start`. The worker
+Then switch serving on from the console (**Inference → Start serving**) or with `ancore serving start`. The worker
 then keeps one model server on the GPU, loads each deployment's adapter, unloads deleted ones and restarts the server
 if it dies. Because one small GPU can't train and serve at once, serving pauses by itself while a training, eval or
-promote job runs and resumes when it ends (deployments answer 503 with `Retry-After` meanwhile). `forge serving stop`
+promote job runs and resumes when it ends (deployments answer 503 with `Retry-After` meanwhile). `ancore serving stop`
 or **Stop serving** turns it off. (`uv run python -m forge_worker.serving` still runs the manager on its own, for
 machines where a separate process makes sense; don't run both.)
 
-Call it like any OpenAI model, with your forge API key, as `<project>/<deployment>`:
+Call it like any OpenAI model, with your ancore API key, as `<project>/<deployment>`:
 
 ```python
 from openai import OpenAI
@@ -185,8 +185,8 @@ print(
 ```
 
 Requests before a deployment is ready get HTTP 503 with `Retry-After`. Usage (requests, tokens in and out, errors) is
-counted per deployment per day (`forge inference get story-model`, or the console's Deployments tab). Every response
-carries an `X-Forge-Trace-Id` header. The gateway is part of the forge API instead of LiteLLM: one less service to run.
+counted per deployment per day (`ancore inference get story-model`, or the console's Deployments tab). Every response
+carries an `X-Forge-Trace-Id` header. The gateway is part of the ancore API instead of LiteLLM: one less service to run.
 On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
 `/v1/load_lora_adapter` endpoints the manager uses.
 
@@ -200,43 +200,43 @@ application" with redirect URI `http://localhost:8800/v1/auth/google/callback`) 
 http://localhost:3000/agents.md and follow it"): it checks the API, signs in the CLI, connects the
 read-only MCP server and explains the everyday commands.
 
-**Playground.** Try any ready deployment or router with your forge key: the console's **Playground** (top bar, or
+**Playground.** Try any ready deployment or router with your ancore key: the console's **Playground** (top bar, or
 **Try it** on a deployment) streams answers, can send the same prompt to two models side by side, shows latency, time
 to first token, tokens, which deployment a router picked and the trace id, and gives the same request as Python and
 curl. From the terminal:
 
 ```bash
-forge inference chat story-model "Write a two-line poem about rain."
+ancore inference chat story-model "Write a two-line poem about rain."
 ```
 
 **Routers (Phase 5.1).** One stable model name over several deployments:
 
 ```bash
-forge routers create --name chat --target story-v1=90 --target story-v2=10 --rate-limit 60
+ancore routers create --name chat --target story-v1=90 --target story-v2=10 --rate-limit 60
 ```
 
 Clients call `<project>/chat`; each request goes to a ready deployment by weight (the `X-Forge-Routed-To` header says
-which). `forge routers update chat --target story-v1=50 --target story-v2=50` shifts traffic for a gradual rollout.
+which). `ancore routers update chat --target story-v1=50 --target story-v2=50` shifts traffic for a gradual rollout.
 `--shadow story-v2 --shadow-fraction 0.1` copies 10% of requests to a deployment and throws its answers away (to test
 it on real traffic). `--rate-limit` caps requests per minute per API key in Redis; over the cap the gateway answers 429
 with `Retry-After`.
 
-**MCP server (Phase 5.5).** `forge mcp install` prints the command that adds a read-only forge MCP server to Claude
+**MCP server (Phase 5.5).** `ancore mcp install` prints the command that adds a read-only ancore MCP server to Claude
 Code (`--run` runs it). Agents can then list projects, runs, logs, metrics, eval scores and traces, compare two evals,
 and read deployments, versions, usage, routers, workflows, collections, code versions and billing. It cannot start, change or delete anything.
 
 **Workflows.** One YAML runs the whole loop: train, evaluate, check a gate (a minimum score, or beat a baseline),
 wait for your approval, promote, deploy. Step outputs feed later steps (`{{steps.train.checkpoint_id}}`); webhooks
-fire on start, each step, success and failure; `forge workflow retry` reruns a failed workflow and reuses the steps that
+fire on start, each step, success and failure; `ancore workflow retry` reruns a failed workflow and reuses the steps that
 already finished. Example: `examples/stories/workflow.yaml`.
 
 ```bash
-cd examples/stories && forge workflow run workflow.yaml -f
-forge workflow approve <id>
+cd examples/stories && ancore workflow run workflow.yaml -f
+ancore workflow approve <id>
 ```
 
 **More training.** Warm start from a checkpoint (`--from-checkpoint`) or a Hugging Face LoRA adapter (`--from-hf`,
-private repos with `--secret HF_TOKEN`); `forge train continue <run> --steps 50`; dataset mixtures (`--mix name:N`,
+private repos with `--secret HF_TOKEN`); `ancore train continue <run> --steps 50`; dataset mixtures (`--mix name:N`,
 or `mixture: proportional` with weights) and curriculum order (`--in-order`); LR schedules; held-out loss every N
 steps; `--keep-checkpoints N` stores step checkpoints and evaluates each one; `--tensorboard`. GRPO adds loss variants
 (`grpo`, `dr_grpo`, `bnpo`, `dapo`), GSPO, clip bounds, dropping truncated answers, a probe filter that drops prompts
@@ -245,17 +245,17 @@ answer as if it had a hint (online reverse-KL self-distillation, or offline hint
 (`--method decision --labels yes,no`) are small classifiers served at `/v1/decide`.
 
 **More evals.** `--num-samples` (pass@k), retries, `--on-error raise`, several eval sets in one job, `--hinter` to
-measure what a hint is worth, structured judges (`forge judge run`) that label traces, trace download, and spans and
+measure what a hint is worth, structured judges (`ancore judge run`) that label traces, trace download, and spans and
 annotations from your own code (`forge_sdk.tracing`). Harnesses bundle agent + environment + grader by name; tool-using
 agents (`@tool`, `ToolAgent`), sandboxes, task files (`blob:<sha256>`), subagents and orchestrators are in
 `examples/agentic`. `forge_sdk.remote` runs an environment and grader on your own servers (bring your own harness).
 
-**Serving extras.** Deployment versions swap a checkpoint without downtime (`forge inference update <n> --run <run>`,
+**Serving extras.** Deployment versions swap a checkpoint without downtime (`ancore inference update <n> --run <run>`,
 `--rollback 1`); decision routers send each request to a deployment chosen by a decision model (train it on your traffic
-with `forge datasets from-conversations --as-decision`); `/v1/messages` serves Anthropic-format clients.
+with `ancore datasets from-conversations --as-decision`); `/v1/messages` serves Anthropic-format clients.
 
-**Organizing and cost.** Data pipelines (`forge pipelines run`), collections, run tags, code versions (`forge project
-push/pull/versions`), org-wide secrets, and `forge billing` (GPU cost estimates and inference usage).
+**Organizing and cost.** Data pipelines (`ancore pipelines run`), collections, run tags, code versions (`ancore project
+push/pull/versions`), org-wide secrets, and `ancore billing` (GPU cost estimates and inference usage).
 `FORGE_MONTHLY_BUDGET_USD` stops new GPU runs once the month's estimate reaches it.
 
 **Signing in.** An API key is required. New people use **Request an API key** on the sign-in page; an admin approves
@@ -263,19 +263,19 @@ them (their own workspace, or your org with a role) and they collect their key o
 `FORGE_LOGIN_SSO=true`.
 
 **Teams and where things run.** Roles (owner, admin, member, viewer: viewers can call models but change nothing),
-invites (`forge org invite a@b.com --role viewer`), personal API keys (`forge org new-key laptop`), single sign-on with
+invites (`ancore org invite a@b.com --role viewer`), personal API keys (`ancore org new-key laptop`), single sign-on with
 any OpenID Connect provider (`FORGE_OIDC_ISSUER`, `FORGE_OIDC_CLIENT_ID`, `FORGE_OIDC_CLIENT_SECRET`, callback
 `<api>/v1/auth/oidc/callback`), SCIM user provisioning at `<api>/scim/v2` (`FORGE_SCIM_TOKEN`), and an org-wide zero
-data retention default (`forge org zdr-default --on`). More GPU machines: `forge compute add big --ssh root@host:port`,
-start `uv run python -m forge_worker --compute big`, and send a project there with `forge project settings --compute
-big`. Hosted harnesses: `forge harnesses create mine --env E --grader G` runs your environment and grader as a service
-at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `forge_sdk.remote` and your forge key). Base models deploy
-without training: `forge inference deploy --name base --model Qwen/Qwen3-0.6B`. Monthly statements:
-`forge billing statement 2026-11 --csv nov.csv` (token prices: `FORGE_PRICE_INPUT_PER_MTOK_USD`,
+data retention default (`ancore org zdr-default --on`). More GPU machines: `ancore compute add big --ssh root@host:port`,
+start `uv run python -m forge_worker --compute big`, and send a project there with `ancore project settings --compute
+big`. Hosted harnesses: `ancore harnesses create mine --env E --grader G` runs your environment and grader as a service
+at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `forge_sdk.remote` and your ancore key). Base models deploy
+without training: `ancore inference deploy --name base --model Qwen/Qwen3-0.6B`. Monthly statements:
+`ancore billing statement 2026-11 --csv nov.csv` (token prices: `FORGE_PRICE_INPUT_PER_MTOK_USD`,
 `FORGE_PRICE_OUTPUT_PER_MTOK_USD`). Workflow `check` steps poll your own function (`checks:` in forge.yaml) and gates
 can check any step output (`gate: {field: result.rows, min: 500}`). GRPO adds `entropy_bonus`,
 `top_entropy_quantile`, `generation_batch_size`, `steps_per_generation`; OPSD adds `one_step` and `eval` modes;
-`forge train tensorboard <run> -f` follows a run live. Gateway trace ids also come from `traceparent` or `X-Trace-Id`.
+`ancore train tensorboard <run> -f` follows a run live. Gateway trace ids also come from `traceparent` or `X-Trace-Id`.
 
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
 one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`

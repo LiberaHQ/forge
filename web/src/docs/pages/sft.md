@@ -2,7 +2,7 @@
 Teach the model to answer like your examples.
 
 ```bash
-forge train run --model Qwen/Qwen3-0.6B --train-dataset wp \
+ancore train run --model Qwen/Qwen3-0.6B --train-dataset wp \
   --set max_steps=125 per_device_batch_size=4 grad_accum_steps=4 max_seq_length=512 load_in_4bit=false
 ```
 
@@ -18,4 +18,4 @@ forge train run --model Qwen/Qwen3-0.6B --train-dataset wp \
 | `gradient_checkpointing` | true | Less memory, about 30% slower |
 | `precision` | fp16 | Use fp32 if the loss goes NaN |
 
-> **Tip**: On Turing GPUs (no bf16), forge keeps trainable weights in fp32 so fp16 mixed precision works.
+> **Tip**: On Turing GPUs (no bf16), ancore keeps trainable weights in fp32 so fp16 mixed precision works.

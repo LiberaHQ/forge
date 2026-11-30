@@ -3,7 +3,7 @@ Members, roles, sign-in and provisioning.
 
 ## Signing in
 
-An API key is required to sign in, to the console and to everything else. People without one click **Request an API key** on the sign-in page (email, name, what they'll use forge for). An owner or admin of the main org approves or rejects it on the **Organization** page (or `forge org requests`, `forge org approve <id>`, `forge org reject <id>`), choosing:
+An API key is required to sign in, to the console and to everything else. People without one click **Request an API key** on the sign-in page (email, name, what they'll use ancore for). An owner or admin of the main org approves or rejects it on the **Organization** page (or `ancore org requests`, `ancore org approve <id>`, `ancore org reject <id>`), choosing:
 
 | Approve as | The person gets |
 |---|---|
@@ -22,10 +22,10 @@ The requester comes back to the sign-in page in the same browser (or uses the cl
 | viewer | Look at everything and call models; change nothing |
 
 ```bash
-forge org members
-forge org invite ana@example.com --role viewer
-forge org role ana@example.com member
-forge org deactivate ana@example.com
+ancore org members
+ancore org invite ana@example.com --role viewer
+ancore org role ana@example.com member
+ancore org deactivate ana@example.com
 ```
 
 Invited people sign in with Google or SSO (when `FORGE_LOGIN_SSO=true`) and join with their role; otherwise give them a key from **API keys → Generate key**. Deactivated members' keys stop working; their runs stay.
@@ -38,14 +38,14 @@ Owners and admins of the main org manage every key on the **Organization** page,
 - **All keys**: every key of your members and of people who got keys through requests, with who it belongs to, what it can see, last use and expiry. **Edit** renames it, changes what it sees or its expiry; **Remove** stops it working; **New key** makes another for the same person.
 - **Generate key**: for someone who already has an account, or a new person by email.
 
-CLI: `forge org all-keys`, `forge org give-key a@b.com`, `forge org edit-key forge_ab12 --scope all --no-expiry`, `forge org remove-key forge_ab12`.
+CLI: `ancore org all-keys`, `ancore org give-key a@b.com`, `ancore org edit-key forge_ab12 --scope all --no-expiry`, `ancore org remove-key forge_ab12`.
 
 Your own keys:
 
 ```bash
-forge org new-key laptop --days 90
-forge org keys
-forge org revoke-key <id>
+ancore org new-key laptop --days 90
+ancore org keys
+ancore org revoke-key <id>
 ```
 
 A key you make while signed in with a limited key shares that key's projects. A new key made from a full key sees only the projects created with it (`--all-projects`, or the checkbox on the Organization page, gives it everything your account can see). Keys made before this existed, and console sessions, see all of your projects.

@@ -1,5 +1,5 @@
 """Code pushed from the browser: a .zip (or .tar.gz) of the folder holding forge.yaml becomes a project version,
-bundled exactly as `forge project push` bundles it, so the same files give the same version."""
+bundled exactly as `ancore project push` bundles it, so the same files give the same version."""
 
 from __future__ import annotations
 

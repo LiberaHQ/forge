@@ -2,8 +2,8 @@
 A stronger model writes the answers; your small model learns them.
 
 ```bash
-forge secrets put --key TEACHER_KEY
-forge train run --method distill --model Qwen/Qwen3-0.6B --train-dataset prompts \
+ancore secrets put --key TEACHER_KEY
+ancore train run --method distill --model Qwen/Qwen3-0.6B --train-dataset prompts \
   --teacher-url https://openrouter.ai/api/v1 --teacher-model anthropic/claude-haiku-5.5 \
   --teacher-key-secret TEACHER_KEY --teacher-system "Write vivid, complete stories."
 ```

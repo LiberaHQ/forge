@@ -2,12 +2,12 @@
 What your runs cost and how much inference you used.
 
 ```bash
-forge billing                         # last 30 days: GPU spend by project and run type, inference usage
-forge billing statement 2026-11       # line items for a month
-forge billing statement 2026-11 --csv nov.csv
+ancore billing                         # last 30 days: GPU spend by project and run type, inference usage
+ancore billing statement 2026-11       # line items for a month
+ancore billing statement 2026-11 --csv nov.csv
 ```
 
-GPU costs are estimates: each run's minutes at its machine's hourly price. Inference lines are tokens at `FORGE_PRICE_INPUT_PER_MTOK_USD` and `FORGE_PRICE_OUTPUT_PER_MTOK_USD`. forge doesn't charge a card.
+GPU costs are estimates: each run's minutes at its machine's hourly price. Inference lines are tokens at `FORGE_PRICE_INPUT_PER_MTOK_USD` and `FORGE_PRICE_OUTPUT_PER_MTOK_USD`. ancore doesn't charge a card.
 
 ## Monthly budget
 

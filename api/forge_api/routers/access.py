@@ -34,7 +34,7 @@ def _limited(request: Request, per_hour: int = 5) -> bool:
     from .routing import _redis
 
     ip = request.client.host if request.client else "?"
-    key = f"forge:access:{ip}:{int(time.time() // 3600)}"
+    key = f"ancore:access:{ip}:{int(time.time() // 3600)}"
     try:
         n = _redis().incr(key)
         _redis().expire(key, 3700)
@@ -53,7 +53,7 @@ class RequestIn(BaseModel):
 def request_access(body: RequestIn, request: Request, db: Session = Depends(get_db)) -> dict:
     """Ask for an API key. Returns a claim code, shown once: keep it to check the status and collect the key."""
     if not get_settings().access_requests:
-        raise HTTPException(403, "this forge doesn't take key requests; ask an admin for a key")
+        raise HTTPException(403, "this ancore doesn't take key requests; ask an admin for a key")
     if _limited(request):
         raise HTTPException(429, "too many requests from here; try again in an hour")
     email = body.email.strip().lower()

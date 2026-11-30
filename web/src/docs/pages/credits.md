@@ -25,9 +25,9 @@ What happens at $0:
 
 ## Cost estimate before a run
 
-Before a run is queued, forge estimates it: the number of steps (`max_steps`, or epochs × dataset rows ÷ rows per step), times the median seconds per step of your earlier runs of the same kind and model (a rough guess from the model's size when there are none yet), plus about 90 seconds of setup, times the GPU's hourly price and the markup.
+Before a run is queued, ancore estimates it: the number of steps (`max_steps`, or epochs × dataset rows ÷ rows per step), times the median seconds per step of your earlier runs of the same kind and model (a rough guess from the model's size when there are none yet), plus about 90 seconds of setup, times the GPU's hourly price and the markup.
 
-- The **New run** form shows the estimate as you edit the spec; `forge train` prints it before queuing.
+- The **New run** form shows the estimate as you edit the spec; `ancore train` prints it before queuing.
 - A run is refused (402) when even `FORGE_CREDIT_BLOCK_FACTOR` (0.75) of its estimate is more than your balance, since estimates are rough. Lower `max_steps` or add credit.
 - `POST /v1/projects/{id}/runs/estimate` with `{"kind", "spec"}` returns the estimate without queuing anything.
 
@@ -38,15 +38,15 @@ A run that fails because of the platform is refunded in full: the GPU machine be
 ## Low credit alerts
 
 - Under `FORGE_CREDIT_LOW_USD` ($2.00) the console shows a banner on every page, red at $0.
-- forge sends an alert, at most once a day, when your balance drops under that line, and right away when a run or the serving machine is stopped for lack of credit, or a run is refunded.
+- ancore sends an alert, at most once a day, when your balance drops under that line, and right away when a run or the serving machine is stopped for lack of credit, or a run is refunded.
 - Alerts go by email when SMTP is set, and to a webhook when `FORGE_ALERT_WEBHOOK_URL` is set. The webhook gets JSON: `{"event", "email", "user_id", "subject", "message", "time", ...}` with `event` one of `credit_low`, `run_stopped_no_credit`, `serving_stopped_no_credit`, `run_refunded`.
 
 ```bash
 FORGE_SMTP_HOST=smtp.example.com
 FORGE_SMTP_PORT=587
-FORGE_SMTP_USER=forge@example.com
+FORGE_SMTP_USER=ancore@example.com
 FORGE_SMTP_PASSWORD=...
-FORGE_SMTP_FROM=forge@example.com
+FORGE_SMTP_FROM=ancore@example.com
 FORGE_ALERT_WEBHOOK_URL=https://hooks.slack.com/...   # optional
 ```
 
@@ -58,7 +58,7 @@ FORGE_ALERT_WEBHOOK_URL=https://hooks.slack.com/...   # optional
 2. **Send USDC on Base** to the deposit address shown, from a linked wallet. Either use **Send** on the page (it switches your wallet to Base and sends the transfer) or send from any wallet or exchange withdrawal that comes *from* your linked address.
 3. **Credit arrives by itself.** The worker reads USDC transfers to the deposit address from the chain every 30 seconds and credits each one after `FORGE_BASE_CONFIRMATIONS` blocks (about 20 seconds on Base). To skip the wait, paste the transaction hash and press **Check**.
 
-From the CLI: `forge credits` (balance and history), `forge credits deposit` (address, wallets, deposits) and `forge credits claim 0x…` (check a transaction).
+From the CLI: `ancore credits` (balance and history), `ancore credits deposit` (address, wallets, deposits) and `ancore credits claim 0x…` (check a transaction).
 
 Things to know:
 
@@ -70,7 +70,7 @@ Things to know:
 
 ## Setting it up
 
-You need a wallet you control on Base to receive USDC. forge only needs its **address**; it never holds a private key.
+You need a wallet you control on Base to receive USDC. ancore only needs its **address**; it never holds a private key.
 
 ```bash
 FORGE_CREDITS_ENABLED=true
@@ -85,4 +85,4 @@ The public RPC is rate-limited; for production use one from a node provider (Alc
 
 ## Admins
 
-The Organization page lists everyone's balance and the recent USDC deposits. **Add / remove credit** grants credit (a free trial, a refund) or takes it away, and an unmatched deposit can be assigned to a person. CLI: `forge org grant a@b.com 10 --note trial`.
+The Organization page lists everyone's balance and the recent USDC deposits. **Add / remove credit** grants credit (a free trial, a refund) or takes it away, and an unmatched deposit can be assigned to a person. CLI: `ancore org grant a@b.com 10 --note trial`.

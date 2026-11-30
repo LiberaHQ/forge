@@ -18,8 +18,8 @@ judges:
 ```
 
 ```bash
-forge judge run --judge review --run <eval> --secret JUDGE_API_KEY
-forge judge show <judge-run>
+ancore judge run --judge review --run <eval> --secret JUDGE_API_KEY
+ancore judge show <judge-run>
 ```
 
 The result counts each label and averages scores. Write your own by subclassing `Judge` and returning a dict from `annotate(trace, params)`.

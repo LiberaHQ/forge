@@ -1,9 +1,9 @@
-"""Read-only MCP server over the forge API, for coding agents (Claude Code, Cursor, ...).
+"""Read-only MCP server over the ancore API, for coding agents (Claude Code, Cursor, ...).
 
-    forge mcp                 # stdio server (what agents launch)
-    forge mcp install         # prints/runs the command that registers it with Claude Code
+    ancore mcp                 # stdio server (what agents launch)
+    ancore mcp install         # prints/runs the command that registers it with Claude Code
 
-It uses the same API key as the CLI (forge login or FORGE_API_KEY) and can only read.
+It uses the same API key as the CLI (ancore login or FORGE_API_KEY) and can only read.
 Never print to stdout here: stdout is the protocol channel.
 """
 
@@ -21,9 +21,9 @@ from . import config
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 server = MCPServer(
-    name="forge",
+    name="ancore",
     instructions=(
-        "Read-only access to the user's forge platform: projects, datasets, training and eval runs, logs, "
+        "Read-only access to the user's ancore platform: projects, datasets, training and eval runs, logs, "
         "metrics, eval scores and traces, checkpoints, deployments, usage and routers. Run ids may be given as "
         "the first 8 characters shown in tables. Nothing here can start, change or delete anything."
     ),
@@ -37,13 +37,13 @@ class ForgeError(RuntimeError):
 def _get(path: str, params: dict | None = None) -> Any:
     key = config.api_key()
     if not key:
-        raise ForgeError("not logged in: run `forge login` or set FORGE_API_KEY")
+        raise ForgeError("not logged in: run `ancore login` or set FORGE_API_KEY")
     try:
         r = httpx.get(
             f"{config.api_url()}{path}", params=params, headers={"Authorization": f"Bearer {key}"}, timeout=30
         )
     except httpx.HTTPError as e:
-        raise ForgeError(f"forge API at {config.api_url()} is not reachable ({e.__class__.__name__})") from e
+        raise ForgeError(f"ancore API at {config.api_url()} is not reachable ({e.__class__.__name__})") from e
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail", r.text)
@@ -226,7 +226,7 @@ def list_collections(project: str) -> list[dict]:
 
 @server.tool(annotations=READ_ONLY)
 def code_versions(project: str) -> list[dict]:
-    """Pushed versions of the project's code (forge project push)."""
+    """Pushed versions of the project's code (ancore project push)."""
     return _get(f"/v1/projects/{_project(project)['id']}/versions")
 
 

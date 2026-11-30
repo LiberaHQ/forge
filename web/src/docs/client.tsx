@@ -128,7 +128,7 @@ export function MobileNav({ groups, current }: { groups: { group: string; pages:
           <div className="absolute inset-0 bg-zinc-900/30" onClick={() => setOpen(false)} />
           <nav className="absolute inset-y-0 left-0 w-[85%] max-w-xs overflow-y-auto bg-white px-4 py-5 shadow-2xl">
             <div className="mb-5 flex items-center justify-between">
-              <span className="font-serif text-[22px]">forge <span className="font-sans text-sm text-zinc-400">docs</span></span>
+              <span className="font-serif text-[22px]">ancore <span className="font-sans text-sm text-zinc-400">docs</span></span>
               <button onClick={() => setOpen(false)} aria-label="Close the menu" className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100">✕</button>
             </div>
             <div className="mb-5 flex gap-4 border-b border-zinc-100 pb-4 text-sm">

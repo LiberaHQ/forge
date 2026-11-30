@@ -142,7 +142,7 @@ def settle(db: Session, run: Run) -> None:
         notify.alert(
             user,
             "run_refunded",
-            f"forge: {short} failed and was refunded",
+            f"ancore: {short} failed and was refunded",
             f"Your {short} failed because of a problem on our side ({run.error}). "
             f"The ${cents / 100:.2f} it used has been refunded to your credit.",
             run_id=str(run.id),
@@ -152,7 +152,7 @@ def settle(db: Session, run: Run) -> None:
         notify.alert(
             user,
             "run_stopped_no_credit",
-            f"forge: {short} stopped, out of credit",
+            f"ancore: {short} stopped, out of credit",
             f"Your {short} was stopped: {err}. Add credit on the Credits page, then continue the run.",
             run_id=str(run.id),
         )
@@ -260,7 +260,7 @@ def bill_serving(db: Session, node) -> str | None:
         notify.alert(
             user,
             "serving_stopped_no_credit",
-            "forge: serving stopped, out of credit",
+            "ancore: serving stopped, out of credit",
             "The serving machine you started was stopped because your credit ran out. Your deployments "
             "answer 503 until serving is started again; add credit on the Credits page first.",
         )
@@ -295,8 +295,8 @@ def low_balance_sweep(db: Session) -> int:
         notify.alert(
             user,
             "credit_low",
-            f"forge: your credit is low (${have / 100:.2f})",
-            f"Your forge credit is ${have / 100:.2f}. Runs, requests and serving stop at $0; "
+            f"ancore: your credit is low (${have / 100:.2f})",
+            f"Your ancore credit is ${have / 100:.2f}. Runs, requests and serving stop at $0; "
             "add credit with USDC on the Credits page.",
             balance_usd=have / 100,
         )

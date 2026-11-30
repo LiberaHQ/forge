@@ -702,7 +702,7 @@ def statement(db: Session, user: User, month: str) -> dict:
             "input_per_mtok_usd": s.price_input_per_mtok_usd,
             "output_per_mtok_usd": s.price_output_per_mtok_usd,
         },
-        "note": "Estimates from your GPU hourly price and token prices; forge does not charge a card.",
+        "note": "Estimates from your GPU hourly price and token prices; ancore does not charge a card.",
         "lines": lines,
     }
 

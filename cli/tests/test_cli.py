@@ -13,4 +13,4 @@ def test_commands_need_login(monkeypatch, tmp_path):
     monkeypatch.delenv("FORGE_API_KEY", raising=False)
     monkeypatch.setenv("FORGE_CONFIG_DIR", str(tmp_path))
     r = CliRunner().invoke(app, ["project", "list"])
-    assert r.exit_code == 1 and "forge login" in r.output
+    assert r.exit_code == 1 and "ancore login" in r.output

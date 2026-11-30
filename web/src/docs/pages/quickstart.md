@@ -3,14 +3,15 @@ From an empty project to a fine-tuned model behind an API, in about ten commands
 
 ## Before you start
 
-- The forge API, worker and console are running (see [self-hosting](/docs/self-hosting)).
+- The ancore API, worker and console are running (see [self-hosting](/docs/self-hosting)).
 - A GPU machine is set in `.env` (`FORGE_GPU_SSH_HOST`, `FORGE_GPU_SSH_PORT`) and reachable with your SSH key.
 
-## 1. Sign in
+## 1. Install the CLI and sign in
 
 ```bash
-forge login --api-url http://localhost:8800
-forge whoami
+uv tool install "git+https://github.com/LiberaHQ/forge#subdirectory=cli"
+ancore login                                   # https://api.ancore.si; add --api-url for your own server
+ancore whoami
 ```
 
 The console signs in with an API key too. No key yet? Click **Request an API key** on the sign-in page; an admin approves it and you collect it there.
@@ -18,8 +19,8 @@ The console signs in with an API key too. No key yet? Click **Request an API key
 ## 2. Create a project and upload data
 
 ```bash
-forge project init stories
-forge datasets upload train.jsonl --name wp
+ancore project init stories
+ancore datasets upload train.jsonl --name wp
 ```
 
 Each line is a chat example (`{"messages": [...]}`) or a prompt with its answer (`{"prompt": ..., "completion": ...}`). The CLI checks every line before uploading.
@@ -27,8 +28,8 @@ Each line is a chat example (`{"messages": [...]}`) or a prompt with its answer 
 ## 3. Train
 
 ```bash
-forge train run --model Qwen/Qwen3-0.6B --train-dataset wp --set max_steps=100
-forge train logs <run> -f
+ancore train run --model Qwen/Qwen3-0.6B --train-dataset wp --set max_steps=100
+ancore train logs <run> -f
 ```
 
 The worker copies your data to the GPU machine, trains a LoRA adapter, saves checkpoints as it goes and stores the final adapter.
@@ -38,9 +39,9 @@ The worker copies your data to the GPU machine, trains a LoRA adapter, saves che
 Evals are Python classes registered in a `forge.yaml` (see [evals](/docs/evals)). From that folder:
 
 ```bash
-forge datasets upload tasks.jsonl --name story-prompts --kind eval
-forge eval run --harness story --dataset story-prompts --run <training-run>
-forge eval run --harness story --dataset story-prompts --model Qwen/Qwen3-0.6B
+ancore datasets upload tasks.jsonl --name story-prompts --kind eval
+ancore eval run --harness story --dataset story-prompts --run <training-run>
+ancore eval run --harness story --dataset story-prompts --model Qwen/Qwen3-0.6B
 ```
 
 Compare the two runs on the console's **Compare** page.
@@ -48,15 +49,15 @@ Compare the two runs on the console's **Compare** page.
 ## 5. Deploy and call it
 
 ```bash
-forge checkpoints promote --run <training-run>
-forge inference deploy --name story-model --run <training-run>
-forge serving start
+ancore checkpoints promote --run <training-run>
+ancore inference deploy --name story-model --run <training-run>
+ancore serving start
 ```
 
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:8800/v1", api_key="<your forge key>")
+client = OpenAI(base_url="http://localhost:8800/v1", api_key="<your ancore key>")
 reply = client.chat.completions.create(
     model="stories/story-model",
     messages=[{"role": "user", "content": "Write a two-line poem about rain."}],

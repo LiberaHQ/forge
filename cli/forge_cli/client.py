@@ -1,4 +1,4 @@
-"""HTTP client for the forge API with friendly errors."""
+"""HTTP client for the ancore API with friendly errors."""
 
 from __future__ import annotations
 
@@ -29,14 +29,14 @@ def fail(msg: str) -> typer.Exit:
 
 def call(method: str, path: str, json: Any = None, params: dict | None = None, need_key: bool = True) -> Any:
     if need_key and not config.api_key():
-        raise fail("not logged in. Run [bold]forge login[/bold] first.")
+        raise fail("not logged in. Run [bold]ancore login[/bold] first.")
     try:
         with _client() as c:
             r = c.request(method, path, json=json, params=params)
     except httpx.HTTPError as e:
-        raise fail(f"can't reach the forge API at {config.api_url()} ({e.__class__.__name__}). Is it running?") from e
+        raise fail(f"can't reach the ancore API at {config.api_url()} ({e.__class__.__name__}). Is it running?") from e
     if r.status_code == 401:
-        raise fail("your API key was rejected. Run [bold]forge login[/bold] again.")
+        raise fail("your API key was rejected. Run [bold]ancore login[/bold] again.")
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail", r.text)

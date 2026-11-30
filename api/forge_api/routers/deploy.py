@@ -218,7 +218,7 @@ def deploy(
         ck, run = checkpoint_for(db, user, body.checkpoint_id)
         if ck.promotion_status != PromotionStatus.available:
             raise HTTPException(
-                409, f"checkpoint is {ck.promotion_status.value}: promote it first (forge checkpoints promote <id>)"
+                409, f"checkpoint is {ck.promotion_status.value}: promote it first (ancore checkpoints promote <id>)"
             )
         d = Deployment(
             project_id=project_id, name=body.name, checkpoint_id=ck.id, base_model=run.spec.get("model", ""), zdr=zdr
@@ -356,7 +356,7 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
                 "id": f"{p.name}/{d.name}",
                 "object": "model",
                 "created": int(d.created_at.timestamp()),
-                "owned_by": "forge",
+                "owned_by": "ancore",
             }
             for d, p in rows
         ]

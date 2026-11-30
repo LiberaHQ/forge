@@ -1,6 +1,6 @@
 """Hosted harnesses: the platform runs your environment + grader as a service. Evals anywhere (including your
 own scripts) use it with forge_sdk.remote.HttpEnvironment/HttpGrader pointed at /v1/harnesses/{id}/h and
-your forge API key."""
+your ancore API key."""
 
 from __future__ import annotations
 

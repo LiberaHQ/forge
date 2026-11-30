@@ -1,10 +1,10 @@
 # Python SDK
-Drive forge from notebooks and scripts.
+Drive ancore from notebooks and scripts.
 
 ```python
 from forge_sdk import Client
 
-fc = Client()  # FORGE_API_URL / FORGE_API_KEY, or your forge login
+fc = Client()  # FORGE_API_URL / FORGE_API_KEY, or your ancore login
 ds = fc.datasets.create("stories", "math", kind="eval")
 fc.datasets.add_tasks(ds, [{"id": "1", "prompt": "2+2?", "grader_params": {"answer": 4}}])
 

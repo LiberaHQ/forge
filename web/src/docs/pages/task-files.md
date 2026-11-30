@@ -1,10 +1,10 @@
 # Task files
 Files your tasks refer to: CSVs, images, repository snapshots.
 
-Upload a file once; forge names it by its content hash.
+Upload a file once; ancore names it by its content hash.
 
 ```bash
-forge blobs upload sales.csv
+ancore blobs upload sales.csv
 # sales.csv  →  blob:3f8a…
 ```
 

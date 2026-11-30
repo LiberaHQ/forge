@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-DEFAULT_URL = "http://localhost:8800"
+DEFAULT_URL = "https://api.ancore.si"
 
 
 def config_dir() -> Path:

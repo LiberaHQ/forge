@@ -65,5 +65,5 @@ def test_stdio_handshake():
     )
     lines = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip()]
     assert lines, p.stderr[-2000:]
-    assert lines[0]["result"]["serverInfo"]["name"] == "forge"
+    assert lines[0]["result"]["serverInfo"]["name"] == "ancore"
     assert any(t["name"] == "compare_evals" for t in lines[1]["result"]["tools"])

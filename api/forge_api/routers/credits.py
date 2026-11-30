@@ -139,7 +139,7 @@ def challenge(body: ChallengeIn, user: User = Depends(current_user)) -> dict:
     addr = body.address.lower()
     issued = int(time.time())
     message = (
-        f"Link this wallet to forge account {user.email}.\n"
+        f"Link this wallet to ancore account {user.email}.\n"
         f"Wallet: {addr}\nIssued: {issued}\n"
         "Signing is free and doesn't send a transaction."
     )

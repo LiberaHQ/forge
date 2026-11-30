@@ -12,7 +12,7 @@ Your service answers JSON `POST`s:
 | `/grade` | `{episode_id, task, params, messages, metadata}` | `{score, explanation}` |
 | `/close` | `{episode_id}` | `{}` (optional) |
 
-Point forge at it:
+Point ancore at it:
 
 ```yaml
 environments:
@@ -25,10 +25,10 @@ Pass `--secret HARNESS_KEY`; it's sent as `Authorization: Bearer`. Calls are ret
 
 ## Hosted harnesses
 
-Let forge run it for you:
+Let ancore run it for you:
 
 ```bash
-forge harnesses create mine --env analyst --grader number --secret DB_URL
+ancore harnesses create mine --env analyst --grader number --secret DB_URL
 ```
 
-The worker runs your environment and grader as a service with only the named secrets; it's reachable at `<api>/v1/harnesses/<id>/h` with your forge API key, so evals anywhere can use it with `HttpEnvironment` and `api_key_env: FORGE_API_KEY`. `forge harnesses stop|start|delete mine`.
+The worker runs your environment and grader as a service with only the named secrets; it's reachable at `<api>/v1/harnesses/<id>/h` with your ancore API key, so evals anywhere can use it with `HttpEnvironment` and `api_key_env: FORGE_API_KEY`. `ancore harnesses stop|start|delete mine`.

@@ -17,9 +17,9 @@ Eval tasks may carry any extra fields (an `id`, the expected `answer`, a [task f
 ## Upload
 
 ```bash
-forge datasets upload data.jsonl --name wp                 # training data
-forge datasets upload tasks.jsonl --name math --kind eval   # eval tasks
-forge datasets preview wp
+ancore datasets upload data.jsonl --name wp                 # training data
+ancore datasets upload tasks.jsonl --name math --kind eval   # eval tasks
+ancore datasets preview wp
 ```
 
 From Python:
@@ -35,7 +35,7 @@ fc.datasets.add_tasks(ds, [{"id": "1", "prompt": "2+2?", "grader_params": {"answ
 ## From production traffic
 
 ```bash
-forge datasets from-conversations --name good-answers --deployment story-model --min-score 1
+ancore datasets from-conversations --name good-answers --deployment story-model --min-score 1
 ```
 
 Turns logged conversations (optionally only those your [online eval](/docs/online-evals) scored well) into a training set. With `--as-decision` each row becomes `{"input", "label": <deployment>}`, training data for a [decision router](/docs/routers).

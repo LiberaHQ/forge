@@ -1,4 +1,4 @@
-"""forge eval: run evals defined with forge_sdk."""
+"""ancore eval: run evals defined with forge_sdk."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 # Training overview
-Every way to train in forge, and the options they share.
+Every way to train in ancore, and the options they share.
 
 | Method | `--method` | Learns from |
 |---|---|---|
@@ -16,13 +16,13 @@ All methods train a LoRA adapter on an open base model (`--model Qwen/Qwen3-0.6B
 | Option | CLI | What it does |
 |---|---|---|
 | Warm start | `--from-checkpoint <id>`, `--from-hf repo@rev` | Keep training an adapter (private Hugging Face repos: `--secret HF_TOKEN`) |
-| More steps | `forge train continue <run> --steps 50` | A new run that resumes a finished one with the same settings |
+| More steps | `ancore train continue <run> --steps 50` | A new run that resumes a finished one with the same settings |
 | Mixtures | `--mix other:200`, `--set mixture=proportional` | Several datasets, by row count or weight |
 | Curriculum | `--in-order` | Keep dataset order instead of shuffling |
 | Schedule | `--lr-schedule cosine\|linear\|constant\|inverse_sqrt`, `--set min_lr_ratio=0.1 weight_decay=0.01` | Learning-rate shape |
 | Held-out loss | `--eval-every 25`, `--set eval_before_train=true` | Loss on rows training never sees |
 | Step checkpoints | `--keep-checkpoints 3` | Kept, stored and each evaluated if the run has an eval |
-| TensorBoard | `--tensorboard`, then `forge train tensorboard <run> -f` | Event files synced while training runs |
+| TensorBoard | `--tensorboard`, then `ancore train tensorboard <run> -f` | Event files synced while training runs |
 | Secrets | `--secret NAME` | Passed to the trainer only |
 | Machine | `--set compute=big` | Which [GPU machine](/docs/compute) runs it |
 

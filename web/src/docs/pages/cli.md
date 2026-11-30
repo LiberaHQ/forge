@@ -1,5 +1,5 @@
 # CLI reference
-Every `forge` command group. Add `--help` to any command for its options.
+Every `ancore` command group. Add `--help` to any command for its options.
 
 | Group | Commands |
 |---|---|

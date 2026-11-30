@@ -185,7 +185,7 @@ def rate_limited(router_id: uuid.UUID, authorization: str, rpm: int) -> int | No
     If Redis is down, requests are allowed (better than an outage)."""
     window = int(time.time() // 60)
     who = hashlib.sha256(authorization.encode()).hexdigest()[:16]
-    key = f"forge:rl:{router_id}:{who}:{window}"
+    key = f"ancore:rl:{router_id}:{who}:{window}"
     try:
         pipe = _redis().pipeline()
         pipe.incr(key)

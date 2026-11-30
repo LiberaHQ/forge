@@ -136,7 +136,7 @@ class EvalJob:
                     if ds is None or ds.r2_key is None or not storage.exists(ds.r2_key):
                         raise EvalFailed(f"dataset '{es.get('dataset')}' has no uploaded file")
                 if not storage.exists(spec["bundle"]):
-                    raise EvalFailed("the code bundle is missing from storage; run forge eval run again")
+                    raise EvalFailed("the code bundle is missing from storage; run ancore eval run again")
                 adapter_prefix = None
                 if spec.get("checkpoint_id"):
                     ck = db.get(Checkpoint, uuid.UUID(str(spec["checkpoint_id"])))
@@ -381,7 +381,7 @@ class EvalJob:
                 continue
             key = f"blobs/{project_id}/{sha}"
             if not get_storage().exists(key):
-                raise EvalFailed(f"task file blob:{sha[:12]}… was never uploaded (forge blobs upload)")
+                raise EvalFailed(f"task file blob:{sha[:12]}… was never uploaded (ancore blobs upload)")
             self._download(key, dest / sha)
 
     def _download(self, key: str, dest: Path) -> None:

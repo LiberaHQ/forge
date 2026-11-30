@@ -39,13 +39,13 @@ class Exact(Grader):
 
 **From the console:**
 
-Push your code once (`forge project push` in the folder with forge.yaml), then on the **Evals** page click **New eval**: pick a trained model (its final checkpoint) or a base model, the dataset of tasks, the code version, and the grader, environment and agent by name. Tick any secrets your code reads (an AI judge's key). The form sends `bundle: "version:latest"` (or `version:3`) and `run_id`; the API swaps in that version's code and the run's final checkpoint, and refuses names the version doesn't have.
+Push your code once (`ancore project push` in the folder with forge.yaml), then on the **Evals** page click **New eval**: pick a trained model (its final checkpoint) or a base model, the dataset of tasks, the code version, and the grader, environment and agent by name. Tick any secrets your code reads (an AI judge's key). The form sends `bundle: "version:latest"` (or `version:3`) and `run_id`; the API swaps in that version's code and the run's final checkpoint, and refuses names the version doesn't have.
 
 **From the CLI:**
 
 ```bash
-forge eval local --harness math --dataset tasks.jsonl --base-url http://localhost:8000/v1 --model my-model   # on your machine
-forge eval run --harness math --dataset math --run <training-run>                                         # on the platform
+ancore eval local --harness math --dataset tasks.jsonl --base-url http://localhost:8000/v1 --model my-model   # on your machine
+ancore eval run --harness math --dataset math --run <training-run>                                         # on the platform
 ```
 
 On the platform the model is served on the GPU and your code runs in a separate process holding only the secrets you pass with `--secret`.
@@ -66,7 +66,7 @@ On the platform the model is served on the GPU and your code runs in a separate 
 
 On the eval's page, rate answers yourself with 👍 / 👎 next to the grader's score. The Scores card then shows how often you and the grader agree (both pass at 0.5 or more, or both fail) and the average gap, and marks answers where you disagree with ≠: a quick way to check a grader before you trust it, or before you use it as a GRPO reward. API: `PUT /v1/runs/{id}/scores/{task}/rating` with `{"score": 0..1, "note"}`, `GET /v1/runs/{id}/agreement`.
 
-- `forge eval resume <eval>` reruns only the tasks that errored.
-- `forge grade run --grader G --run <eval>` rescores saved traces without calling the model.
-- `forge judge run --judge J --run <eval>` labels them ([judges](/docs/judges)).
-- `forge traces download <eval>` saves every trace as JSONL.
+- `ancore eval resume <eval>` reruns only the tasks that errored.
+- `ancore grade run --grader G --run <eval>` rescores saved traces without calling the model.
+- `ancore judge run --judge J --run <eval>` labels them ([judges](/docs/judges)).
+- `ancore traces download <eval>` saves every trace as JSONL.
