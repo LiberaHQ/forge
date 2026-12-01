@@ -29,6 +29,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { label: "Conversations", href: (p) => `/projects/${p}/conversations`, icon: "chat", match: /\/conversations$/ },
   ] },
   { group: "Analysis", items: [
+    { label: "Chat", href: () => "/chat", icon: "chat", match: /^\/chat/ },
     { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },
     { label: "Compare", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
     { label: "Credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
@@ -136,7 +137,7 @@ export default function Shell({ children }: { children: ReactNode }) {
             }} />}
           </div>
         </header>
-        <main className="w-full min-w-0 flex-1 px-8 py-8">
+        <main className={pathname === "/chat" ? "w-full min-w-0 flex-1" : "w-full min-w-0 flex-1 px-8 py-8"}>
           {needProject && !pid && pathname === "/projects" && (
             <div role="status" className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900">
               <span className="mt-0.5">ⓘ</span>
@@ -146,7 +147,7 @@ export default function Shell({ children }: { children: ReactNode }) {
               <button onClick={() => setNeedProject(null)} aria-label="Dismiss" className="text-amber-700 hover:text-amber-950">✕</button>
             </div>
           )}
-          {pathname !== "/credits" && <CreditBanner />}
+          {pathname !== "/credits" && pathname !== "/chat" && <CreditBanner />}
           {children}
         </main>
       </div>

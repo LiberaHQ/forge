@@ -364,6 +364,52 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
     }
 
 
+@router.get("/chat/models")
+def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """Everything you could chat with (the console's Chat page): your deployments with whether they answer right now,
+    and your routers. status: ready, offline (no serving machine is up), provisioning or failed."""
+    live = _node(db) is not None
+    rows = db.execute(
+        select(Deployment, Project)
+        .join(Project, Project.id == Deployment.project_id)
+        .where(visible_projects(user))
+        .order_by(Project.name, Deployment.name)
+    ).all()
+    out = []
+    for d, p in rows:
+        status = d.status.value
+        if d.status == DeploymentStatus.ready and not live:
+            status = "offline"
+        out.append(
+            {
+                "id": f"{p.name}/{d.name}",
+                "kind": "deployment",
+                "project": p.name,
+                "name": d.name,
+                "base_model": d.base_model,
+                "fine_tuned": d.checkpoint_id is not None,
+                "status": status,
+                "defaults": d.defaults or {},
+            }
+        )
+    for r, p in db.execute(
+        select(Router, Project).join(Project, Project.id == Router.project_id).where(visible_projects(user))
+    ).all():
+        out.append(
+            {
+                "id": f"{p.name}/{r.name}",
+                "kind": "router",
+                "project": p.name,
+                "name": r.name,
+                "base_model": "",
+                "fine_tuned": True,
+                "status": "ready" if live else "offline",
+                "defaults": {},
+            }
+        )
+    return {"serving": live, "models": out}
+
+
 async def _decide(node_url: str, body: dict) -> dict:
     async with httpx.AsyncClient(timeout=60) as c:
         r = await c.post(f"{node_url}/v1/decide", json=body)

@@ -160,3 +160,41 @@ def test_queue_position_and_wait(client, make_user):
         s.commit()
     q = client.get(f"/v1/projects/{pid}/queue", headers=h).json()
     assert q["machines_up"] == 0 and q["runs"][a["id"]]["wait_seconds"] is None
+
+
+def test_chat_models_lists_deployments_with_status(client, make_user):
+    from forge_api.models import Deployment, DeploymentStatus, ServingNode
+
+    h = make_user()
+    pid = _project(client, h, "chatp")
+    with db.SessionLocal() as s:
+        s.add(Deployment(project_id=pid, name="base-qwen", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.add(
+            Deployment(
+                project_id=pid, name="loading", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.provisioning
+            )
+        )
+        s.commit()
+    r = client.get("/v1/chat/models", headers=h).json()
+    by = {m["name"]: m for m in r["models"]}
+    assert r["serving"] is False
+    assert (
+        by["base-qwen"]["status"] == "offline" and by["base-qwen"]["fine_tuned"] is False
+    )  # ready, but nothing serves
+    assert by["base-qwen"]["id"] == "chatp/base-qwen" and by["loading"]["status"] == "provisioning"
+    with db.SessionLocal() as s:
+        s.merge(
+            ServingNode(
+                id="default",
+                base_model="Qwen/Qwen3-0.6B",
+                url="http://127.0.0.1:9",
+                healthy=True,
+                desired=True,
+                heartbeat_at=datetime.now(UTC),
+            )
+        )
+        s.commit()
+    r = client.get("/v1/chat/models", headers=h).json()
+    assert r["serving"] is True and {m["name"]: m for m in r["models"]}["base-qwen"]["status"] == "ready"
+    other = client.get("/v1/chat/models", headers=make_user("someone@else.com")).json()
+    assert all(m["project"] != "chatp" for m in other["models"])  # only your own projects
