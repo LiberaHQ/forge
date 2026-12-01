@@ -304,13 +304,15 @@ function Features() {
               ))}
             </div>
           </Tile>
-          <Tile title="Two GPUs, one pool"
-            body="Add GPU machines and runs go to whichever is free. If one drops, its runs and serving move to the other.">
-            <div className="space-y-1.5 font-mono text-[12px]">
-              {[["GTX 1660 Super", "training"], ["RTX 2070 Super", "serving"]].map(([g, s]) => (
-                <div key={g} className="flex items-center justify-between rounded-lg border border-[#efece5] px-3 py-1.5">
-                  <span className="flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full bg-[#2fa55a]" />{g}</span><span className="text-[#a29d91]">{s}</span>
-                </div>
+          <Tile title="Workflows with quality gates"
+            body="Chain train, evaluate and deploy into one workflow. A new model only ships when it beats your score, and you can ask to approve it first.">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+              {[["train", "done"], ["eval ≥ 0.8", "done"], ["approve", "you"], ["deploy", "next"]].map(([step, state], i) => (
+                <span key={step} className="flex items-center gap-1.5">
+                  {i > 0 && <span className="text-[#c9c4b8]">→</span>}
+                  <span className={`rounded-md border px-2 py-1 ${state === "done" ? "border-[#cfe7d6] bg-[#f1f9f3] text-[#2f7a3e]"
+                    : state === "you" ? "border-[#ead9cf] bg-[#fff6f1] text-[#b94818]" : "border-[#efece5] text-[#a29d91]"}`}>{step}</span>
+                </span>
               ))}
             </div>
           </Tile>
