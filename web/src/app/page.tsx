@@ -4,8 +4,8 @@ import { ArchitectureDiagram, CHAINS } from "@/components/Architecture";
 import { LogoMark, X_URL, XIcon, XLink } from "@/components/Logo";
 import { PlatformMenu } from "@/components/PlatformMenu";
 
-// Marketing homepage. Every number and example on it comes from real Ancore runs on the practice GPUs
-// (Qwen3-0.6B on the GPU pool), so nothing here is a made-up customer or claim.
+// Marketing homepage. The numbers on it come from real Ancore runs
+// (Qwen3-0.6B on the GPU pool), so nothing here is a made-up customer or claim. The hero chat (XYZ Company) is an illustration.
 
 const EMBER = "#d9541e";
 const STACK = ["Qwen3", "PyTorch", "TRL", "PEFT / LoRA", "FastAPI", "Postgres", "Redis", "S3 / R2"];
@@ -137,8 +137,9 @@ function Hero() {
   );
 }
 
-/** A still of the Chat page: the model picker, a question and the fine-tuned model's real answer. */
+/** A still of the Chat page: a model fine-tuned on company reports answering a question about one (an example). */
 function ChatPreview() {
+  const rows: [string, string][] = [["Profit before tax", "$12.4M"], ["Income tax", "$2.9M"], ["Tax share of profit", "23.4%"]];
   return (
     <div className="relative">
       <div aria-hidden className="absolute -inset-6 -z-10 rounded-[32px] opacity-70 blur-2xl"
@@ -146,7 +147,7 @@ function ChatPreview() {
       <div className="overflow-hidden rounded-2xl border border-[#e2ded4] bg-white shadow-[0_30px_80px_-30px_rgba(28,27,24,0.35)]">
         <div className="flex items-center justify-between border-b border-[#efece5] px-4 py-3">
           <div className="flex items-center gap-2 text-[14px] font-medium">
-            <span className="h-2 w-2 rounded-full bg-[#2fa55a]" /> math-model
+            <span className="h-2 w-2 rounded-full bg-[#2fa55a]" /> finance-model
             <span className="rounded bg-[#f3f1ea] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[#7a756a]">fine-tuned</span>
           </div>
           <span className="font-mono text-[11px] text-[#a29d91]">Qwen3-0.6B + LoRA</span>
@@ -154,37 +155,46 @@ function ChatPreview() {
         <div className="space-y-4 px-5 py-6 text-[14px] leading-relaxed">
           <div className="flex justify-end">
             <div className="max-w-[80%] rounded-2xl rounded-br-md bg-[#f3f1ea] px-4 py-2.5">
-              A baker makes 24 muffins and sells 17. How many are left?
+              What share of XYZ Company&apos;s 2025 profit went to tax?
             </div>
           </div>
           <div className="flex gap-3">
             <div className="mt-0.5 shrink-0"><LogoMark size={20} /></div>
-            <div className="text-[#2c2a25]">
+            <div className="min-w-0 flex-1 text-[#2c2a25]">
               <p className="mb-1 text-[11px] text-[#a29d91]">Thought for a moment ▸</p>
-              The baker started with 24 muffins and sold 17, so 24 − 17 = 7.
-              <p className="mt-2 font-medium">Answer: 7</p>
+              From XYZ Company&apos;s 2025 tax report:
+              <table className="mt-2 w-full max-w-xs text-[13px]">
+                <tbody className="divide-y divide-[#f0ede6]">
+                  {rows.map(([k, v], i) => (
+                    <tr key={k}><td className="py-1 text-[#7a756a]">{k}</td>
+                      <td className={`py-1 text-right font-mono ${i === rows.length - 1 ? "font-semibold text-[#b94818]" : ""}`}>{v}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-2 font-medium">About 23% of pre-tax profit went to tax.</p>
             </div>
           </div>
           <div className="flex justify-end">
-            <div className="max-w-[80%] rounded-2xl rounded-br-md bg-[#f3f1ea] px-4 py-2.5">What is 17 times 3?</div>
+            <div className="max-w-[80%] rounded-2xl rounded-br-md bg-[#f3f1ea] px-4 py-2.5">How does that compare with 2024?</div>
           </div>
           <div className="flex gap-3">
             <div className="mt-0.5 shrink-0"><LogoMark size={20} /></div>
-            <div className="text-[#2c2a25]">17 × 3 = 51. <span className="font-medium">Answer: 51</span>
+            <div className="text-[#2c2a25]">In 2024 it was 21.8% ($2.4M on $11.0M), so the tax share rose by
+              <span className="font-medium"> 1.6 points</span>
               <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-[#c9c4b8] align-middle" />
             </div>
           </div>
         </div>
         <div className="border-t border-[#efece5] p-3">
           <div className="flex items-center gap-2 rounded-xl border border-[#e2ded4] px-3 py-2 text-[13px] text-[#a29d91]">
-            Message math-model
+            Message finance-model
             <span className="ml-auto flex h-7 w-7 items-center justify-center rounded-full text-white" style={{ background: EMBER }}>↑</span>
           </div>
         </div>
       </div>
       <div className="absolute -bottom-5 -left-4 hidden rounded-xl border border-[#e2ded4] bg-white px-4 py-3 shadow-lg sm:block">
-        <div className="font-mono text-[10px] uppercase tracking-wider text-[#a29d91]">eval · 30 tasks</div>
-        <div className="mt-1 flex items-baseline gap-2"><span className="font-serif text-[22px]">0.767</span><span className="text-[12px] text-[#2f7a3e]">mean score</span></div>
+        <div className="font-mono text-[10px] uppercase tracking-wider text-[#a29d91]">trained on</div>
+        <div className="mt-1 text-[13px] font-medium">your company&apos;s own reports</div>
       </div>
     </div>
   );
