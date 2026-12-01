@@ -2,46 +2,26 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { LogoMark, X_URL, XIcon, XLink } from "@/components/Logo";
 
-// Marketing homepage. Every number on it comes from real Ancore runs on the practice GPU
-// (Qwen3-0.6B on a GTX 1660 Super), so nothing here is a made-up customer or claim.
+// Marketing homepage. Every number and example on it comes from real Ancore runs on the practice GPUs
+// (Qwen3-0.6B on a GTX 1660 Super and an RTX 2070 Super), so nothing here is a made-up customer or claim.
 
-
-const STACK = ["Qwen3", "PyTorch", "TRL", "PEFT / LoRA", "vLLM-style LoRA serving", "FastAPI", "Postgres", "Redis", "S3 / R2"];
+const EMBER = "#d9541e";
+const STACK = ["Qwen3", "PyTorch", "TRL", "PEFT / LoRA", "FastAPI", "Postgres", "Redis", "S3 / R2"];
 
 export default function Home() {
   return (
-    <div className="flex-1 bg-[#faf9f5] font-sans text-[#1c1b18] selection:bg-[#d9541e]/20">
-      <AnnouncementBar />
+    <div className="flex-1 overflow-x-hidden bg-[#faf9f5] font-sans text-[#1c1b18] selection:bg-[#d9541e]/20">
       <Nav />
-      <main className="mx-auto max-w-6xl border-x border-[#e7e4dc]">
+      <main>
         <Hero />
         <StackStrip />
-        <PlatformSection />
-        <RouterSection />
-        <Pillar id="train" label="Train" title="Train it on your own work."
-          intro="Bring examples or a grader, pick an open model, and Ancore rents the GPU time, trains a LoRA adapter, checkpoints as it goes and brings the weights home."
-          items={[
-            ["Supervised fine-tuning from your data.", "Upload chat or prompt/answer JSONL; every line is checked before and after upload, and a broken file names the exact line."],
-            ["Reinforcement learning from your grader.", "GRPO samples several answers per prompt and learns from the scores your own Grader class gives them."],
-            ["Survives a stopped machine.", "Checkpoints every 25 steps and resumes automatically, with time and cost limits that stop runaway jobs."],
-          ]} />
-        <Pillar id="evaluate" label="Evaluate" title="Measure what matters to you."
-          intro="Write an Agent, an Environment and a Grader in plain Python. Ancore runs them against any model or checkpoint and keeps every trace."
-          items={[
-            ["Your evals, not a leaderboard.", "Register classes in forge.yaml; the same code scores base models, checkpoints and, during GRPO, training samples."],
-            ["Every answer is inspectable.", "Per-task scores in Postgres, full traces in storage, a failed-only trace viewer and task-by-task comparison of any two runs."],
-            ["Your code runs without your secrets.", "Eval code ships as a hashed bundle and runs in its own process with no platform keys, under a per-task time limit."],
-          ]} />
-        <Pillar id="serve" label="Serve" title="Production endpoints in minutes."
-          intro="Promote a checkpoint, deploy it, and call it like any OpenAI model with your Ancore key, as <project>/<name>."
-          items={[
-            ["Promotion that proves it works.", "A checkpoint is copied to a stable place and test-loaded with a real request before anything can deploy it."],
-            ["Many adapters, one GPU.", "The serving manager loads and unloads LoRA adapters per deployment and restarts the server if it dies."],
-            ["Routers for safe rollouts.", "Weighted splits, shadow traffic and per-key rate limits behind one stable model name, with usage counted per day."],
-          ]} />
+        <HowItWorks />
+        <ProductShot />
+        <Features />
+        <PaySection />
         <CliSection />
-        <TrustSection />
-        <CtaSection />
+        <Ownership />
+        <Cta />
       </main>
       <Footer />
     </div>
@@ -50,46 +30,50 @@ export default function Home() {
 
 /* ---------------------------------------------------------------- pieces */
 
-function Eyebrow({ children }: { children: ReactNode }) {
-  return (
-    <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#d9541e]">
-      <span className="text-[#c9c4b8]">[ · </span>{children}<span className="text-[#c9c4b8]"> · ]</span>
-    </p>
-  );
-}
-
-function Logo() {
+function Logo({ size = 26 }: { size?: number }) {
   return (
     <span className="flex items-center gap-2">
-      <LogoMark size={26} />
+      <LogoMark size={size} />
       <span className="font-serif text-[22px] leading-none tracking-tight">Ancore</span>
     </span>
   );
 }
 
-function AnnouncementBar() {
+function Eyebrow({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
   return (
-    <div className="bg-[#1c1b18] px-4 py-2 text-center text-[13px] text-[#f3f1ea]">
-      Deploy any checkpoint behind an OpenAI-compatible endpoint, now with routers and a playground.{" "}
-      <Link href="/playground" className="text-[#b8b2a4] hover:text-white">Try it →</Link>
+    <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] uppercase tracking-[0.18em] ${
+      dark ? "border-white/15 bg-white/5 text-[#f3b79b]" : "border-[#ead9cf] bg-white/70 text-[#b94818]"}`}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: EMBER }} />
+      {children}
+    </span>
+  );
+}
+
+function SectionHead({ label, title, children, center = true }: { label: string; title: ReactNode; children?: ReactNode; center?: boolean }) {
+  return (
+    <div className={center ? "mx-auto max-w-2xl text-center" : "max-w-xl"}>
+      <Eyebrow>{label}</Eyebrow>
+      <h2 className="mt-5 font-serif text-[38px] leading-[1.08] tracking-tight md:text-[50px]">{title}</h2>
+      {children && <p className="mt-5 text-[17px] leading-relaxed text-[#5b5850]">{children}</p>}
     </div>
   );
 }
 
 function Nav() {
-  const links = [["Platform", "#platform"], ["Train", "#train"], ["Evaluate", "#evaluate"], ["Serve", "#serve"], ["CLI", "#cli"]];
+  const links = [["How it works", "#how"], ["Features", "#features"], ["Pricing", "#pricing"], ["CLI", "#cli"]];
   return (
-    <header className="sticky top-0 z-20 border-b border-[#e7e4dc] bg-[#faf9f5]/90 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+    <header className="sticky top-0 z-30 border-b border-[#ebe7de]/80 bg-[#faf9f5]/80 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
         <Link href="/" aria-label="Ancore home"><Logo /></Link>
-        <nav className="hidden gap-7 text-[14px] text-[#5b5850] md:flex">
-          {links.map(([l, h]) => <a key={h} href={h} className="hover:text-[#1c1b18]">{l}</a>)}
-          <Link href="/docs" className="hover:text-[#1c1b18]">Docs</Link>
+        <nav className="hidden items-center gap-7 text-[14px] text-[#5b5850] md:flex">
+          {links.map(([l, h]) => <a key={h} href={h} className="transition hover:text-[#1c1b18]">{l}</a>)}
+          <Link href="/docs" className="transition hover:text-[#1c1b18]">Docs</Link>
         </nav>
-        <div className="flex items-center gap-4">
-          <XLink className="text-[#5b5850] hover:text-[#1c1b18]" />
-          <Link href="/projects" className="rounded-full bg-[#1c1b18] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#3a3833]">
-            Open console
+        <div className="flex items-center gap-3">
+          <XLink className="hidden text-[#5b5850] transition hover:text-[#1c1b18] sm:block" />
+          <Link href="/login" className="hidden rounded-full px-3 py-2 text-[13px] font-medium text-[#5b5850] hover:text-[#1c1b18] sm:block">Sign in</Link>
+          <Link href="/chat" className="rounded-full bg-[#1c1b18] px-4 py-2 text-[13px] font-medium text-white transition hover:bg-[#3a3833]">
+            Open Ancore
           </Link>
         </div>
       </div>
@@ -99,138 +83,288 @@ function Nav() {
 
 function Hero() {
   return (
-    <section className="relative overflow-hidden border-b border-[#e7e4dc] px-6 pb-24 pt-28 text-center">
-      <div aria-hidden className="pointer-events-none absolute inset-0 opacity-70"
-        style={{
-          backgroundImage: "radial-gradient(#cfc9bc 1px, transparent 1.2px)",
-          backgroundSize: "14px 14px",
-          maskImage: "radial-gradient(ellipse 55% 60% at 50% 35%, black 30%, transparent 75%)",
-          WebkitMaskImage: "radial-gradient(ellipse 55% 60% at 50% 35%, black 30%, transparent 75%)",
-        }} />
-      <div className="relative">
-        <Eyebrow>The model factory for open models</Eyebrow>
-        <h1 className="mx-auto mt-6 max-w-3xl font-serif text-[52px] leading-[1.05] tracking-tight md:text-[76px]">
-          The best model is the one <em className="text-[#d9541e]">you</em> forge.
-        </h1>
-        <p className="mx-auto mt-6 max-w-xl text-[17px] leading-relaxed text-[#5b5850]">
-          Create, train, and deploy custom AI models — from dataset preparation and fine-tuning to evaluation, inference, and production.
-        </p>
-        <div className="mt-9 flex justify-center gap-3">
-          <Link href="/projects" className="rounded-full bg-[#1c1b18] px-5 py-2.5 text-[14px] font-medium text-white hover:bg-[#3a3833]">
-            Open the console
-          </Link>
-          <a href="#cli" className="rounded-full border border-[#d8d3c7] px-5 py-2.5 text-[14px] font-medium hover:bg-white">
-            See the CLI
-          </a>
+    <section className="relative">
+      {/* warm glow and a faint grid behind the hero */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-0">
+        <div className="absolute -top-40 left-1/2 h-[560px] w-[900px] -translate-x-1/2 rounded-full opacity-60 blur-3xl"
+          style={{ background: "radial-gradient(closest-side, #ffd9c5, transparent)" }} />
+        <div className="absolute inset-0 opacity-[0.45]"
+          style={{
+            backgroundImage: "linear-gradient(#e9e4d9 1px, transparent 1px), linear-gradient(90deg, #e9e4d9 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+            maskImage: "radial-gradient(ellipse 70% 60% at 50% 30%, black 20%, transparent 75%)",
+            WebkitMaskImage: "radial-gradient(ellipse 70% 60% at 50% 30%, black 20%, transparent 75%)",
+          }} />
+      </div>
+      <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-6 pb-20 pt-20 lg:grid-cols-[1.05fr_1fr] lg:pt-28">
+        <div>
+          <Eyebrow>Your own AI, end to end</Eyebrow>
+          <h1 className="mt-6 font-serif text-[48px] leading-[1.02] tracking-tight md:text-[68px]">
+            Build the AI model{" "}
+            <span className="relative whitespace-nowrap">
+              <em className="bg-gradient-to-r from-[#c43c00] to-[#ff6a4a] bg-clip-text text-transparent">your work</em>
+            </span>{" "}
+            needs.
+          </h1>
+          <p className="mt-6 max-w-xl text-[18px] leading-relaxed text-[#5b5850]">
+            Create, train and deploy custom AI models, from dataset preparation and fine-tuning to evaluation,
+            inference and production. Then chat with them like you would with any assistant.
+          </p>
+          <div className="mt-9 flex flex-wrap items-center gap-3">
+            <Link href="/chat" className="group inline-flex items-center gap-2 rounded-full bg-[#1c1b18] px-6 py-3 text-[15px] font-medium text-white shadow-[0_10px_30px_-12px_rgba(28,27,24,0.6)] transition hover:bg-[#3a3833]">
+              Start building <span className="transition group-hover:translate-x-0.5">→</span>
+            </Link>
+            <Link href="/docs/quickstart" className="rounded-full border border-[#d8d3c7] bg-white/70 px-6 py-3 text-[15px] font-medium transition hover:bg-white">
+              Read the quickstart
+            </Link>
+          </div>
+          <dl className="mt-12 grid max-w-lg grid-cols-3 gap-6 border-t border-[#e7e4dc] pt-6">
+            {[["0.28 → 1", "story eval score, after one setting change"], ["76.7%", "math pass rate after GRPO"], ["4 chains", "pay in USDG or USDC"]].map(([v, l]) => (
+              <div key={l}>
+                <dt className="whitespace-nowrap font-serif text-[19px] leading-none tracking-tight sm:text-[24px]">{v}</dt>
+                <dd className="mt-2 text-[12px] leading-snug text-[#8a857a]">{l}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
+        <ChatPreview />
       </div>
     </section>
+  );
+}
+
+/** A still of the Chat page: the model picker, a question and the fine-tuned model's real answer. */
+function ChatPreview() {
+  return (
+    <div className="relative">
+      <div aria-hidden className="absolute -inset-6 -z-10 rounded-[32px] opacity-70 blur-2xl"
+        style={{ background: "linear-gradient(135deg, #ffcfb8, #fff0e8 50%, #f4e7ff)" }} />
+      <div className="overflow-hidden rounded-2xl border border-[#e2ded4] bg-white shadow-[0_30px_80px_-30px_rgba(28,27,24,0.35)]">
+        <div className="flex items-center justify-between border-b border-[#efece5] px-4 py-3">
+          <div className="flex items-center gap-2 text-[14px] font-medium">
+            <span className="h-2 w-2 rounded-full bg-[#2fa55a]" /> math-model
+            <span className="rounded bg-[#f3f1ea] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[#7a756a]">fine-tuned</span>
+          </div>
+          <span className="font-mono text-[11px] text-[#a29d91]">Qwen3-0.6B + LoRA</span>
+        </div>
+        <div className="space-y-4 px-5 py-6 text-[14px] leading-relaxed">
+          <div className="flex justify-end">
+            <div className="max-w-[80%] rounded-2xl rounded-br-md bg-[#f3f1ea] px-4 py-2.5">
+              A baker makes 24 muffins and sells 17. How many are left?
+            </div>
+          </div>
+          <div className="flex gap-3">
+            <div className="mt-0.5 shrink-0"><LogoMark size={20} /></div>
+            <div className="text-[#2c2a25]">
+              <p className="mb-1 text-[11px] text-[#a29d91]">Thought for a moment ▸</p>
+              The baker started with 24 muffins and sold 17, so 24 − 17 = 7.
+              <p className="mt-2 font-medium">Answer: 7</p>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <div className="max-w-[80%] rounded-2xl rounded-br-md bg-[#f3f1ea] px-4 py-2.5">What is 17 times 3?</div>
+          </div>
+          <div className="flex gap-3">
+            <div className="mt-0.5 shrink-0"><LogoMark size={20} /></div>
+            <div className="text-[#2c2a25]">17 × 3 = 51. <span className="font-medium">Answer: 51</span>
+              <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-[#c9c4b8] align-middle" />
+            </div>
+          </div>
+        </div>
+        <div className="border-t border-[#efece5] p-3">
+          <div className="flex items-center gap-2 rounded-xl border border-[#e2ded4] px-3 py-2 text-[13px] text-[#a29d91]">
+            Message math-model
+            <span className="ml-auto flex h-7 w-7 items-center justify-center rounded-full text-white" style={{ background: EMBER }}>↑</span>
+          </div>
+        </div>
+      </div>
+      <div className="absolute -bottom-5 -left-4 hidden rounded-xl border border-[#e2ded4] bg-white px-4 py-3 shadow-lg sm:block">
+        <div className="font-mono text-[10px] uppercase tracking-wider text-[#a29d91]">eval · 30 tasks</div>
+        <div className="mt-1 flex items-baseline gap-2"><span className="font-serif text-[22px]">0.767</span><span className="text-[12px] text-[#2f7a3e]">mean score</span></div>
+      </div>
+    </div>
   );
 }
 
 function StackStrip() {
   return (
-    <section className="border-b border-[#e7e4dc] px-6 py-8">
-      <p className="text-center font-mono text-[11px] uppercase tracking-[0.2em] text-[#9a958a]">Built on the open-model stack</p>
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-x-9 gap-y-3 font-serif text-[19px] text-[#8a857a]">
-        {STACK.map((s) => <span key={s}>{s}</span>)}
+    <section className="border-y border-[#ebe7de] bg-white/50 px-6 py-7">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-10 gap-y-3">
+        <span className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#a29d91]">Built on</span>
+        {STACK.map((s) => <span key={s} className="font-serif text-[18px] text-[#8a857a]">{s}</span>)}
       </div>
     </section>
   );
 }
 
-function SectionHead({ label, title, children }: { label: string; title: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="mx-auto max-w-2xl text-center">
-      <Eyebrow>{label}</Eyebrow>
-      <h2 className="mt-5 font-serif text-[40px] leading-[1.1] tracking-tight md:text-[52px]">{title}</h2>
-      {children && <p className="mt-5 text-[17px] leading-relaxed text-[#5b5850]">{children}</p>}
-    </div>
-  );
-}
+const STEPS: { n: string; title: string; body: string; tag: string }[] = [
+  { n: "01", title: "Bring your data", body: "Drop a JSONL of examples or prompts. Every line is checked, and a broken file names the exact line.", tag: "Datasets" },
+  { n: "02", title: "Train on a GPU", body: "Fine-tune an open model with SFT, or with GRPO using your own grader as the reward.", tag: "SFT · GRPO" },
+  { n: "03", title: "Score it your way", body: "Run evals you write in Python. Compare checkpoints task by task and rate answers yourself.", tag: "Evals" },
+  { n: "04", title: "Deploy and chat", body: "Promote the winner, serve it behind an OpenAI-compatible endpoint and chat with it right away.", tag: "Inference · Chat" },
+];
 
-function PlatformSection() {
+function HowItWorks() {
   return (
-    <section id="platform" className="border-b border-[#e7e4dc] px-6 py-24">
-      <SectionHead label="Ancore platform" title="One loop: train, evaluate, serve, improve">
-        Ancore is one platform for the whole life of a model you own: datasets, training runs, evals, checkpoints and
-        deployments, driven from a CLI, a web console or an API.
+    <section id="how" className="mx-auto max-w-6xl px-6 py-24">
+      <SectionHead label="How it works" title="From a file of examples to a model you can talk to">
+        One loop, in the browser, the CLI or the API. Ancore handles the GPUs, the checkpoints and the serving.
       </SectionHead>
-      <ConsoleMock />
-      <p className="mt-4 text-center font-mono text-[11px] text-[#9a958a]">
-        Real runs: Qwen3-0.6B on one 6 GB GTX 1660 Super, 30 grade-school math problems.
-      </p>
+      <ol className="relative mt-16 grid gap-5 md:grid-cols-4">
+        <div aria-hidden className="absolute left-0 right-0 top-[30px] hidden h-px bg-gradient-to-r from-transparent via-[#e2c9bb] to-transparent md:block" />
+        {STEPS.map((s) => (
+          <li key={s.n} className="relative rounded-2xl border border-[#e7e4dc] bg-white p-6 shadow-[0_1px_0_#efece5] transition hover:-translate-y-0.5 hover:shadow-[0_20px_40px_-25px_rgba(28,27,24,0.35)]">
+            <span className="relative flex h-[34px] w-[34px] items-center justify-center rounded-full border border-[#ead9cf] bg-[#fff6f1] font-mono text-[12px] text-[#b94818]">{s.n}</span>
+            <h3 className="mt-5 text-[17px] font-semibold">{s.title}</h3>
+            <p className="mt-2 text-[14px] leading-relaxed text-[#5b5850]">{s.body}</p>
+            <span className="mt-4 inline-block rounded-full bg-[#f3f1ea] px-2.5 py-0.5 font-mono text-[11px] text-[#7a756a]">{s.tag}</span>
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }
 
-function ConsoleMock() {
+function ProductShot() {
   return (
-    <div className="mx-auto mt-14 max-w-5xl overflow-hidden rounded-xl border border-[#e2ded4] bg-white shadow-[0_1px_0_#e7e4dc,0_20px_50px_-30px_rgba(28,27,24,0.18)]">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src="/console-grpo.png"
-        alt="Ancore console: a GRPO run of Qwen3-0.6B on math, the grader score by step, and the final eval at 0.767"
-        className="block h-auto w-full"
-      />
+    <section className="relative px-6 pb-24">
+      <div aria-hidden className="absolute inset-x-0 top-24 -z-0 mx-auto h-[420px] max-w-5xl rounded-full opacity-50 blur-3xl"
+        style={{ background: "radial-gradient(closest-side, #ffd2bd, transparent)" }} />
+      <div className="relative mx-auto max-w-5xl">
+        <div className="overflow-hidden rounded-2xl border border-[#e2ded4] bg-white shadow-[0_40px_100px_-40px_rgba(28,27,24,0.45)]">
+          <div className="flex items-center gap-2 border-b border-[#efece5] bg-[#faf9f5] px-4 py-2.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#ff6159]" /><span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#28c941]" />
+            <span className="mx-auto rounded-md bg-white px-3 py-0.5 font-mono text-[11px] text-[#a29d91]">ancore.si/runs/26dc165d</span>
+          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/console-grpo.png" alt="Ancore console: a GRPO run of Qwen3-0.6B on math, the grader score by step, and the final eval at 0.767"
+            className="block h-auto w-full" />
+        </div>
+        <p className="mt-4 text-center font-mono text-[11px] text-[#9a958a]">
+          A real run: Qwen3-0.6B learning grade-school math with GRPO, its own grader as the reward.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function Spark() {
+  const pts = [0.95, 0.83, 0.98, 1, 0.78, 0.42, 0.63, 0.38, 0.82, 0.95, 0.98, 1];
+  const d = pts.map((y, i) => `${i ? "L" : "M"}${(i / (pts.length - 1)) * 200},${60 - y * 50}`).join("");
+  return (
+    <svg viewBox="0 0 200 64" className="h-16 w-full" aria-hidden>
+      <defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={EMBER} stopOpacity="0.25" /><stop offset="1" stopColor={EMBER} stopOpacity="0" /></linearGradient></defs>
+      <path d={`${d}L200,64L0,64Z`} fill="url(#sg)" />
+      <path d={d} fill="none" stroke={EMBER} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Tile({ title, body, children, className = "" }: { title: string; body: string; children?: ReactNode; className?: string }) {
+  return (
+    <div className={`group flex flex-col overflow-hidden rounded-2xl border border-[#e7e4dc] bg-white p-6 transition hover:shadow-[0_24px_50px_-30px_rgba(28,27,24,0.4)] ${className}`}>
+      {children && <div className="mb-5">{children}</div>}
+      <h3 className="text-[17px] font-semibold">{title}</h3>
+      <p className="mt-2 text-[14px] leading-relaxed text-[#5b5850]">{body}</p>
     </div>
   );
 }
 
-function RouterSection() {
-  const deps = [
-    { name: "story-model", ckpt: "a8c4c8ec", weight: 50 },
-    { name: "math-model", ckpt: "4e463e1e", weight: 50 },
+function Features() {
+  return (
+    <section id="features" className="border-y border-[#ebe7de] bg-[#f6f4ee] px-6 py-24">
+      <div className="mx-auto max-w-6xl">
+        <SectionHead label="Features" title="Everything between your data and your users">
+          Training, evaluation, serving and billing in one place, so a better model is one run away.
+        </SectionHead>
+        <div className="mt-14 grid gap-5 md:grid-cols-3">
+          <Tile className="md:col-span-2" title="Reinforcement learning from your grader"
+            body="GRPO samples several answers per prompt and learns from the scores your own Python grader gives them. Watch the reward climb step by step.">
+            <div className="rounded-xl border border-[#efece5] bg-[#fcfbf8] p-4">
+              <div className="mb-1 flex justify-between font-mono text-[11px] text-[#a29d91]"><span>math reward by step</span><span>12 steps</span></div>
+              <Spark />
+            </div>
+          </Tile>
+          <Tile title="Chat with what you trained"
+            body="A ChatGPT-style chat for every deployment: pick a model, stream replies, keep your conversations.">
+            <div className="space-y-2 text-[13px]">
+              <div className="ml-auto w-fit rounded-xl rounded-br-sm bg-[#f3f1ea] px-3 py-1.5">Write a two-line story</div>
+              <div className="w-fit rounded-xl rounded-bl-sm border border-[#efece5] px-3 py-1.5 text-[#5b5850]">The lighthouse blinked twice…</div>
+            </div>
+          </Tile>
+          <Tile title="Evals you write"
+            body="An Agent, an Environment and a Grader in plain Python. The same code scores base models, checkpoints and live traffic.">
+            <div className="space-y-2">
+              {[["story checkpoint", 0.28], ["+ repetition penalty", 1.0]].map(([l, v]) => (
+                <div key={l as string}>
+                  <div className="flex justify-between text-[12px] text-[#7a756a]"><span>{l}</span><span className="font-mono">{(v as number).toFixed(2)}</span></div>
+                  <div className="mt-1 h-2 rounded-full bg-[#f3f1ea]"><div className="h-2 rounded-full" style={{ width: `${(v as number) * 100}%`, background: EMBER }} /></div>
+                </div>
+              ))}
+            </div>
+          </Tile>
+          <Tile title="Two GPUs, one pool"
+            body="Add GPU machines and runs go to whichever is free. If one drops, its runs and serving move to the other.">
+            <div className="space-y-1.5 font-mono text-[12px]">
+              {[["GTX 1660 Super", "training"], ["RTX 2070 Super", "serving"]].map(([g, s]) => (
+                <div key={g} className="flex items-center justify-between rounded-lg border border-[#efece5] px-3 py-1.5">
+                  <span className="flex items-center gap-2"><span className="h-1.5 w-1.5 rounded-full bg-[#2fa55a]" />{g}</span><span className="text-[#a29d91]">{s}</span>
+                </div>
+              ))}
+            </div>
+          </Tile>
+          <Tile title="Production endpoints"
+            body="OpenAI- and Anthropic-compatible APIs, versioned deployments with no downtime, routers for weighted and shadow traffic.">
+            <pre className="overflow-hidden rounded-lg bg-[#1c1b18] px-3 py-2 font-mono text-[11px] leading-5 text-[#e9e4d9]">{`model="worker-test/math-model"
+client.chat.completions.create(…)`}</pre>
+          </Tile>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const CHAINS: [string, string, string, string][] = [
+  ["Robinhood Chain", "USDG", "#CCFF00", "default"],
+  ["Ethereum", "USDC", "#627EEA", ""],
+  ["Base", "USDC", "#0052FF", ""],
+  ["Solana", "USDC", "#9945FF", ""],
+];
+
+function PaySection() {
+  const prices: [string, string][] = [
+    ["Training, evals, promotions", "GPU time × 2"],
+    ["New deployment", "$0.50 once"],
+    ["Requests", "$1.00 / 1M tokens"],
+    ["Serving machine", "$1.00 / hour"],
   ];
   return (
-    <section className="border-b border-[#e7e4dc] px-6 py-24">
-      <SectionHead label="Routers" title="Send every request to the right model">
-        One stable model name in front of your deployments: split traffic by weight, copy a share to a new version
-        to test it on real requests, and rate-limit each key.
+    <section id="pricing" className="mx-auto grid max-w-6xl items-center gap-14 px-6 py-24 lg:grid-cols-2">
+      <SectionHead center={false} label="Pricing" title="Pay as you go, in stablecoins">
+        Add credit with USDG or USDC from your own wallet. No card, no subscription: 1 token is $1 of credit, and you
+        only pay for the GPU time and requests you use.
       </SectionHead>
-      <div className="mx-auto mt-14 max-w-3xl">
-        <div className="mx-auto max-w-sm rounded-xl border border-[#e2ded4] bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[12px] text-[#9a958a]">router</span>
-            <span className="flex items-center gap-1.5 text-[11px] text-[#2f7a3e]"><span className="h-1.5 w-1.5 rounded-full bg-[#2f7a3e]" />running</span>
-          </div>
-          <div className="mt-1 text-[16px] font-medium">worker-test/chat</div>
-          <div className="mt-1 font-mono text-[11px] text-[#9a958a]">weighted · 4 req/min per key · 429 + Retry-After</div>
-        </div>
-        <svg viewBox="0 0 600 60" className="h-14 w-full" aria-hidden>
-          <path d="M300 0 V25 H150 V60 M300 25 H450 V60" fill="none" stroke="#d8d3c7" strokeWidth="1.5" strokeDasharray="4 4" />
-        </svg>
-        <div className="grid grid-cols-2 gap-6">
-          {deps.map((d) => (
-            <div key={d.name} className="rounded-xl border border-[#e2ded4] bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[12px] text-[#9a958a]">deployment · {d.weight}%</span>
-                <span className="flex items-center gap-1.5 text-[11px] text-[#2f7a3e]"><span className="h-1.5 w-1.5 rounded-full bg-[#2f7a3e]" />ready</span>
-              </div>
-              <div className="mt-1 text-[15px] font-medium">{d.name}</div>
-              <div className="mt-1 font-mono text-[11px] text-[#9a958a]">Qwen3-0.6B + LoRA {d.ckpt}</div>
+      <div className="rounded-2xl border border-[#e7e4dc] bg-white p-6 shadow-[0_30px_60px_-40px_rgba(28,27,24,0.35)]">
+        <div className="grid grid-cols-2 gap-2.5">
+          {CHAINS.map(([name, token, color, tag]) => (
+            <div key={name} className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 ${tag ? "border-[#e8b9a2] bg-[#fff6f1]" : "border-[#efece5]"}`}>
+              <span className="h-3 w-3 rounded-full ring-2 ring-white" style={{ background: color }} />
+              <span className="min-w-0">
+                <span className="block truncate text-[14px] font-medium">{name}</span>
+                <span className="font-mono text-[11px] text-[#7a756a]">{token}{tag && ` · ${tag}`}</span>
+              </span>
             </div>
           ))}
         </div>
-      </div>
-    </section>
-  );
-}
-
-function Pillar({ id, label, title, intro, items }: { id: string; label: string; title: string; intro: string; items: [string, string][] }) {
-  return (
-    <section id={id} className="border-b border-[#e7e4dc]">
-      <div className="px-6 pb-12 pt-24">
-        <SectionHead label={label} title={title}>{intro}</SectionHead>
-      </div>
-      <div className="grid border-t border-[#e7e4dc] md:grid-cols-3">
-        {items.map(([lead, body], i) => (
-          <div key={lead} className={`p-8 ${i ? "border-t border-[#e7e4dc] md:border-l md:border-t-0" : ""}`}>
-            <div className="font-mono text-[11px] text-[#d9541e]">0{i + 1}</div>
-            <p className="mt-3 text-[15px] leading-relaxed"><span className="font-medium">{lead}</span>{" "}
-              <span className="text-[#5b5850]">{body}</span></p>
-          </div>
-        ))}
+        <table className="mt-6 w-full text-[14px]">
+          <tbody className="divide-y divide-[#f0ede6]">
+            {prices.map(([k, v]) => (
+              <tr key={k}><td className="py-2.5 text-[#5b5850]">{k}</td><td className="py-2.5 text-right font-medium">{v}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-4 text-[12px] text-[#9a958a]">Runs that fail on our side are refunded in full. Every charge shows live on your Credits page.</p>
       </div>
     </section>
   );
@@ -244,48 +378,60 @@ function CliSection() {
     ["", "Queued sft run dbc12e13 · step 20 loss 3.136 · adapter saved · succeeded"],
     ["$", "ancore eval run --agent math --env math --grader math --dataset math --run 26dc165d"],
     ["", "mean score 0.767, pass rate 76.7%, 0 errors over 30 tasks"],
-    ["$", "ancore checkpoints promote --run 26dc165d && ancore inference deploy --name math-model --run 26dc165d"],
-    ["", "Checkpoint 4e463e1e is available · Deployment worker-test/math-model is ready"],
+    ["$", "ancore inference deploy --name math-model --run 26dc165d"],
+    ["", "Deployment worker-test/math-model is ready"],
     ["$", "ancore inference chat math-model \"What is 17 times 3?\""],
     ["", "17 × 3 = 51 … Answer: 51   ·   3.13s, first token 1.58s"],
   ];
   return (
-    <section id="cli" className="border-b border-[#e7e4dc] px-6 py-24">
-      <SectionHead label="CLI" title="Short commands. Real GPUs.">
-        Everything in the console is one line in the terminal, and the same calls are open in the API.
-      </SectionHead>
-      <div className="mx-auto mt-12 max-w-4xl overflow-hidden rounded-xl bg-[#1c1b18] shadow-[0_20px_50px_-30px_rgba(28,27,24,0.6)]">
-        <div className="flex gap-2 border-b border-white/10 px-4 py-3">
-          <span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" />
-          <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+    <section id="cli" className="relative overflow-hidden bg-[#161513] px-6 py-24 text-[#f3f1ea]">
+      <div aria-hidden className="pointer-events-none absolute -right-40 top-0 h-[500px] w-[500px] rounded-full opacity-30 blur-3xl"
+        style={{ background: `radial-gradient(closest-side, ${EMBER}, transparent)` }} />
+      <div className="relative mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.8fr_1.2fr]">
+        <div>
+          <Eyebrow dark>CLI</Eyebrow>
+          <h2 className="mt-5 font-serif text-[38px] leading-[1.08] tracking-tight md:text-[50px]">Short commands.<br />Real GPUs.</h2>
+          <p className="mt-5 text-[17px] leading-relaxed text-[#b8b2a4]">
+            Everything in the console is one line in the terminal, and the same calls are open in the API.
+          </p>
+          <div className="mt-7 rounded-xl border border-white/10 bg-white/5 px-4 py-3 font-mono text-[12px] text-[#d8d3c7]">
+            uv tool install &quot;git+https://github.com/LiberaHQ/forge#subdirectory=cli&quot;
+          </div>
         </div>
-        <pre className="overflow-x-auto p-6 font-mono text-[13px] leading-7">
-          {lines.map(([p, t], i) => (
-            <div key={i} className={p ? "text-[#f3f1ea]" : "text-[#9d978a]"}>
-              {p && <span className="mr-3 text-[#d9541e]">{p}</span>}{t}
-            </div>
-          ))}
-        </pre>
+        <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#1f1e1b] shadow-[0_30px_80px_-30px_rgba(0,0,0,0.8)]">
+          <div className="flex gap-2 border-b border-white/10 px-4 py-3">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#ff6159]/70" /><span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/70" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#28c941]/70" />
+          </div>
+          <pre className="overflow-x-auto p-6 font-mono text-[12.5px] leading-7">
+            {lines.map(([p, t], i) => (
+              <div key={i} className={p ? "text-[#f3f1ea]" : "text-[#8f897c]"}>
+                {p && <span className="mr-3" style={{ color: EMBER }}>{p}</span>}{t}
+              </div>
+            ))}
+          </pre>
+        </div>
       </div>
     </section>
   );
 }
 
-function TrustSection() {
-  const cards = [
-    ["Your GPU, your perimeter.", "Training and serving run on machines you rent and reach over SSH. Nothing leaves them except the adapter you choose to bring home."],
-    ["Secrets stay sealed.", "Project secrets are encrypted at rest and never returned by the API; eval code runs in a process that never sees them."],
-    ["You own the weights.", "Every adapter, metric and trace lands in your own storage, local disk or your S3 / R2 bucket, ready to take anywhere."],
+function Ownership() {
+  const cards: [string, string, string][] = [
+    ["Your GPU, your perimeter.", "Training and serving run on machines you rent and reach over SSH. Nothing leaves them except the adapter you choose to keep.", "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"],
+    ["Secrets stay sealed.", "Project secrets are encrypted at rest and never returned by the API; eval code runs in a process that never sees platform keys.", "M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z"],
+    ["You own the weights.", "Every adapter, metric and trace lands in your own storage, local disk or your S3 / R2 bucket, ready to take anywhere.", "M4 7h16M4 12h16M4 17h10"],
   ];
   return (
-    <section className="border-b border-[#e7e4dc]">
-      <div className="px-6 pb-12 pt-24">
-        <SectionHead label="Ownership" title="Your data. Your model. Your GPU." />
-      </div>
-      <div className="grid border-t border-[#e7e4dc] md:grid-cols-3">
-        {cards.map(([lead, body], i) => (
-          <div key={lead} className={`p-8 ${i ? "border-t border-[#e7e4dc] md:border-l md:border-t-0" : ""}`}>
-            <h3 className="font-serif text-[24px] leading-tight">{lead}</h3>
+    <section className="mx-auto max-w-6xl px-6 py-24">
+      <SectionHead label="Ownership" title="Your data. Your model. Your GPU." />
+      <div className="mt-14 grid gap-5 md:grid-cols-3">
+        {cards.map(([lead, body, icon]) => (
+          <div key={lead} className="rounded-2xl border border-[#e7e4dc] bg-white p-7">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#fff1ea]">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={EMBER} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={icon} /></svg>
+            </span>
+            <h3 className="mt-5 font-serif text-[24px] leading-tight">{lead}</h3>
             <p className="mt-3 text-[15px] leading-relaxed text-[#5b5850]">{body}</p>
           </div>
         ))}
@@ -294,66 +440,58 @@ function TrustSection() {
   );
 }
 
-function CtaSection() {
+function Cta() {
   return (
-    <section className="px-6 py-24 text-center">
-      <h2 className="mx-auto max-w-2xl font-serif text-[44px] leading-[1.08] tracking-tight md:text-[58px]">
-        Start forging your first model.
-      </h2>
-      <p className="mx-auto mt-5 max-w-lg text-[17px] text-[#5b5850]">
-        Log in with your Ancore key, upload a dataset and queue a run. The worker takes it from there.
-      </p>
-      <div className="mt-9 flex justify-center gap-3">
-        <Link href="/projects" className="rounded-full bg-[#1c1b18] px-5 py-2.5 text-[14px] font-medium text-white hover:bg-[#3a3833]">
-          Open the console
-        </Link>
-        <Link href="/playground" className="rounded-full border border-[#d8d3c7] px-5 py-2.5 text-[14px] font-medium hover:bg-white">
-          Try the playground
-        </Link>
+    <section className="px-6 pb-24">
+      <div className="relative mx-auto max-w-6xl overflow-hidden rounded-3xl px-8 py-16 text-center text-white md:py-20"
+        style={{ background: "linear-gradient(135deg, #b83700 0%, #e0511c 45%, #ff7a52 100%)" }}>
+        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-20"
+          style={{ backgroundImage: "radial-gradient(white 1px, transparent 1.2px)", backgroundSize: "18px 18px" }} />
+        <div className="relative">
+          <h2 className="mx-auto max-w-2xl font-serif text-[40px] leading-[1.05] tracking-tight md:text-[56px]">Train your first model today.</h2>
+          <p className="mx-auto mt-5 max-w-lg text-[17px] text-white/85">
+            Sign in with your Ancore key, upload a dataset and queue a run. When it&apos;s done, chat with it.
+          </p>
+          <div className="mt-9 flex flex-wrap justify-center gap-3">
+            <Link href="/chat" className="rounded-full bg-white px-6 py-3 text-[15px] font-medium text-[#1c1b18] transition hover:bg-[#fff3ec]">Open Ancore</Link>
+            <Link href="/login?request=1" className="rounded-full border border-white/40 px-6 py-3 text-[15px] font-medium text-white transition hover:bg-white/10">Request an API key</Link>
+          </div>
+        </div>
       </div>
     </section>
   );
 }
 
 function Footer() {
+  const cols: [string, [string, string, boolean?][]][] = [
+    ["Product", [["Chat", "/chat"], ["Console", "/projects"], ["Playground", "/playground"], ["Credits", "/credits"]]],
+    ["Learn", [["Docs", "/docs"], ["Quickstart", "/docs/quickstart"], ["CLI", "/docs/cli"], ["API", "/docs/rest-api"]]],
+  ];
   return (
     <footer className="border-t border-[#e7e4dc] bg-[#f4f2ec]">
-      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-[1fr_auto_auto_auto]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-[1.4fr_auto_auto_auto]">
         <div>
           <Logo />
-          <p className="mt-3 max-w-xs text-[14px] text-[#7a756a]">Train, evaluate and serve your own open models.</p>
+          <p className="mt-3 max-w-xs text-[14px] leading-relaxed text-[#7a756a]">Create, train and deploy custom AI models on your own GPUs.</p>
         </div>
-        <div className="text-[14px]">
-          <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.2em] text-[#9a958a]">Product</div>
-          <div className="space-y-2 text-[#5b5850]">
-            <Link href="/projects" className="block hover:text-[#1c1b18]">Console</Link>
-            <Link href="/playground" className="block hover:text-[#1c1b18]">Playground</Link>
-            <Link href="/docs" className="block hover:text-[#1c1b18]">Docs</Link>
+        {cols.map(([head, links]) => (
+          <div key={head} className="text-[14px]">
+            <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.2em] text-[#9a958a]">{head}</div>
+            <div className="space-y-2 text-[#5b5850]">
+              {links.map(([l, h]) => <Link key={h} href={h} className="block hover:text-[#1c1b18]">{l}</Link>)}
+            </div>
           </div>
-        </div>
-        <div className="text-[14px]">
-          <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.2em] text-[#9a958a]">Platform</div>
-          <div className="space-y-2 text-[#5b5850]">
-            <a href="#train" className="block hover:text-[#1c1b18]">Train</a>
-            <a href="#evaluate" className="block hover:text-[#1c1b18]">Evaluate</a>
-            <a href="#serve" className="block hover:text-[#1c1b18]">Serve</a>
-          </div>
-        </div>
+        ))}
         <div className="text-[14px]">
           <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.2em] text-[#9a958a]">Follow</div>
-          <div className="space-y-2 text-[#5b5850]">
-            <a href={X_URL} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:text-[#1c1b18]">
-              <XIcon size={14} /> @Ancore_si
-            </a>
-          </div>
+          <a href={X_URL} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-[#5b5850] hover:text-[#1c1b18]">
+            <XIcon size={14} /> @Ancore_si
+          </a>
         </div>
       </div>
-      <div className="mx-auto flex max-w-6xl justify-between border-t border-[#e7e4dc] px-6 py-5 text-[12px] text-[#9a958a]">
+      <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-2 border-t border-[#e7e4dc] px-6 py-5 text-[12px] text-[#9a958a]">
         <span>© 2026 Ancore</span>
-        <span className="font-mono">Built on one GTX 1660 Super</span>
-      </div>
-      <div aria-hidden className="select-none overflow-hidden text-center font-serif text-[22vw] leading-[0.75] tracking-tighter text-[#ebe7dd]">
-        Ancore
+        <span className="font-mono">ancore.si</span>
       </div>
     </footer>
   );
