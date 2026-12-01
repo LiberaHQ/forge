@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
+import { ArchitectureDiagram } from "@/components/Architecture";
 import { CodeBlock } from "./client";
 
 export function slugify(s: string) {
@@ -60,6 +61,11 @@ export function Markdown({ source }: { source: string }) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
     const key = n++;
+    if (line.trim() === "<!-- diagram: architecture -->") {
+      blocks.push(<div key={key} className="my-8"><ArchitectureDiagram className="" /></div>);
+      i++;
+      continue;
+    }
     if (line.startsWith("```")) {
       const lang = line.slice(3).trim();
       const body: string[] = [];

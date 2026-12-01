@@ -10,7 +10,7 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   migrations/                 Alembic migrations
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner: trains queued runs on your GPU machine over SSH
-cli/                          the `Ancore` command: login, project, secrets, datasets, train
+cli/                          the `ancore` command: login, project, secrets, datasets, train
 sdk/                          forge_sdk: Agent, Environment, Grader, SimulatedUser, Trace for evals
 examples/math/                worked eval example (forge.yaml, classes, 30 tasks)
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
