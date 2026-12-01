@@ -137,3 +137,26 @@ def test_serving_moves_off_a_machine_busy_with_a_job(client, make_user):
         s.get(MachineStatus, "rtx2070").healthy = False
         s.commit()
     assert choose_serving_machine() is None
+
+
+def test_serving_stays_while_its_machine_is_busy_loading_models(client, make_user):
+    """The serving machine's worker probes late while it copies adapters; serving's heartbeat keeps it in place."""
+    from datetime import UTC, datetime, timedelta
+
+    from forge_api import db
+    from forge_api.models import MachineStatus, ServingNode
+    from forge_worker.pool import choose_serving_machine
+
+    now = datetime.now(UTC)
+    with db.SessionLocal() as s:
+        s.add(MachineStatus(name="default", healthy=True, checked_at=now - timedelta(minutes=5)))
+        s.add(MachineStatus(name="rtx2070", healthy=True, checked_at=now))
+        n = s.get(ServingNode, "default") or ServingNode(id="default", base_model="Qwen/Qwen3-0.6B")
+        n.desired, n.healthy, n.machine, n.heartbeat_at = True, True, "default", now
+        s.merge(n)
+        s.commit()
+    assert choose_serving_machine() is None
+    with db.SessionLocal() as s:  # serving itself went quiet too: now it moves
+        s.get(ServingNode, "default").heartbeat_at = now - timedelta(minutes=5)
+        s.commit()
+    assert choose_serving_machine() == "rtx2070"

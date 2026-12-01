@@ -102,6 +102,18 @@ def choose_serving_machine() -> str | None:
         idle = [n for n, m in up.items() if m.busy_run_id is None]
         if node.machine in up and (up[node.machine].busy_run_id is None or not idle):
             return None  # where it is is fine: up, and either free or the only choice
+        # the serving machine's worker probes less often while it loads models, but serving's own heartbeat shows
+        # it's alive: don't move it then (moving restarts serving for every workspace)
+        ms = db.get(MachineStatus, node.machine) if node.machine else None
+        beat = node.heartbeat_at
+        if (
+            ms is not None
+            and ms.healthy
+            and ms.busy_run_id is None
+            and beat is not None
+            and datetime.now(UTC) - beat < timedelta(seconds=90)
+        ):
+            return None
         order = sorted(idle or list(up), key=lambda n: (n != DEFAULT, n))
         new = order[0] if order else None
         if new == node.machine:
