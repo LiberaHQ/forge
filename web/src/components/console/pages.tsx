@@ -160,7 +160,7 @@ export function ServingCard() {
                 {" "}This only affects your workspace.
                 {st.price_per_hour_usd != null && <> It costs <b>${st.price_per_hour_usd.toFixed(2)} an hour</b> while it&apos;s on.</>}</>}
               {st.state === "starting" && st.phase === "waiting_gpu" && <>
-                {st.gpu_busy_with ? <>A {st.gpu_busy_with.kind} run is using the GPU{st.busy_seconds_left != null && <>, about <b>{dur(st.busy_seconds_left)}</b> left</>}. </>
+                {st.gpu_busy_with ? <>{st.gpu_busy_with.id ? `A ${st.gpu_busy_with.kind} run is` : "Another job is"} using the GPU{st.busy_seconds_left != null && <>, about <b>{dur(st.busy_seconds_left)}</b> left</>}. </>
                   : <>No GPU machine is free right now. </>}
                 Serving starts by itself as soon as a GPU frees up, then takes about {typical} to load.</>}
               {st.state === "starting" && st.phase !== "waiting_gpu" && <>

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Run, RunKind, RunStatus, ServingNode, User
+from ..models import Run, RunStatus, ServingNode, User
 from ..security import current_user, require_full_key
 
 router = APIRouter(prefix="/v1", tags=["serving"])
@@ -61,12 +61,13 @@ def _status(db: Session, n: ServingNode, user: User) -> dict:
     on = bool(sw and sw.desired)
     age = (now - n.heartbeat_at).total_seconds() if n.heartbeat_at else None
     live = bool(n.healthy and age is not None and age < STALE)
-    busy = db.scalar(
-        select(Run).where(
-            Run.status.in_([RunStatus.provisioning, RunStatus.running]),
-            Run.kind.in_([RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote]),
-        )
-    )
+    from ..models import MachineStatus
+
+    # a job matters only if it's on the machine serving was given (the pool moves serving to a free one)
+    ms = db.get(MachineStatus, n.machine) if n.machine else None
+    busy = db.get(Run, ms.busy_run_id) if ms is not None and ms.busy_run_id else None
+    if busy is not None and busy.status not in (RunStatus.provisioning, RunStatus.running):
+        busy = None
     since = (now - sw.changed_at).total_seconds() if sw and sw.changed_at else None
     typical = round(n.start_seconds) if n.start_seconds else TYPICAL_START
     busy_left = None

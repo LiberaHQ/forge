@@ -152,7 +152,7 @@ def main() -> None:
             if pool is not None:
                 pool.tick()
             up = probe.healthy()
-            if not compute and not args.no_serving and (moved := choose_serving_machine()):
+            if not args.no_serving and (moved := choose_serving_machine()):
                 print(f"serving: moving to machine {moved}")
             if not args.no_serving:
                 want, base = serving_switch()

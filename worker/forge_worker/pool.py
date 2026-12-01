@@ -92,22 +92,23 @@ def another_idle_machine(name: str) -> bool:
 
 
 def choose_serving_machine() -> str | None:
-    """Keep serving on a healthy machine (default worker only). Returns the new machine when it moved."""
+    """Keep serving on a healthy machine that isn't busy with a job, when there is one. Every worker calls this,
+    so serving still moves while a worker is tied up running a job. Returns the new machine when it moved."""
     with SessionLocal() as db:
         node = db.get(ServingNode, DEFAULT)
         if node is None or not node.desired:
             return None
         up = healthy_machines(db)
-        if node.machine in up:
-            return None
         idle = [n for n, m in up.items() if m.busy_run_id is None]
+        if node.machine in up and (up[node.machine].busy_run_id is None or not idle):
+            return None  # where it is is fine: up, and either free or the only choice
         order = sorted(idle or list(up), key=lambda n: (n != DEFAULT, n))
         new = order[0] if order else None
         if new == node.machine:
             return None
         old, node.machine = node.machine, new
         node.message = (
-            (f"moved from {old} (unreachable) to {new}" if old else f"serving on {new}")
+            (f"moved from {old} to {new}" if old else f"serving on {new}")
             if new
             else ("waiting for a GPU machine to come up")
         )

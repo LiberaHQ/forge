@@ -104,3 +104,36 @@ def test_pool_shares_runs_moves_failures_and_serving(client, make_user, tmp_path
     assert another_idle_machine("big") is True
     out = client.get("/v1/org/compute", headers=h).json()
     assert out["default_machine"]["healthy"] is True and out["targets"][0]["serving"] is True
+
+
+def test_serving_moves_off_a_machine_busy_with_a_job(client, make_user):
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from forge_api import db
+    from forge_api.models import MachineStatus, ServingNode
+    from forge_worker.pool import choose_serving_machine
+
+    now = datetime.now(UTC)
+    with db.SessionLocal() as s:
+        # the default machine is training (its worker is tied up, so its last check is old) and rtx2070 is free
+        s.add(
+            MachineStatus(
+                name="default", healthy=True, checked_at=now - timedelta(minutes=25), busy_run_id=uuid.uuid4()
+            )
+        )
+        s.add(MachineStatus(name="rtx2070", healthy=True, checked_at=now))
+        s.merge(ServingNode(id="default", base_model="m", desired=True, machine="default"))
+        s.commit()
+    assert choose_serving_machine() == "rtx2070"  # any worker can move it, not only the busy one
+    with db.SessionLocal() as s:
+        # busy but fresh, with a free machine next to it: still moves
+        s.get(ServingNode, "default").machine = "default"
+        s.get(MachineStatus, "default").checked_at = now
+        s.commit()
+    assert choose_serving_machine() == "rtx2070"
+    with db.SessionLocal() as s:  # the only machine up is busy: serving stays and waits for it
+        s.get(ServingNode, "default").machine = "default"
+        s.get(MachineStatus, "rtx2070").healthy = False
+        s.commit()
+    assert choose_serving_machine() is None
