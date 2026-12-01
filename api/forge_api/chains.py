@@ -490,11 +490,40 @@ def sol_scan(db: Session, c: dict) -> int:
 # --- what the API and worker call -----------------------------------------------------------------------------------
 
 
-def claim(db: Session, key: str, tx: str) -> list[Deposit]:
-    c = next((x for x in chains() if x["key"] == key), None)
-    if c is None:
-        raise ChainError(f"deposits on '{key}' aren't set up on this server")
-    return sol_claim(db, c, tx) if c["kind"] == "solana" else evm_claim(db, c, tx.lower())
+def claim(db: Session, key: str | None, tx: str) -> list[Deposit]:
+    """Credit a transaction someone points at. The watcher may have recorded it already (on any chain); an EVM hash
+    is looked up on the chain picked first, then on the other EVM chains, so picking the wrong tab doesn't matter."""
+    on = chains()
+    solana = not tx.startswith("0x")
+    tx = tx if solana else tx.lower()
+    seen = db.scalars(select(Deposit).where(Deposit.tx_hash == tx)).all()
+    if seen:
+        for d in seen:
+            if d.status == "pending" and (c := for_deposit(d)) and c["kind"] == "solana":
+                _credit(db, d)
+        db.commit()
+        return list(seen)
+    if solana:
+        c = next((x for x in on if x["kind"] == "solana"), None)
+        if c is None:
+            raise ChainError("Solana deposits aren't set up on this server")
+        return sol_claim(db, c, tx)
+    evm = [x for x in on if x["kind"] == "evm"]
+    order = sorted(evm, key=lambda x: x["key"] != key)
+    if not order:
+        raise ChainError("EVM deposits aren't set up on this server")
+    misses = []
+    for c in order:
+        try:
+            return evm_claim(db, c, tx)
+        except ChainError as e:
+            misses.append((c, str(e)))
+    names = ", ".join(c["name"] for c, _ in misses)
+    unreachable = [m for _, m in misses if "unreachable" in m or "node error" in m]
+    if unreachable:
+        raise ChainError(f"couldn't find that transaction on {names} ({unreachable[0]}); try again in a minute")
+    real = [m for _, m in misses if "not found" not in m]
+    raise ChainError(real[0] if real else f"transaction not found on {names} yet; wait a few seconds and try again")
 
 
 def scan(db: Session) -> dict[str, int | str]:

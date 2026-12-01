@@ -23,12 +23,15 @@ USDC = chains.CHAINS["mainnet"]["base"]["token"]
 class FakeBase:
     """Just enough of a Base JSON-RPC node: blocks, receipts, logs."""
 
+    sent = 0
+
     def __init__(self):
         self.head = 1000
         self.txs: dict[str, dict] = {}
 
     def send(self, frm: str, usdc: float, to: str = US, block: int | None = None, token: str = USDC) -> str:
-        tx = "0x" + f"{len(self.txs) + 1:064x}"
+        FakeBase.sent += 1  # unique across chains, like real transaction hashes
+        tx = "0x" + f"{FakeBase.sent:064x}"
         log = {
             "address": token,
             "transactionHash": tx,
@@ -154,7 +157,7 @@ def test_unlinked_wallets_and_admin(client, make_user, chain):
     tx = chain.send(stranger.address, 10)
     chain.head += 20
     r = client.post("/v1/credits/deposits", json={"tx_hash": tx}, headers=h)
-    assert r.status_code == 409 and "haven't linked" in r.json()["detail"]
+    assert r.status_code == 409 and "isn't linked" in r.json()["detail"]
     assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 0
     assert _link(client, h, stranger).json()["earlier_deposits_found"] == 1  # proving it's yours credits it
     assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 10
@@ -451,6 +454,22 @@ def test_four_chains_robinhood_first_and_solana(client, make_user, chain, monkey
     assert r[0]["url"].startswith("https://robinhoodchain.blockscout.com/tx/")
     assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 12
 
+    # paid on Base but checked with Robinhood picked: it's found on Base anyway
+    on_base = chain.send(me.address, 2.0)
+    chain.head += 10
+    r = client.post("/v1/credits/deposits", json={"tx_hash": on_base, "chain": "robinhood"}, headers=h).json()
+    assert r[0]["chain"] == "base" and r[0]["status"] == "credited"
+    assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 14
+    # from a wallet that isn't linked: the message says which wallet to link
+    stranger = Account.create()
+    loose = chain.send(stranger.address, 1.0)
+    chain.head += 10
+    r = client.post("/v1/credits/deposits", json={"tx_hash": loose, "chain": "robinhood"}, headers=h)
+    assert r.status_code == 409 and stranger.address.lower() in r.json()["detail"] and "on Base" in r.json()["detail"]
+    # ancore's own deposit address can't be linked as someone's wallet
+    bad = client.post("/v1/credits/wallets/challenge", json={"address": US, "kind": "evm"}, headers=h)
+    assert bad.status_code == 422 and "deposit address" in bad.json()["detail"]
+
     # Solana: link by an ed25519 signature, then the watcher finds the finalized transfer
     my_sol = b58(sol_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
     ch = client.post("/v1/credits/wallets/challenge", json={"address": my_sol, "kind": "solana"}, headers=h).json()
@@ -466,10 +485,10 @@ def test_four_chains_robinhood_first_and_solana(client, make_user, chain, monkey
         assert chains.scan(ses)["solana"] == 1
         assert chains.scan(ses)["solana"] == 0  # seen already
     c = client.get("/v1/credits", headers=h).json()
-    assert c["balance_usd"] == 15.5
+    assert c["balance_usd"] == 17.5
     dep = next(d for d in c["deposits"] if d["tx_hash"] == sig)
     assert dep["chain"] == "solana" and dep["amount"] == 3.5 and dep["url"] == f"https://solscan.io/tx/{sig}"
     assert {w["kind"] for w in c["wallets"]} == {"evm", "solana"}
     # claiming the same signature again changes nothing
     again = client.post("/v1/credits/deposits", json={"tx_hash": sig}, headers=h).json()
-    assert again[0]["status"] == "credited" and client.get("/v1/credits", headers=h).json()["balance_usd"] == 15.5
+    assert again[0]["status"] == "credited" and client.get("/v1/credits", headers=h).json()["balance_usd"] == 17.5

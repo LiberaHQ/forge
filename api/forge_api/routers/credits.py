@@ -158,6 +158,11 @@ def challenge(body: ChallengeIn, user: User = Depends(current_user)) -> dict:
     if body.kind == "solana" and not chains.is_solana_address(body.address):
         raise HTTPException(422, "not a Solana address")
     addr = chains.wallet_key(body.kind, body.address)
+    if addr in (chains.evm_address(), chains.solana_address()):
+        raise HTTPException(
+            422,
+            "that's ancore's deposit address, not yours: link the wallet you send from (switch account in your wallet)",
+        )
     issued = int(time.time())
     message = chains.link_message(user.email, addr, issued)
     data = {"u": str(user.id), "a": addr, "k": body.kind, "t": issued}
@@ -237,17 +242,23 @@ def claim_deposit(body: ClaimIn, user: User = Depends(current_user), db: Session
     on = chains.chains()
     if not on:
         raise HTTPException(503, "deposits aren't set up on this server")
-    key = body.chain or ("solana" if not body.tx_hash.startswith("0x") else on[0]["key"])
     try:
-        deps = chains.claim(db, key, body.tx_hash)
+        deps = chains.claim(db, body.chain, body.tx_hash)
     except chains.ChainError as e:
         raise HTTPException(422, str(e)) from e
     for d in deps:
         if d.user_id not in (None, user.id):
             raise HTTPException(409, "that transfer belongs to another account")
     out = [_dep(d) for d in deps]
-    if any(d.status == "unmatched" for d in deps):
-        raise HTTPException(409, "sent from a wallet you haven't linked: link that wallet and it's credited")
+    loose = next((d for d in deps if d.status == "unmatched"), None)
+    if loose is not None:
+        c = chains.for_deposit(loose)
+        raise HTTPException(
+            409,
+            f"found {loose.amount_units / 10 ** c['decimals']:g} {c['symbol']} on {c['name']}, sent from "
+            f"{loose.from_address}, a wallet that isn't linked to your account. Link that wallet (connect it and "
+            "sign) and it's credited right away.",
+        )
     return out
 
 
