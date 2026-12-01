@@ -1232,13 +1232,20 @@ app.add_typer(serving_app, name="serving")
 
 
 def _show_serving(st: dict) -> None:
-    color = {"serving": "green", "starting": "yellow", "paused": "yellow", "off": "dim"}[st["state"]]
+    color = {"serving": "green", "starting": "yellow", "stopping": "yellow", "paused": "yellow", "off": "dim"}.get(
+        st["state"], "white"
+    )
     rprint(
         f"Serving is [{color}]{st['state']}[/]  ({st['base_model']})"
         + (f": {st['message']}" if st.get("message") else "")
     )
-    if st.get("gpu_busy_with"):
-        rprint(f"The GPU is busy with {st['gpu_busy_with']['kind']} run {st['gpu_busy_with']['id'][:8]}.")
+    if st.get("eta_seconds") is not None and st["state"] in ("starting", "stopping"):
+        rprint(f"About {max(1, round(st['eta_seconds'] / 60))} min left.")
+    elif st["state"] == "off" and st.get("typical_start_seconds"):
+        rprint(f"Starting takes about {max(1, round(st['typical_start_seconds'] / 60))} min.")
+    busy = st.get("gpu_busy_with")
+    if busy:
+        rprint(f"The GPU is busy with {busy['kind']}" + (f" run {busy['id'][:8]}." if busy.get("id") else "."))
 
 
 @serving_app.command("start")

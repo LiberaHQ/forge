@@ -329,6 +329,10 @@ class ServingNode(Base):
     # What the user asked for (the console's Start/Stop) and what the worker is doing about it.
     desired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     message: Mapped[str | None] = mapped_column(Text)
+    # When Start or Stop was last pressed, and how long the last start took (request to answering), so the console
+    # can say how long starting or stopping should take.
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    start_seconds: Mapped[float | None] = mapped_column(Float)
     # Which GPU machine serves (MachineStatus.name); the default worker moves it to a healthy one.
     machine: Mapped[str | None] = mapped_column(String(100))
     # Who started serving pays for its uptime (credits); billed_at is how far it has been charged.

@@ -102,8 +102,13 @@ class ServingManager:
             if n is None:
                 n = ServingNode(id=self.node_id, base_model=self.base, desired=False)
                 db.add(n)
+            now = datetime.now(UTC)
+            if healthy and not n.healthy and n.desired and n.changed_at is not None:
+                took = (now - n.changed_at).total_seconds()
+                if 5 < took < 1800:  # a start we watched from the button press, not a resume hours later
+                    n.start_seconds = round(took if n.start_seconds is None else 0.5 * n.start_seconds + 0.5 * took, 1)
             n.url, n.healthy = (self.url if healthy else None), healthy
-            n.heartbeat_at = datetime.now(UTC)
+            n.heartbeat_at = now
             if message is not None:
                 n.message = message
             db.commit()

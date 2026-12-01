@@ -198,3 +198,34 @@ def test_chat_models_lists_deployments_with_status(client, make_user):
     assert r["serving"] is True and {m["name"]: m for m in r["models"]}["base-qwen"]["status"] == "ready"
     other = client.get("/v1/chat/models", headers=make_user("someone@else.com")).json()
     assert all(m["project"] != "chatp" for m in other["models"])  # only your own projects
+
+
+def test_serving_says_how_long_start_and_stop_take(client, make_user):
+    from forge_api.models import ServingNode
+
+    h = make_user()
+    off = client.get("/v1/serving", headers=h).json()
+    assert off["state"] == "off" and off["typical_start_seconds"] == 120 and off["eta_seconds"] is None
+    st = client.post("/v1/serving/start", headers=h).json()
+    assert st["state"] == "starting" and st["phase"] == "requested" and 100 <= st["eta_seconds"] <= 120
+    with db.SessionLocal() as s:
+        n = s.get(ServingNode, "default")
+        n.changed_at = datetime.now(UTC) - timedelta(seconds=40)
+        n.message = "loading Qwen/Qwen3-0.6B on GPU"
+        s.commit()
+    st = client.get("/v1/serving", headers=h).json()
+    assert st["phase"] == "loading" and 75 <= st["eta_seconds"] <= 85 and st["seconds_since_change"] >= 40
+    # the worker measures how long that start took once the model answers
+    with db.SessionLocal() as s:
+        n = s.get(ServingNode, "default")
+        n.changed_at = datetime.now(UTC) - timedelta(seconds=90)
+        s.commit()
+    from forge_worker.serving import ServingManager
+
+    mgr = ServingManager.__new__(ServingManager)
+    mgr.node_id, mgr.base, mgr.url = "default", "Qwen/Qwen3-0.6B", "http://127.0.0.1:9"
+    mgr._set_node(healthy=True, message="serving 0 deployments")
+    st = client.get("/v1/serving", headers=h).json()
+    assert st["state"] == "serving" and 85 <= st["typical_start_seconds"] <= 95
+    st = client.post("/v1/serving/stop", headers=h).json()
+    assert st["state"] == "stopping" and st["eta_seconds"] <= 30  # up until the worker unloads it

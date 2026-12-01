@@ -32,8 +32,30 @@ def _node(db: Session) -> ServingNode:
     return n
 
 
+TYPICAL_START = 120  # seconds, until the first start has been measured
+STOP_SECONDS = 30  # the worker checks the switch every few seconds, then unloads the model
+
+
+def _phase(n: ServingNode, busy: Run | None) -> str:
+    """Where a start is: waiting for a GPU (a job is using it, or no machine answers), preparing, loading."""
+    msg = (n.message or "").lower()
+    if busy is not None:
+        return "waiting_gpu"
+    if msg.startswith("waiting for a gpu"):
+        return "waiting_gpu"
+    if msg.startswith("preparing"):
+        return "preparing"
+    if msg.startswith(("loading", "starting")):
+        return "loading"
+    return "requested"
+
+
 def _status(db: Session, n: ServingNode) -> dict:
-    age = (datetime.now(UTC) - n.heartbeat_at).total_seconds() if n.heartbeat_at else None
+    from ..queue import typical_seconds
+    from ..settings import get_settings
+
+    now = datetime.now(UTC)
+    age = (now - n.heartbeat_at).total_seconds() if n.heartbeat_at else None
     live = bool(n.healthy and age is not None and age < STALE)
     busy = db.scalar(
         select(Run).where(
@@ -41,22 +63,41 @@ def _status(db: Session, n: ServingNode) -> dict:
             Run.kind.in_([RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote]),
         )
     )
-    if live:
+    since = (now - n.changed_at).total_seconds() if n.changed_at else None
+    typical = round(n.start_seconds) if n.start_seconds else TYPICAL_START
+    busy_left = None
+    if busy is not None:
+        ran = (now - (busy.started_at or busy.created_at)).total_seconds()
+        busy_left = max(30, round(typical_seconds(db).get(busy.kind, 300) - ran))
+    if live and n.desired:
         state = "serving"
-    elif n.desired and busy is not None:
-        state = "paused"
-    elif n.desired:
+    elif live:
+        state = "stopping"  # switched off; the worker hasn't unloaded the model yet
+    elif n.desired:  # includes waiting for a job to finish with the GPU (phase waiting_gpu)
         state = "starting"
     else:
         state = "off"
+    eta = None
+    if state == "starting":
+        eta = max(15, typical - round(since or 0)) + (busy_left or 0)
+    elif state == "stopping":
+        eta = max(5, STOP_SECONDS - round(since or 0))
     return {
         "state": state,
+        "phase": _phase(n, busy) if state == "starting" else None,
         "desired": n.desired,
         "base_model": n.base_model,
         "healthy": live,
         "heartbeat_seconds_ago": round(age, 1) if age is not None else None,
         "message": n.message,
         "machine": n.machine,
+        "changed_at": n.changed_at,
+        "seconds_since_change": round(since) if since is not None else None,
+        "typical_start_seconds": typical,
+        "stop_seconds": STOP_SECONDS,
+        "eta_seconds": eta,
+        "busy_seconds_left": busy_left,
+        "price_per_hour_usd": get_settings().credit_serving_hour_usd if get_settings().credits_enabled else None,
         "gpu_busy_with": {"id": str(busy.id), "kind": busy.kind.value} if busy else None,
     }
 
@@ -87,6 +128,8 @@ def start(body: ServingIn | None = None, user: User = Depends(require_full_key),
     n = _node(db)
     if not n.desired or n.started_by is None:
         n.started_by = user.id  # whoever turns it on pays for its uptime
+    if not n.desired:
+        n.changed_at = datetime.now(UTC)
     n.desired = True
     if body and body.base_model:
         n.base_model = body.base_model
@@ -98,6 +141,8 @@ def start(body: ServingIn | None = None, user: User = Depends(require_full_key),
 @router.post("/serving/stop")
 def stop(user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
     n = _node(db)
+    if n.desired:
+        n.changed_at = datetime.now(UTC)
     n.desired = False
     n.started_by = None
     n.message = "stop requested"

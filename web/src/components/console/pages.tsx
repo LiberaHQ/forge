@@ -85,55 +85,133 @@ export function InferencePage() {
 }
 
 interface ServingStatus {
-  state: "serving" | "starting" | "paused" | "off"; desired: boolean; base_model: string; healthy: boolean;
-  heartbeat_seconds_ago: number | null; message: string | null; machine: string | null; gpu_busy_with: { id: string | null; kind: string } | null;
+  state: "serving" | "starting" | "stopping" | "off"; phase: "requested" | "waiting_gpu" | "preparing" | "loading" | null;
+  desired: boolean; base_model: string; healthy: boolean; heartbeat_seconds_ago: number | null; message: string | null;
+  machine: string | null; changed_at: string | null; seconds_since_change: number | null; typical_start_seconds: number;
+  stop_seconds: number; eta_seconds: number | null; busy_seconds_left: number | null; price_per_hour_usd: number | null;
+  gpu_busy_with: { id: string | null; kind: string } | null;
 }
 
-/** The serving switch: the worker starts or stops the model server on the GPU machine. */
+function dur(sec: number): string {
+  if (sec < 60) return `${Math.max(5, Math.round(sec / 5) * 5)} seconds`;
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m} minute${m === 1 ? "" : "s"}` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+const START_STEPS: { key: string; label: string }[] = [
+  { key: "requested", label: "Requested" },
+  { key: "waiting_gpu", label: "Waiting for a GPU" },
+  { key: "preparing", label: "Preparing the GPU" },
+  { key: "loading", label: "Loading the model" },
+  { key: "serving", label: "Serving" },
+];
+
+/** The serving switch: the worker starts or stops the model server on the GPU pool. Says what is happening now and
+ * roughly how long it will take. */
 export function ServingCard() {
-  const { data: st, error, reload } = useApi<ServingStatus>("/v1/serving", 4000);
+  const { data: st, error, reload } = useApi<ServingStatus>("/v1/serving", 3000);
   const [busy, setBusy] = useState(false);
   const [base, setBase] = useState("");
+  const [confirmStop, setConfirmStop] = useState(false);
   async function flip(on: boolean) {
-    setBusy(true);
+    setBusy(true); setConfirmStop(false);
     try { await post(on ? "/v1/serving/start" : "/v1/serving/stop", on && base ? { base_model: base } : {}); await reload(); }
     finally { setBusy(false); }
   }
-  const dot = { serving: "bg-green-500", starting: "bg-amber-400 animate-pulse", paused: "bg-amber-400", off: "bg-zinc-300" };
-  const words = {
-    serving: "Serving. Deployments answer requests.",
-    starting: "Starting: the worker is loading the model on the GPU (about a minute).",
-    paused: "Paused while a job uses the GPU. It resumes by itself when the job ends.",
-    off: "Off. Deployments answer 503 until you start serving.",
+  const typical = st ? dur(st.typical_start_seconds) : "";
+  const tone = {
+    serving: "border-green-200 bg-green-50 text-green-900 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-200",
+    starting: "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
+    stopping: "border-zinc-200 bg-zinc-50 text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-200",
+    off: "border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300",
   };
+  const dot = { serving: "bg-green-500", starting: "bg-amber-500 animate-pulse", stopping: "bg-zinc-400 animate-pulse", off: "bg-zinc-300" };
+  const stepAt = st?.state === "serving" ? 4 : Math.max(0, START_STEPS.findIndex((x) => x.key === (st?.phase ?? "requested")));
+
   return (
-    <Card title="Serving machine" actions={st && (
-      st.desired
-        ? <Button variant="danger" disabled={busy} onClick={() => flip(false)}>Stop serving</Button>
-        : <Button disabled={busy} onClick={() => flip(true)}>Start serving</Button>
+    <Card title="Serving" actions={st && (
+      st.state === "serving" || st.state === "starting"
+        ? <Button variant="danger" disabled={busy} onClick={() => setConfirmStop(true)}>{st.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
+        : <Button disabled={busy || st.state === "stopping"} onClick={() => flip(true)}>{st.state === "stopping" ? "Stopping…" : "Start serving"}</Button>
     )}>
       <ErrorNote error={error} />
       {!st ? <Empty>Loading…</Empty> : (
-        <div className="space-y-2 text-sm">
-          <div className="flex items-center gap-2.5">
-            <span className={`h-2.5 w-2.5 rounded-full ${dot[st.state]}`} />
-            <span className="font-medium capitalize">{st.state}</span>
-            <span className="text-zinc-500">· {words[st.state]}</span>
+        <div className="space-y-4 text-sm">
+          <div className={`rounded-xl border px-4 py-3 ${tone[st.state]}`}>
+            <div className="flex items-center gap-2.5">
+              <span className={`h-2.5 w-2.5 rounded-full ${dot[st.state]}`} />
+              <span className="text-[15px] font-semibold">
+                {st.state === "serving" && "Serving: your deployments are answering"}
+                {st.state === "starting" && (st.phase === "waiting_gpu" ? "Starting: waiting for a free GPU" : "Starting: loading your models")}
+                {st.state === "stopping" && "Stopping"}
+                {st.state === "off" && "Serving is off"}
+              </span>
+              {st.eta_seconds != null && (st.state === "starting" || st.state === "stopping") && (
+                <span className="ml-auto whitespace-nowrap rounded-full bg-white/70 px-2.5 py-0.5 text-xs font-medium dark:bg-black/20">
+                  about {dur(st.eta_seconds)} left
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 leading-relaxed">
+              {st.state === "off" && <>Deployments answer with an error until you start serving. Starting takes about <b>{typical}</b>:
+                the GPU pool loads <span className="font-mono">{st.base_model}</span> and your fine-tuned adapters.
+                {st.price_per_hour_usd != null && <> It costs <b>${st.price_per_hour_usd.toFixed(2)} an hour</b> while it&apos;s on.</>}</>}
+              {st.state === "starting" && st.phase === "waiting_gpu" && <>
+                {st.gpu_busy_with ? <>A {st.gpu_busy_with.kind} run is using the GPU{st.busy_seconds_left != null && <>, about <b>{dur(st.busy_seconds_left)}</b> left</>}. </>
+                  : <>No GPU machine is free right now. </>}
+                Serving starts by itself as soon as a GPU frees up, then takes about {typical} to load.</>}
+              {st.state === "starting" && st.phase !== "waiting_gpu" && <>
+                Usually takes about <b>{typical}</b> in all{st.seconds_since_change != null && <>; started {dur(st.seconds_since_change)} ago</>}.
+                You can leave this page; it keeps going.</>}
+              {st.state === "serving" && <>Requests are answered right away{st.seconds_since_change != null && <>; on for {dur(st.seconds_since_change)}</>}.
+                If a training run needs the GPU, serving pauses for it and comes back by itself.</>}
+              {st.state === "stopping" && <>The model is being unloaded from the GPU. This takes up to about <b>{dur(st.stop_seconds)}</b>;
+                after that, deployments answer with an error until you start serving again.</>}
+            </p>
+            {st.state === "starting" && (
+              <ol className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+                {START_STEPS.filter((x) => x.key !== "waiting_gpu" || st.phase === "waiting_gpu").map((x, i, arr) => {
+                  const idx = START_STEPS.findIndex((y) => y.key === x.key);
+                  const done = idx < stepAt, now = idx === stepAt;
+                  return (
+                    <li key={x.key} className="flex items-center gap-1.5">
+                      <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 ${done ? "bg-green-100 text-green-800 dark:bg-green-500/15 dark:text-green-300"
+                        : now ? "bg-white font-medium text-amber-900 shadow-sm dark:bg-black/30 dark:text-amber-200" : "text-zinc-500"}`}>
+                        {done ? "✓" : now ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" /> : "○"} {x.label}
+                      </span>
+                      {i < arr.length - 1 && <span className="text-zinc-300">→</span>}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
           </div>
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-zinc-500">
-            <span>Base model <span className="font-mono text-zinc-700">{st.base_model}</span></span>
-            {st.heartbeat_seconds_ago != null && <span>last heartbeat {Math.round(st.heartbeat_seconds_ago)}s ago</span>}
-            {st.gpu_busy_with && (st.gpu_busy_with.id
-              ? <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">
-                GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>
+
+          {confirmStop && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+              <span className="flex-1">
+                {st.state === "starting" ? "Cancel the start? Nothing is served yet." :
+                  <>Stop serving? Deployments stop answering within about <b>{dur(st.stop_seconds)}</b>. Starting again takes about {typical}.</>}
+              </span>
+              <Button variant="danger" disabled={busy} onClick={() => flip(false)}>{st.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
+              <Button variant="ghost" onClick={() => setConfirmStop(false)}>Keep it on</Button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-zinc-500">
+            <span>Base model <span className="font-mono text-zinc-700 dark:text-zinc-300">{st.base_model}</span></span>
+            {st.desired && st.machine && <span>on GPU <b className="font-medium text-zinc-700 dark:text-zinc-300">{st.machine}</b> of the pool</span>}
+            {st.gpu_busy_with && st.state !== "starting" && (st.gpu_busy_with.id
+              ? <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>
               // a run in a project you can't see: the server leaves its id out
-              : <span className="text-zinc-500">GPU busy with {st.gpu_busy_with.kind}</span>)}
+              : <span>GPU busy with {st.gpu_busy_with.kind}</span>)}
+            {st.message && <details className="text-xs"><summary className="cursor-pointer">details</summary><span className="font-mono">{st.message}</span></details>}
           </div>
-          {st.desired && st.machine && <p className="text-xs text-zinc-500">on GPU machine <b>{st.machine}</b> (moves to another healthy machine if this one goes down)</p>}
-          {st.message && <p className="font-mono text-xs text-zinc-500">{st.message}</p>}
-          {!st.desired && (
-            <input className={`${inputCls} mt-2 max-w-sm`} value={base} onChange={(e) => setBase(e.target.value)}
-              placeholder={`base model (default ${st.base_model})`} />
+          {st.state === "off" && (
+            <label className="block max-w-sm space-y-1">
+              <span className="text-xs text-zinc-500">Base model to serve (leave empty for {st.base_model})</span>
+              <input className={inputCls} value={base} onChange={(e) => setBase(e.target.value)} placeholder={st.base_model} />
+            </label>
           )}
         </div>
       )}
