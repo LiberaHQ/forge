@@ -86,7 +86,7 @@ export function InferencePage() {
 
 interface ServingStatus {
   state: "serving" | "starting" | "paused" | "off"; desired: boolean; base_model: string; healthy: boolean;
-  heartbeat_seconds_ago: number | null; message: string | null; machine: string | null; gpu_busy_with: { id: string; kind: string } | null;
+  heartbeat_seconds_ago: number | null; message: string | null; machine: string | null; gpu_busy_with: { id: string | null; kind: string } | null;
 }
 
 /** The serving switch: the worker starts or stops the model server on the GPU machine. */
@@ -123,8 +123,11 @@ export function ServingCard() {
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-zinc-500">
             <span>Base model <span className="font-mono text-zinc-700">{st.base_model}</span></span>
             {st.heartbeat_seconds_ago != null && <span>last heartbeat {Math.round(st.heartbeat_seconds_ago)}s ago</span>}
-            {st.gpu_busy_with && <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">
-              GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>}
+            {st.gpu_busy_with && (st.gpu_busy_with.id
+              ? <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">
+                GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>
+              // a run in a project you can't see: the server leaves its id out
+              : <span className="text-zinc-500">GPU busy with {st.gpu_busy_with.kind}</span>)}
           </div>
           {st.desired && st.machine && <p className="text-xs text-zinc-500">on GPU machine <b>{st.machine}</b> (moves to another healthy machine if this one goes down)</p>}
           {st.message && <p className="font-mono text-xs text-zinc-500">{st.message}</p>}

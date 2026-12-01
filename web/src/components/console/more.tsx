@@ -560,7 +560,7 @@ export function OrgSecrets() {
 
 // --- deployment versions ----------------------------------------------------------------------
 
-interface DepVersion { version: number; checkpoint_id: string; note: string; created_at: string; live: boolean; current: boolean }
+interface DepVersion { version: number; checkpoint_id: string | null; note: string; created_at: string; live: boolean; current: boolean }
 
 export function DeploymentVersions({ d, onChange }: { d: Deployment; onChange: () => void }) {
   const { data, reload } = useApi<DepVersion[]>(`/v1/deployments/${d.id}/versions`, 10000);
@@ -593,7 +593,7 @@ export function DeploymentVersions({ d, onChange }: { d: Deployment; onChange: (
       <div className="flex flex-wrap gap-2">
         {(data ?? []).map((v) => (
           <span key={v.version} className={`rounded-md border px-2 py-1 text-xs ${v.live ? "border-green-300 bg-green-50" : v.current ? "border-amber-300 bg-amber-50" : "border-zinc-200"}`}
-            title={`checkpoint ${v.checkpoint_id.slice(0, 8)} ${v.note}`}>
+            title={`${v.checkpoint_id ? `checkpoint ${v.checkpoint_id.slice(0, 8)}` : "base model"} ${v.note}`}>
             v{v.version}{v.live ? " · live" : v.current ? " · loading" : ""}
             {!v.live && !v.current && <button className="ml-2 text-ember-500 hover:underline" onClick={() => swap({ rollback_to: v.version })}>roll back</button>}
           </span>
