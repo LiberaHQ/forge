@@ -340,6 +340,18 @@ class ServingNode(Base):
     billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ServingSwitch(Base):
+    """One workspace's serving switch. The model server runs while any workspace has it on; only switched-on
+    workspaces' deployments are loaded and answered, and each pays for its own serving time."""
+
+    __tablename__ = "serving_switches"
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), primary_key=True)
+    desired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # Start or Stop last pressed
+    started_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who pays
+    billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # charged up to here
+
+
 class Router(Base):
     """A stable model name ("<project>/<name>") that spreads traffic over deployments by weight,
     can copy a share of traffic to a shadow deployment, and rate-limits each API key."""

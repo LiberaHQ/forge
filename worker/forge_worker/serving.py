@@ -121,10 +121,15 @@ class ServingManager:
     # -- adapters ---------------------------------------------------------------------------
     def reconcile(self) -> None:
         with SessionLocal() as db:
+            from forge_api.models import Project
+            from forge_api.serving_switch import orgs_on
+
+            on = orgs_on(db)  # only workspaces that switched serving on get their adapters loaded
             rows = db.execute(
                 select(Deployment, Checkpoint)
                 .outerjoin(Checkpoint, Checkpoint.id == Deployment.checkpoint_id)
-                .where(Deployment.status != DeploymentStatus.failed)
+                .join(Project, Project.id == Deployment.project_id)
+                .where(Deployment.status != DeploymentStatus.failed, Project.org_id.in_(on) if on else False)
             ).all()
             wanted: dict[str, str] = {}
             keep: set[str] = set()  # the live version keeps serving while a new one loads

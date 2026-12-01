@@ -290,8 +290,8 @@ def test_serving_switch_and_pause(client, queued_run, tmp_path, upstream):  # no
     port, state = upstream
     h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
     st = client.get("/v1/serving", headers=h).json()
-    # the manager in the helper ran without the switch: up, but switched off, so it reads as stopping
-    assert st["state"] == "stopping" and st["desired"] is False and st["eta_seconds"] is not None
+    # the model server is up, but this workspace hasn't switched serving on: off for it, shared with others
+    assert st["state"] == "off" and st["desired"] is False and st["shared"] is True
     on = client.post("/v1/serving/start", json={"base_model": "Qwen/Qwen3-0.6B"}, headers=h).json()
     assert on["desired"] is True and on["base_model"] == "Qwen/Qwen3-0.6B"
 

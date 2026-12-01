@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from .. import credits
+from .. import credits, serving_switch
 from ..db import SessionLocal, get_db
 from ..models import (
     Checkpoint,
@@ -171,7 +171,7 @@ class DeploymentOut(BaseModel):
 def _out(db: Session, d: Deployment) -> DeploymentOut:
     p = db.get(Project, d.project_id)
     status = d.status
-    if status == DeploymentStatus.ready and _node(db) is None:
+    if status == DeploymentStatus.ready and (_node(db) is None or not serving_switch.is_on(db, p.org_id)):
         # "ready" in the database means loaded the last time a server ran; nothing answers without one
         status = DeploymentStatus.offline
     return DeploymentOut(
@@ -368,7 +368,9 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
 def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """Everything you could chat with (the console's Chat page): your deployments with whether they answer right now,
     and your routers. status: ready, offline (no serving machine is up), provisioning or failed."""
-    live = _node(db) is not None
+    up = _node(db) is not None
+    on = serving_switch.orgs_on(db)
+    live = up and user.org_id in on  # your workspace's serving switch is on and the server answers
     rows = db.execute(
         select(Deployment, Project)
         .join(Project, Project.id == Deployment.project_id)
@@ -378,7 +380,7 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
     out = []
     for d, p in rows:
         status = d.status.value
-        if d.status == DeploymentStatus.ready and not live:
+        if d.status == DeploymentStatus.ready and not (up and p.org_id in on):
             status = "offline"
         out.append(
             {
@@ -403,7 +405,7 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
                 "name": r.name,
                 "base_model": "",
                 "fine_tuned": True,
-                "status": "ready" if live else "offline",
+                "status": "ready" if up and p.org_id in on else "offline",
                 "defaults": {},
             }
         )
@@ -453,6 +455,8 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
     ok, why = credits.can_use(db, user)
     if not ok:
         return oai_error(402, why)
+    if not serving_switch.deployment_on(db, row):
+        return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}", 30)
     node = _node(db)
@@ -548,6 +552,8 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
     if not ok:
         return oai_error(402, why)
     payer = user.id
+    if not serving_switch.deployment_on(db, row):
+        return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}" + (f": {row.error}" if row.error else ""), 30)
     node = _node(db)

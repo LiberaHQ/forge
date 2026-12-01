@@ -230,42 +230,49 @@ def charge_tokens(db: Session, user_id: uuid.UUID, deployment_id: uuid.UUID, nam
 
 
 def bill_serving(db: Session, node) -> str | None:
-    """Charge the serving machine's uptime since the last call to whoever started it. Returns a message when it
-    had to be stopped for lack of credit. Commits."""
+    """Charge serving time since the last call to each workspace that has serving on (the person who switched it
+    on pays). A workspace whose payer runs out of credit is switched off. Returns a message when that happened.
+    Commits."""
+    from .models import ServingSwitch
+    from .serving_switch import sync
+
     now = datetime.now(UTC)
     rate = get_settings().credit_serving_hour_usd
-    user = db.get(User, node.started_by) if node.started_by else None
-    if not (node.healthy and node.desired) or user is None or not charges(user) or rate <= 0:
-        node.billed_at = now if node.healthy else None
-        db.commit()
-        return None
-    secs = int((now - node.billed_at).total_seconds()) if node.billed_at else 0
-    node.billed_at = now
-    if secs > 0:
-        day = date.today().isoformat()
-        meter(
-            db,
-            user.id,
-            "serving",
-            f"serving:{node.id}:{day}",
-            f"serving machine up on {day}",
-            secs,
-            lambda q: math.ceil(q / 3600 * rate * 100),
-        )
-    stopped = None
-    db.flush()
-    if balance(db, user.id) <= 0:
-        node.desired = False
-        node.message = stopped = f"stopped: {user.email} is out of credit"
-        notify.alert(
-            user,
-            "serving_stopped_no_credit",
-            "Ancore: serving stopped, out of credit",
-            "The serving machine you started was stopped because your credit ran out. Your deployments "
-            "answer 503 until serving is started again; add credit on the Credits page first.",
-        )
+    stopped = []
+    for sw in db.scalars(select(ServingSwitch).where(ServingSwitch.desired.is_(True))):
+        user = db.get(User, sw.started_by) if sw.started_by else None
+        if not node.healthy or user is None or not charges(user) or rate <= 0:
+            sw.billed_at = now if node.healthy else None
+            continue
+        secs = int((now - sw.billed_at).total_seconds()) if sw.billed_at else 0
+        sw.billed_at = now
+        if secs > 0:
+            day = date.today().isoformat()
+            meter(
+                db,
+                user.id,
+                "serving",
+                f"serving:{sw.org_id}:{day}",
+                f"serving on {day}",
+                secs,
+                lambda q: math.ceil(q / 3600 * rate * 100),
+            )
+        db.flush()
+        if balance(db, user.id) <= 0:
+            sw.desired, sw.started_by, sw.changed_at = False, None, now
+            stopped.append(user.email)
+            notify.alert(
+                user,
+                "serving_stopped_no_credit",
+                "Ancore: serving stopped, out of credit",
+                "Serving for your workspace was stopped because your credit ran out. Your deployments answer 503 "
+                "until serving is started again; add credit on the Credits page first.",
+            )
+    if stopped:
+        db.flush()
+        sync(db)
     db.commit()
-    return stopped
+    return f"stopped serving for {', '.join(stopped)}: out of credit" if stopped else None
 
 
 def low_balance_sweep(db: Session) -> int:

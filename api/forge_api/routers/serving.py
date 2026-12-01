@@ -24,11 +24,10 @@ class ServingIn(BaseModel):
 
 
 def _node(db: Session) -> ServingNode:
-    n = db.get(ServingNode, NODE)
-    if n is None:
-        n = ServingNode(id=NODE, base_model="Qwen/Qwen3-0.6B", healthy=False, desired=False)
-        db.add(n)
-        db.commit()
+    from ..serving_switch import node
+
+    n = node(db)
+    db.commit()
     return n
 
 
@@ -50,11 +49,16 @@ def _phase(n: ServingNode, busy: Run | None) -> str:
     return "requested"
 
 
-def _status(db: Session, n: ServingNode) -> dict:
+def _status(db: Session, n: ServingNode, user: User) -> dict:
+    """The serving state as this person's workspace sees it: their own switch, the shared model server."""
+    from ..models import Deployment, DeploymentStatus, Project
     from ..queue import typical_seconds
+    from ..serving_switch import switch
     from ..settings import get_settings
 
     now = datetime.now(UTC)
+    sw = switch(db, user.org_id)
+    on = bool(sw and sw.desired)
     age = (now - n.heartbeat_at).total_seconds() if n.heartbeat_at else None
     live = bool(n.healthy and age is not None and age < STALE)
     busy = db.scalar(
@@ -63,35 +67,47 @@ def _status(db: Session, n: ServingNode) -> dict:
             Run.kind.in_([RunKind.sft, RunKind.grpo, RunKind.eval, RunKind.promote]),
         )
     )
-    since = (now - n.changed_at).total_seconds() if n.changed_at else None
+    since = (now - sw.changed_at).total_seconds() if sw and sw.changed_at else None
     typical = round(n.start_seconds) if n.start_seconds else TYPICAL_START
     busy_left = None
     if busy is not None:
         ran = (now - (busy.started_at or busy.created_at)).total_seconds()
         busy_left = max(30, round(typical_seconds(db).get(busy.kind, 300) - ran))
-    if live and n.desired:
+    # the server may already be up for other workspaces: then only this workspace's models still have to load
+    loading_mine = (
+        live
+        and on
+        and db.scalar(
+            select(Deployment.id)
+            .join(Project, Project.id == Deployment.project_id)
+            .where(Project.org_id == user.org_id, Deployment.status == DeploymentStatus.provisioning)
+            .limit(1)
+        )
+        is not None
+    )
+    if on and live and not loading_mine:
         state = "serving"
-    elif live:
-        state = "stopping"  # switched off; the worker hasn't unloaded the model yet
-    elif n.desired:  # includes waiting for a job to finish with the GPU (phase waiting_gpu)
+    elif on:
         state = "starting"
     else:
-        state = "off"
+        state = "off"  # switching off is immediate for your workspace: the gateway stops answering at once
+    phase = None
     eta = None
     if state == "starting":
-        eta = max(15, typical - round(since or 0)) + (busy_left or 0)
-    elif state == "stopping":
-        eta = max(5, STOP_SECONDS - round(since or 0))
+        phase = "loading" if live else _phase(n, busy)
+        left = 30 if live else max(15, typical - round(since or 0))
+        eta = left + ((busy_left or 0) if phase == "waiting_gpu" else 0)
     return {
         "state": state,
-        "phase": _phase(n, busy) if state == "starting" else None,
-        "desired": n.desired,
+        "phase": phase,
+        "desired": on,
         "base_model": n.base_model,
         "healthy": live,
+        "shared": live and not on,  # the GPU is serving other workspaces right now
         "heartbeat_seconds_ago": round(age, 1) if age is not None else None,
-        "message": n.message,
-        "machine": n.machine,
-        "changed_at": n.changed_at,
+        "message": n.message if on else None,
+        "machine": n.machine if on else None,
+        "changed_at": sw.changed_at if sw else None,
         "seconds_since_change": round(since) if since is not None else None,
         "typical_start_seconds": typical,
         "stop_seconds": STOP_SECONDS,
@@ -108,7 +124,7 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
     from ..models import Project, Run
     from .deps import can_see
 
-    out = _status(db, _node(db))
+    out = _status(db, _node(db), user)
     busy = out.get("gpu_busy_with")
     if busy:  # whose job it is stays private unless you can see that project
         run = db.get(Run, uuid.UUID(busy["id"]))
@@ -119,32 +135,34 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
 
 @router.post("/serving/start")
 def start(body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
-    """Ask the worker to keep the model server running. It pauses for jobs that need the GPU and resumes after."""
+    """Serve this workspace's deployments. The model server starts if nobody else's is running; it pauses for jobs
+    that need the GPU and resumes after. Only this workspace is switched on, and pays for its serving time."""
     from .. import credits
+    from ..serving_switch import orgs_on, set_on
 
     ok, why = credits.can_use(db, user)
     if not ok:
         raise HTTPException(402, why)
     n = _node(db)
-    if not n.desired or n.started_by is None:
-        n.started_by = user.id  # whoever turns it on pays for its uptime
-    if not n.desired:
-        n.changed_at = datetime.now(UTC)
-    n.desired = True
-    if body and body.base_model:
+    if body and body.base_model and body.base_model != n.base_model:
+        if orgs_on(db) - {user.org_id}:
+            raise HTTPException(
+                409,
+                f"the GPU pool is serving {n.base_model} for other workspaces right now; deploy on that base model, "
+                "or switch base models when nobody else is serving",
+            )
         n.base_model = body.base_model
-    n.message = "start requested"
+    set_on(db, user.org_id, user.id, True)
     db.commit()
-    return _status(db, n)
+    return _status(db, n, user)
 
 
 @router.post("/serving/stop")
 def stop(user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
+    """Stop serving this workspace's deployments. The model server itself stops once no workspace needs it."""
+    from ..serving_switch import set_on
+
     n = _node(db)
-    if n.desired:
-        n.changed_at = datetime.now(UTC)
-    n.desired = False
-    n.started_by = None
-    n.message = "stop requested"
+    set_on(db, user.org_id, None, False)
     db.commit()
-    return _status(db, n)
+    return _status(db, n, user)

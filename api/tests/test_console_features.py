@@ -5,6 +5,9 @@ import io
 import zipfile
 from datetime import UTC, datetime, timedelta
 
+import pytest
+from sqlalchemy import select
+
 from forge_api import db
 from forge_api.models import EvalScore, MachineStatus, ProjectVersion, Run, RunKind, RunStatus
 
@@ -208,10 +211,13 @@ def test_serving_says_how_long_start_and_stop_take(client, make_user):
     assert off["state"] == "off" and off["typical_start_seconds"] == 120 and off["eta_seconds"] is None
     st = client.post("/v1/serving/start", headers=h).json()
     assert st["state"] == "starting" and st["phase"] == "requested" and 100 <= st["eta_seconds"] <= 120
+    from forge_api.models import ServingSwitch
+
     with db.SessionLocal() as s:
         n = s.get(ServingNode, "default")
-        n.changed_at = datetime.now(UTC) - timedelta(seconds=40)
         n.message = "loading Qwen/Qwen3-0.6B on GPU"
+        for sw in s.scalars(select(ServingSwitch)):
+            sw.changed_at = datetime.now(UTC) - timedelta(seconds=40)
         s.commit()
     st = client.get("/v1/serving", headers=h).json()
     assert st["phase"] == "loading" and 75 <= st["eta_seconds"] <= 85 and st["seconds_since_change"] >= 40
@@ -228,4 +234,68 @@ def test_serving_says_how_long_start_and_stop_take(client, make_user):
     st = client.get("/v1/serving", headers=h).json()
     assert st["state"] == "serving" and 85 <= st["typical_start_seconds"] <= 95
     st = client.post("/v1/serving/stop", headers=h).json()
-    assert st["state"] == "stopping" and st["eta_seconds"] <= 30  # up until the worker unloads it
+    assert st["state"] == "off"  # this workspace stops answering at once; the server unloads when nobody needs it
+
+
+@pytest.mark.real_serving_switch
+def test_serving_is_switched_per_workspace(client, make_user, monkeypatch):
+    from forge_api import credits
+    from forge_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, User
+    from forge_api.settings import get_settings
+
+    a, b = make_user("a@x.com", org="team-a"), make_user("b@y.com", org="team-b")
+    pa, pb = _project(client, a, "pa"), _project(client, b, "pb")
+    with db.SessionLocal() as s:
+        s.add(Deployment(project_id=pa, name="m", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.add(Deployment(project_id=pb, name="m", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.commit()
+
+    assert client.post("/v1/serving/start", headers=a).json()["state"] == "starting"
+    assert client.get("/v1/serving", headers=b).json()["state"] == "off"  # B's serving is untouched
+    with db.SessionLocal() as s:
+        assert s.get(ServingNode, "default").desired is True  # the shared server starts for A
+    # the server comes up: A's models answer, B's don't
+    with db.SessionLocal() as s:
+        n = s.get(ServingNode, "default")
+        n.healthy, n.url, n.heartbeat_at = True, "http://127.0.0.1:9", datetime.now(UTC)
+        s.commit()
+    assert {m["name"]: m["status"] for m in client.get("/v1/chat/models", headers=a).json()["models"]}["m"] == "ready"
+    assert {m["name"]: m["status"] for m in client.get("/v1/chat/models", headers=b).json()["models"]}["m"] == "offline"
+    r = client.post(
+        "/v1/chat/completions", json={"model": "pb/m", "messages": [{"role": "user", "content": "hi"}]}, headers=b
+    )
+    assert r.status_code == 503 and "serving is off for this workspace" in r.json()["error"]["message"]
+    sb = client.get("/v1/serving", headers=b).json()
+    assert sb["state"] == "off" and sb["shared"] is True and sb["message"] is None  # nothing about A leaks
+
+    # B switches on too; A switching off keeps the server up for B
+    client.post("/v1/serving/start", headers=b)
+    client.post("/v1/serving/stop", headers=a)
+    with db.SessionLocal() as s:
+        assert s.get(ServingNode, "default").desired is True
+    assert client.get("/v1/serving", headers=a).json()["state"] == "off"
+    # each workspace pays for its own time: only B (still on) is charged
+    s_ = get_settings()
+    monkeypatch.setattr(s_, "credits_enabled", True)
+    monkeypatch.setattr(s_, "credit_serving_hour_usd", 3.6)
+    with db.SessionLocal() as s:
+        for email in ("a@x.com", "b@y.com"):  # both have credit; only the one serving pays
+            u = s.scalar(select(User).where(User.email == email))
+            s.add(CreditEntry(user_id=u.id, cents=500, kind="grant", note="test"))
+        s.commit()
+        node = s.get(ServingNode, "default")
+        credits.bill_serving(s, node)  # starts the clock
+        from forge_api.models import ServingSwitch
+
+        for sw in s.scalars(select(ServingSwitch)):
+            if sw.billed_at:
+                sw.billed_at = datetime.now(UTC) - timedelta(seconds=100)
+        s.commit()
+        credits.bill_serving(s, s.get(ServingNode, "default"))
+        payers = {
+            s.get(User, e.user_id).email for e in s.scalars(select(CreditEntry).where(CreditEntry.kind == "serving"))
+        }
+    assert payers == {"b@y.com"}
+    client.post("/v1/serving/stop", headers=b)
+    with db.SessionLocal() as s:
+        assert s.get(ServingNode, "default").desired is False  # nobody needs it any more

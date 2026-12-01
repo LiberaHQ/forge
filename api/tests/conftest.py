@@ -30,7 +30,7 @@ from forge_api.settings import get_settings  # noqa: E402
 from forge_api.storage import get_storage  # noqa: E402
 
 TABLES = (
-    "credit_entries, deposits, wallets, chain_cursors, machine_status, "
+    "serving_switches, credit_entries, deposits, wallets, chain_cursors, machine_status, "
     "access_requests, compute_targets, invites, hosted_harnesses, org_secrets, "
     "project_versions, collections, "
     "workflows, "
@@ -95,3 +95,23 @@ def make_user():
         return {"Authorization": f"Bearer {key}"}
 
     return _make
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_serving_switch: use the per-workspace serving switches as they are")
+
+
+@pytest.fixture(autouse=True)
+def _serving_on_for_every_workspace(request, monkeypatch):
+    """Most tests are about the gateway or the serving manager, not about who switched serving on: treat every
+    workspace as switched on unless a test asks for the real switches."""
+    if request.node.get_closest_marker("real_serving_switch"):
+        return
+    from sqlalchemy import select as _select
+
+    from forge_api import serving_switch
+    from forge_api.models import Org
+
+    monkeypatch.setattr(serving_switch, "is_on", lambda db, org_id: True)
+    monkeypatch.setattr(serving_switch, "deployment_on", lambda db, d: True)
+    monkeypatch.setattr(serving_switch, "orgs_on", lambda db: set(db.scalars(_select(Org.id))))

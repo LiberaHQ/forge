@@ -89,6 +89,7 @@ interface ServingStatus {
   desired: boolean; base_model: string; healthy: boolean; heartbeat_seconds_ago: number | null; message: string | null;
   machine: string | null; changed_at: string | null; seconds_since_change: number | null; typical_start_seconds: number;
   stop_seconds: number; eta_seconds: number | null; busy_seconds_left: number | null; price_per_hour_usd: number | null;
+  shared?: boolean;
   gpu_busy_with: { id: string | null; kind: string } | null;
 }
 
@@ -153,8 +154,10 @@ export function ServingCard() {
               )}
             </div>
             <p className="mt-1.5 leading-relaxed">
-              {st.state === "off" && <>Deployments answer with an error until you start serving. Starting takes about <b>{typical}</b>:
-                the GPU pool loads <span className="font-mono">{st.base_model}</span> and your fine-tuned adapters.
+              {st.state === "off" && <>Your workspace&apos;s deployments answer with an error until you start serving. {st.shared
+                ? <>The GPU pool is already up, so starting takes about <b>30 seconds</b>: it loads your fine-tuned adapters.</>
+                : <>Starting takes about <b>{typical}</b>: the GPU pool loads <span className="font-mono">{st.base_model}</span> and your fine-tuned adapters.</>}
+                {" "}This only affects your workspace.
                 {st.price_per_hour_usd != null && <> It costs <b>${st.price_per_hour_usd.toFixed(2)} an hour</b> while it&apos;s on.</>}</>}
               {st.state === "starting" && st.phase === "waiting_gpu" && <>
                 {st.gpu_busy_with ? <>A {st.gpu_busy_with.kind} run is using the GPU{st.busy_seconds_left != null && <>, about <b>{dur(st.busy_seconds_left)}</b> left</>}. </>
@@ -191,7 +194,7 @@ export function ServingCard() {
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
               <span className="flex-1">
                 {st.state === "starting" ? "Cancel the start? Nothing is served yet." :
-                  <>Stop serving? Deployments stop answering within about <b>{dur(st.stop_seconds)}</b>. Starting again takes about {typical}.</>}
+                  <>Stop serving for your workspace? Your deployments stop answering right away. Starting again takes about {typical}.</>}
               </span>
               <Button variant="danger" disabled={busy} onClick={() => flip(false)}>{st.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
               <Button variant="ghost" onClick={() => setConfirmStop(false)}>Keep it on</Button>
