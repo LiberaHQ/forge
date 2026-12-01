@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArchitectureDiagram, CHAINS } from "@/components/Architecture";
 import { LogoMark, X_URL, XIcon, XLink } from "@/components/Logo";
+import { PlatformMenu } from "@/components/PlatformMenu";
 
 // Marketing homepage. Every number and example on it comes from real Ancore runs on the practice GPUs
 // (Qwen3-0.6B on the GPU pool), so nothing here is a made-up customer or claim.
@@ -11,7 +12,7 @@ const STACK = ["Qwen3", "PyTorch", "TRL", "PEFT / LoRA", "FastAPI", "Postgres", 
 
 export default function Home() {
   return (
-    <div className="flex-1 overflow-x-hidden bg-[#faf9f5] font-sans text-[#1c1b18] selection:bg-[#d9541e]/20">
+    <div className="flex-1 overflow-x-clip bg-[#faf9f5] font-sans text-[#1c1b18] selection:bg-[#d9541e]/20">
       <Nav />
       <main>
         <Hero />
@@ -62,12 +63,13 @@ function SectionHead({ label, title, children, center = true }: { label: string;
 }
 
 function Nav() {
-  const links = [["How it works", "#how"], ["Features", "#features"], ["Pricing", "#pricing"], ["CLI", "#cli"]];
+  const links = [["How it works", "#how"], ["Pricing", "#pricing"], ["CLI", "#cli"]];
   return (
     <header className="sticky top-0 z-30 border-b border-[#ebe7de]/80 bg-[#faf9f5]/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
         <Link href="/" aria-label="Ancore home"><Logo /></Link>
-        <nav className="hidden items-center gap-7 text-[14px] text-[#5b5850] md:flex">
+        <nav className="hidden items-center gap-5 text-[14px] text-[#5b5850] md:flex">
+          <PlatformMenu />
           {links.map(([l, h]) => <a key={h} href={h} className="transition hover:text-[#1c1b18]">{l}</a>)}
           <Link href="/docs" className="transition hover:text-[#1c1b18]">Docs</Link>
         </nav>
@@ -345,7 +347,7 @@ client.chat.completions.create(…)`}</pre>
 
 function PaySection() {
   const prices: [string, string][] = [
-    ["Training, evals, promotions", "GPU time × 2"],
+    ["Training, evals, promotions", "GPU cost per hour + 5% platform fee"],
     ["New deployment", "$0.50 once"],
     ["Requests", "$1.00 / 1M tokens"],
     ["Serving machine", "$1.00 / hour"],

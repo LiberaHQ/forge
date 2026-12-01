@@ -7,7 +7,7 @@ Turn it on with `FORGE_CREDITS_ENABLED=true`. Everyone pays, owners and admins i
 
 | What | Price | Setting |
 |---|---|---|
-| Training runs (sft, grpo, distill, opsd, decision), evals and promotions | GPU cost × markup, counted live while it runs, at least $0.05 a run once it starts | `FORGE_CREDIT_MARKUP` (2.0), `FORGE_CREDIT_MIN_RUN_USD` (0.05), `FORGE_CREDIT_KINDS` |
+| Training runs (sft, grpo, distill, opsd, decision), evals and promotions | GPU cost per hour + 5% platform fee, counted live while it runs, at least $0.05 a run once it starts | `FORGE_CREDIT_MARKUP` (1.05 = a 5% fee), `FORGE_CREDIT_MIN_RUN_USD` (0.05), `FORGE_CREDIT_KINDS` |
 | Starting any of those | needs at least this much credit | `FORGE_CREDIT_MIN_START_USD` (1.00) |
 | New deployment | one-time fee | `FORGE_CREDIT_DEPLOY_USD` (0.50) |
 | Requests to a deployment or router | per million tokens, prompt + completion | `FORGE_CREDIT_PER_MTOK_USD` (1.00) |
@@ -25,7 +25,7 @@ What happens at $0:
 
 ## Cost estimate before a run
 
-Before a run is queued, Ancore estimates it: the number of steps (`max_steps`, or epochs × dataset rows ÷ rows per step), times the median seconds per step of your earlier runs of the same kind and model (a rough guess from the model's size when there are none yet), plus about 90 seconds of setup, times the GPU's hourly price and the markup.
+Before a run is queued, Ancore estimates it: the number of steps (`max_steps`, or epochs × dataset rows ÷ rows per step), times the median seconds per step of your earlier runs of the same kind and model (a rough guess from the model's size when there are none yet), plus about 90 seconds of setup, times the GPU's hourly price plus the platform fee.
 
 - The **New run** form shows the estimate as you edit the spec; `ancore train` prints it before queuing.
 - A run is refused (402) when even `FORGE_CREDIT_BLOCK_FACTOR` (0.75) of its estimate is more than your balance, since estimates are rough. Lower `max_steps` or add credit.
@@ -83,7 +83,7 @@ You need wallets you control to receive: one EVM address (it receives on Robinho
 
 ```bash
 FORGE_CREDITS_ENABLED=true
-FORGE_CREDIT_MARKUP=2.0
+FORGE_CREDIT_MARKUP=1.05                             # GPU cost + 5% platform fee
 FORGE_EVM_DEPOSIT_ADDRESS=0xYourAddress
 FORGE_SOLANA_DEPOSIT_ADDRESS=YourSolanaAddress
 FORGE_CREDIT_CHAINS=robinhood,ethereum,base,solana   # leave one out to turn it off

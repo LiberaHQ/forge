@@ -60,7 +60,7 @@ class Settings(BaseSettings):
 
     # Credits: training needs a positive balance and is charged for GPU time. Owners/admins of the main org are free.
     credits_enabled: bool = False
-    credit_markup: float = 2.0  # charge = GPU cost estimate x this
+    credit_markup: float = 1.05  # charge = GPU cost x this: 1.05 is GPU cost per hour + a 5% platform fee
     credit_min_start_usd: float = 1.0  # balance needed to start a run
     credit_min_purchase_usd: float = 1.0  # smaller deposits are recorded but not credited
     # run kinds that use credit: everything that runs on a GPU (grade, judge and pipeline runs don't)

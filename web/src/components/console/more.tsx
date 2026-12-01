@@ -1062,7 +1062,7 @@ interface ChainInfo {
 interface CreditInfo {
   enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_deposit_usd: number;
   charged_kinds: string[]; wallets: { address: string; kind: "evm" | "solana" }[]; deposits: Dep[];
-  prices: { training: string; min_run_usd: number; deploy_usd: number; per_mtok_usd: number; serving_hour_usd: number };
+  prices: { training: string; platform_fee_pct: number; gpu_hourly_usd: number[]; min_run_usd: number; deploy_usd: number; per_mtok_usd: number; serving_hour_usd: number };
   network: string; default_chain: string | null; chains: ChainInfo[];
   entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; status: string | null; live: boolean; created_at: string }[];
 }
@@ -1166,7 +1166,14 @@ export function CreditsPage() {
             {data.enabled && (
               <table className="mt-4 w-full text-sm">
                 <tbody className="divide-y divide-zinc-100">
-                  <tr><td className="py-1.5 text-zinc-500">Training, evals, promotions</td><td className="text-right">{data.prices.training}<div className="text-xs text-zinc-400">at least ${data.prices.min_run_usd.toFixed(2)} a run · ${data.min_start_usd.toFixed(2)} needed to start</div></td></tr>
+                  <tr><td className="py-1.5 align-top text-zinc-500">Training, evals, promotions</td><td className="text-right">
+                    <span className="font-medium">GPU cost per hour</span> + {data.prices.platform_fee_pct}% platform fee
+                    <div className="text-xs text-zinc-400">
+                      {data.prices.gpu_hourly_usd.length > 0 && <>GPU pool: {data.prices.gpu_hourly_usd.length > 1
+                        ? `$${data.prices.gpu_hourly_usd[0]}–$${data.prices.gpu_hourly_usd[data.prices.gpu_hourly_usd.length - 1]}`
+                        : `$${data.prices.gpu_hourly_usd[0]}`} per hour · </>}
+                      at least ${data.prices.min_run_usd.toFixed(2)} a run · ${data.min_start_usd.toFixed(2)} needed to start
+                    </div></td></tr>
                   <tr><td className="py-1.5 text-zinc-500">New deployment</td><td className="text-right">${data.prices.deploy_usd.toFixed(2)} once</td></tr>
                   <tr><td className="py-1.5 text-zinc-500">Requests</td><td className="text-right">${data.prices.per_mtok_usd.toFixed(2)} / 1M tokens</td></tr>
                   <tr><td className="py-1.5 text-zinc-500">Serving machine</td><td className="text-right">${data.prices.serving_hour_usd.toFixed(2)} / hour<div className="text-xs text-zinc-400">paid by whoever starts it</div></td></tr>

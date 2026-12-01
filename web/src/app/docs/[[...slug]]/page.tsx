@@ -7,6 +7,7 @@ import { allPages } from "@/docs/load";
 import { Markdown, headings } from "@/docs/markdown";
 import { NAV } from "@/docs/nav";
 import { LogoMark, XLink } from "@/components/Logo";
+import { PlatformMenu } from "@/components/PlatformMenu";
 
 type Params = { params: Promise<{ slug?: string[] }> };
 
@@ -56,6 +57,7 @@ async function Doc({ params }: Params) {
           </Link>
           <div className="flex flex-1 justify-end sm:justify-center"><Search items={search} /></div>
           <nav className="hidden items-center gap-5 text-sm text-zinc-600 sm:flex">
+            <PlatformMenu />
             <Link href="/docs/rest-api" className="hover:text-zinc-900">API</Link>
             <Link href="/" className="hover:text-zinc-900">Home</Link>
             <XLink className="text-zinc-500 hover:text-zinc-900" />

@@ -102,6 +102,14 @@ def _chain_out(c: dict) -> dict:
     }
 
 
+def _gpu_prices(db: Session) -> list[float]:
+    """What the GPUs in the pool cost per hour (the default machine and every compute target), lowest first."""
+    from ..models import ComputeTarget
+
+    prices = {get_settings().gpu_hourly_usd, *db.scalars(select(ComputeTarget.hourly_usd))}
+    return sorted(p for p in prices if p and p > 0)
+
+
 @router.get("/credits")
 def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     s = get_settings()
@@ -122,7 +130,9 @@ def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)
         "alerts": notify.channels(),
         "charged_kinds": sorted(k.strip() for k in s.credit_kinds.split(",") if k.strip()),
         "prices": {
-            "training": f"GPU cost x {s.credit_markup:g}",
+            "training": f"GPU cost per hour + {round((s.credit_markup - 1) * 100, 1):g}% platform fee",
+            "platform_fee_pct": round((s.credit_markup - 1) * 100, 1),
+            "gpu_hourly_usd": _gpu_prices(db),
             "min_run_usd": s.credit_min_run_usd,
             "deploy_usd": s.credit_deploy_usd,
             "per_mtok_usd": s.credit_per_mtok_usd,
