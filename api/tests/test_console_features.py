@@ -299,3 +299,30 @@ def test_serving_is_switched_per_workspace(client, make_user, monkeypatch):
     client.post("/v1/serving/stop", headers=b)
     with db.SessionLocal() as s:
         assert s.get(ServingNode, "default").desired is False  # nobody needs it any more
+
+
+@pytest.mark.real_serving_switch
+def test_new_model_in_one_workspace_leaves_others_serving(client, make_user):
+    """A deploy in one workspace must not make another workspace's serving look like it's restarting."""
+    from forge_api.models import Deployment, DeploymentStatus, ServingNode
+
+    a, b = make_user("a@x.com", org="team-a"), make_user("b@y.com", org="team-b")
+    pa, pb = _project(client, a, "pa"), _project(client, b, "pb")
+    with db.SessionLocal() as s:
+        s.add(Deployment(project_id=pa, name="m", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.add(Deployment(project_id=pb, name="old", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.commit()
+    client.post("/v1/serving/start", headers=a)
+    client.post("/v1/serving/start", headers=b)
+    with db.SessionLocal() as s:
+        n = s.get(ServingNode, "default")
+        n.healthy, n.url, n.heartbeat_at, n.message = True, "http://127.0.0.1:9", datetime.now(UTC), "serving 2"
+        s.commit()
+    assert client.get("/v1/serving", headers=a).json()["state"] == "serving"
+    assert client.get("/v1/serving", headers=b).json()["state"] == "serving"
+    # B deploys a new model; it loads on its own card, nobody's serving restarts
+    with db.SessionLocal() as s:
+        s.add(Deployment(project_id=pb, name="new", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.provisioning))
+        s.commit()
+    assert client.get("/v1/serving", headers=a).json()["state"] == "serving"
+    assert client.get("/v1/serving", headers=b).json()["state"] == "serving"

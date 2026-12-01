@@ -74,18 +74,22 @@ def _status(db: Session, n: ServingNode, user: User) -> dict:
     if busy is not None:
         ran = (now - (busy.started_at or busy.created_at)).total_seconds()
         busy_left = max(30, round(typical_seconds(db).get(busy.kind, 300) - ran))
-    # the server may already be up for other workspaces: then only this workspace's models still have to load
-    loading_mine = (
-        live
-        and on
-        and db.scalar(
-            select(Deployment.id)
-            .join(Project, Project.id == Deployment.project_id)
-            .where(Project.org_id == user.org_id, Deployment.status == DeploymentStatus.provisioning)
-            .limit(1)
+
+    # the server may already be up for other workspaces: then only this workspace's models still have to load.
+    # Only this workspace's own deployments count, and only while none of them is serving yet: a new model added
+    # later shows as provisioning on its own card, it doesn't make serving look like it's starting again.
+    def mine(status: DeploymentStatus) -> bool:
+        return (
+            db.scalar(
+                select(Deployment.id)
+                .join(Project, Project.id == Deployment.project_id)
+                .where(Project.org_id == user.org_id, Deployment.status == status)
+                .limit(1)
+            )
+            is not None
         )
-        is not None
-    )
+
+    loading_mine = live and on and mine(DeploymentStatus.provisioning) and not mine(DeploymentStatus.ready)
     if on and live and not loading_mine:
         state = "serving"
     elif on:

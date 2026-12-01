@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import signal
 import tempfile
+import threading
 import time
 import uuid
 from datetime import UTC, datetime
@@ -113,6 +114,30 @@ class ServingManager:
                 n.message = message
             db.commit()
 
+    def _beat(self) -> None:
+        """Refresh the heartbeat only: the server is still up while adapters load."""
+        with SessionLocal() as db:
+            n = db.get(ServingNode, self.node_id)
+            if n is not None:
+                n.heartbeat_at = datetime.now(UTC)
+                db.commit()
+
+    def _beating(self):
+        """Keep the heartbeat fresh in the background while a slow step (copying an adapter) runs, so one
+        workspace's new model never makes everybody's serving look down."""
+        stop = threading.Event()
+
+        def run() -> None:
+            while not stop.wait(15):
+                try:
+                    self._beat()
+                except Exception:  # noqa: BLE001 - a missed beat is harmless
+                    pass
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return stop
+
     def pause(self, why: str) -> None:
         """Free the GPU for a job: stop the server and mark live deployments as provisioning."""
         self.stop_server()
@@ -153,7 +178,20 @@ class ServingManager:
                         keep.add(adapter_name(d.id, d.live_version))
             db.commit()
 
-        self._unload(self.loaded - set(wanted) - keep)  # deleted deployments
+        self._unload(self.loaded - set(wanted) - keep)  # deleted deployments, switched-off workspaces
+
+        missing = [n for n, _ in wanted.items() if n not in self.loaded]
+        if missing:
+            with SessionLocal() as db:
+                for name in missing:
+                    d = db.get(Deployment, uuid.UUID(name[:36]))
+                    if (
+                        d is not None
+                        and d.status == DeploymentStatus.ready
+                        and not (d.live_version and adapter_name(d.id, d.live_version) in self.loaded)
+                    ):
+                        d.status = DeploymentStatus.provisioning
+                db.commit()
 
         for name, prefix in wanted.items():
             if name in self.loaded:
@@ -210,7 +248,14 @@ class ServingManager:
         if not self._healthy():  # still starting: nothing is ready until the server answers
             self._set_node(healthy=False, message=f"starting {self.base}")
             return
-        self.reconcile()
+        # the server answers: say so before loading new adapters, and keep saying so while they load, so a new
+        # deployment in one workspace doesn't make any other workspace's serving look like it's restarting
+        self._set_node(healthy=True)
+        stop = self._beating()
+        try:
+            self.reconcile()
+        finally:
+            stop.set()
         live = len(self.loaded)
         self._set_node(healthy=True, message=f"serving {live} deployment{'s' if live != 1 else ''} on {self.base}")
 
