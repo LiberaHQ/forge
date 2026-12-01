@@ -6,6 +6,7 @@ import { LogoMark } from "@/components/Logo";
 import { Markdown } from "@/docs/markdown";
 import { getCreds } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { useLastProject } from "@/lib/project";
 
 type Role = "system" | "user" | "assistant";
 interface Msg { role: Role; content: string; error?: boolean }
@@ -191,6 +192,9 @@ function Message({ m, streaming, onCopy }: { m: Msg; streaming: boolean; onCopy:
 export default function ChatView() {
   const { data, reload } = useApi<{ serving: boolean; models: ChatModel[] }>("/v1/chat/models", 15000);
   const models = data?.models ?? [];
+  const lastProject = useLastProject();
+  const inferenceHref = lastProject ? `/projects/${lastProject}/inference` : "/projects";
+  const servingOff = data !== null && data !== undefined && !data.serving;
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [model, setModel] = useState("");
@@ -283,7 +287,7 @@ export default function ChatView() {
 
   function send(text: string) {
     const t = text.trim();
-    if (!t || busy || !chosen) return;
+    if (!t || busy || !chosen || servingOff) return;
     setInput("");
     let id = active?.id;
     const history: Msg[] = [...messages.filter((m) => !m.error), { role: "user", content: t }];
@@ -371,6 +375,13 @@ export default function ChatView() {
           </div>
         )}
 
+        {servingOff && (
+          <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-200 bg-amber-50 px-6 py-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+            <span className="flex-1"><b>Serving is off.</b> Your models can&apos;t answer until you start serving them: open <b>Inference</b> and press <b>Start serving</b>. It takes a minute or two to load, then you can chat here.</span>
+            <Link href={inferenceHref} className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950">Go to Inference</Link>
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto">
           {messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
@@ -382,7 +393,7 @@ export default function ChatView() {
               </p>
               <div className="mt-8 grid w-full gap-2 sm:grid-cols-2">
                 {SUGGESTIONS.map((s) => (
-                  <button key={s} onClick={() => send(s)} disabled={!chosen || busy}
+                  <button key={s} onClick={() => send(s)} disabled={!chosen || busy || servingOff}
                     className="rounded-xl border border-zinc-200 px-4 py-3 text-left text-sm text-zinc-600 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">{s}</button>
                 ))}
               </div>
@@ -402,9 +413,9 @@ export default function ChatView() {
         </div>
 
         <div className="mx-auto w-full max-w-3xl px-4 pb-5">
-          {offline && (
+          {offline && !servingOff && (
             <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-              {chosenInfo!.name} is {LABEL[chosenInfo!.status]}. {chosenInfo!.status === "offline" ? <>Start serving on the <Link href="/projects" className="underline">Inference</Link> page first.</> : "Try again in a minute."}
+              {chosenInfo!.name} is {LABEL[chosenInfo!.status]}. {chosenInfo!.status === "offline" ? <>Start serving on the <Link href={inferenceHref} className="underline">Inference</Link> page first.</> : "Try again in a minute."}
             </p>
           )}
           <form onSubmit={(e) => { e.preventDefault(); send(input); }}
@@ -412,7 +423,7 @@ export default function ChatView() {
             <textarea ref={box} value={input} rows={1} autoFocus
               onChange={(e) => { setInput(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`; }}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); } }}
-              placeholder={chosenInfo ? `Message ${chosenInfo.name}` : "Pick a model to start"}
+              placeholder={servingOff ? "Start serving on the Inference page to chat" : chosenInfo ? `Message ${chosenInfo.name}` : "Pick a model to start"}
               className="max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none" />
             {busy ? (
               <button type="button" onClick={() => abort.current?.abort()} aria-label="Stop"
@@ -420,7 +431,7 @@ export default function ChatView() {
                 <span className="h-3 w-3 rounded-sm bg-current" />
               </button>
             ) : (
-              <button type="submit" disabled={!input.trim() || !chosen} aria-label="Send"
+              <button type="submit" disabled={!input.trim() || !chosen || servingOff} aria-label="Send"
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d9541e] text-white hover:bg-[#c04815] disabled:bg-zinc-300 dark:disabled:bg-zinc-700">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden><path d="M12 19V5M5 12l7-7 7 7" /></svg>
               </button>
