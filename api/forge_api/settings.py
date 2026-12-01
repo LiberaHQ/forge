@@ -83,13 +83,25 @@ class Settings(BaseSettings):
     smtp_tls: bool = True  # STARTTLS (port 587); set false and port 465 is not supported, use 587
     alert_webhook_url: str = ""  # gets {"event", "email", "user_id", "message", ...} as JSON
 
-    # USDC on Base: people send USDC to your address from a wallet they linked; the chain is the receipt.
-    usdc_deposit_address: str = ""  # your Base address that receives USDC
-    base_network: str = "mainnet"  # mainnet or sepolia (testnet)
-    base_rpc_url: str = (
-        ""  # default: the public RPC of base_network; use your own (Alchemy/Infura/QuickNode) for production
+    # Stablecoin deposits read from the chain (forge_api/chains.py): USDG on Robinhood Chain, USDC on Ethereum, Base
+    # and Solana. People send from a wallet they linked; the chain is the receipt.
+    credit_chains: str = "robinhood,ethereum,base,solana"  # which chains take deposits, in this order
+    default_chain: str = "robinhood"  # shown first
+    chain_network: str = "mainnet"  # mainnet, or testnet (Sepolia, Solana devnet; Robinhood has no testnet USDG)
+    evm_deposit_address: str = ""  # your 0x address on Robinhood Chain, Ethereum and Base
+    usdc_deposit_address: str = ""  # older name for evm_deposit_address
+    solana_deposit_address: str = ""  # your Solana wallet (its USDC token account receives)
+    rpc_robinhood: str = (
+        ""  # each chain's public RPC is the default; use your own (Alchemy, QuickNode, ...) for production
     )
-    base_confirmations: int = 10  # blocks to wait before crediting (~20 s on Base)
+    rpc_ethereum: str = ""
+    rpc_base: str = ""
+    rpc_solana: str = ""
+    base_rpc_url: str = ""  # older name for rpc_base
+    robinhood_confirmations: int = 20
+    ethereum_confirmations: int = 12
+    base_confirmations: int = 10
+    base_network: str = ""  # no longer used: see chain_network
 
 
 @lru_cache

@@ -565,7 +565,8 @@ class Wallet(Base):
     __tablename__ = "wallets"
     id: Mapped[uuid.UUID] = _uuid()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    address: Mapped[str] = mapped_column(String(42), unique=True)  # lower case 0x...
+    address: Mapped[str] = mapped_column(String(64), unique=True)  # lower case 0x... (EVM) or base58 (Solana)
+    kind: Mapped[str] = mapped_column(String(10), default="evm", server_default="evm")  # evm or solana
     created_at: Mapped[datetime] = _created()
 
 
@@ -575,11 +576,12 @@ class Deposit(Base):
     __tablename__ = "deposits"
     __table_args__ = (UniqueConstraint("tx_hash", "log_index"),)
     id: Mapped[uuid.UUID] = _uuid()
-    tx_hash: Mapped[str] = mapped_column(String(66), index=True)
+    tx_hash: Mapped[str] = mapped_column(String(100), index=True)  # 0x... or a Solana signature
     log_index: Mapped[int] = mapped_column(Integer)
-    network: Mapped[str] = mapped_column(String(20))
+    chain: Mapped[str] = mapped_column(String(20), default="base", server_default="base")  # see chains.py
+    network: Mapped[str] = mapped_column(String(20))  # mainnet or testnet (sepolia: older Base Sepolia deposits)
     block: Mapped[int] = mapped_column(BigInteger)
-    from_address: Mapped[str] = mapped_column(String(42), index=True)
+    from_address: Mapped[str] = mapped_column(String(64), index=True)
     amount_units: Mapped[int] = mapped_column(BigInteger)  # USDC has 6 decimals
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, credited, unmatched, too_small

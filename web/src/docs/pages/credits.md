@@ -1,5 +1,5 @@
 # Credits
-Pay-as-you-go: people add credit by sending USDC on Base, and training, deployments, requests and serving spend it.
+Pay-as-you-go: people add credit with stablecoins (USDG on Robinhood Chain, USDC on Ethereum, Base or Solana), and training, deployments, requests and serving spend it.
 
 Turn it on with `FORGE_CREDITS_ENABLED=true`. Everyone pays, owners and admins included, unless `FORGE_CREDIT_EXEMPT_ADMINS=true`. Every charge goes to one person: the one whose key started the run, made the request or started serving.
 
@@ -52,36 +52,53 @@ FORGE_ALERT_WEBHOOK_URL=https://hooks.slack.com/...   # optional
 
 ## Adding credit
 
-1 USDC = $1 of credit. On the **Credits** page:
+1 token = $1 of credit, on any of these:
 
-1. **Link your wallet** (once). Connect a browser wallet (MetaMask, Coinbase Wallet…) and sign a message. Signing proves the wallet is yours; it costs nothing and sends nothing. A wallet can be linked to one account only.
-2. **Send USDC on Base** to the deposit address shown, from a linked wallet. Either use **Send** on the page (it switches your wallet to Base and sends the transfer) or send from any wallet or exchange withdrawal that comes *from* your linked address.
-3. **Credit arrives by itself.** The worker reads USDC transfers to the deposit address from the chain every 30 seconds and credits each one after `FORGE_BASE_CONFIRMATIONS` blocks (about 20 seconds on Base). To skip the wait, paste the transaction hash and press **Check**.
+| Chain | Token | Credited after |
+|---|---|---|
+| **Robinhood Chain** (the default) | USDG | 20 blocks (seconds) |
+| Ethereum | USDC | 12 blocks (about 2.5 minutes) |
+| Base | USDC | 10 blocks (about 20 seconds) |
+| Solana | USDC | finalized (about 15 seconds) |
 
-From the CLI: `ancore credits` (balance and history), `ancore credits deposit` (address, wallets, deposits) and `ancore credits claim 0x…` (check a transaction).
+On the **Credits** page, pick a chain, then:
+
+1. **Link your wallet** (once). Connect a browser wallet and sign a message: MetaMask, Coinbase Wallet or Rabby for Robinhood Chain, Ethereum and Base (one EVM wallet counts on all three), Phantom, Solflare or Backpack for Solana. Signing proves the wallet is yours; it costs nothing and sends nothing. A wallet can be linked to one account only.
+2. **Send** the token to the deposit address shown, from a linked wallet. On EVM chains, **Send** switches your wallet to the right network and sends the transfer (you pay gas in ETH). On Solana, **Pay** opens your wallet with a Solana Pay request. Sending from any other app works too, as long as it comes *from* your linked address.
+3. **Credit arrives by itself.** The worker reads each chain every 30 seconds and credits a transfer once the chain has settled it. To skip the wait, paste the transaction hash (or Solana signature) and press **Check**.
+
+From the CLI: `ancore credits` (balance and history), `ancore credits deposit` (addresses for every chain, your wallets and deposits), `ancore credits claim <tx> --chain robinhood`.
 
 Things to know:
 
-- Only USDC on Base counts. Other tokens, or USDC on another network, can't be credited.
+- Only the listed token on each chain counts: USDC sent on Robinhood Chain, or USDG on Base, can't be credited.
 - Transfers below `FORGE_CREDIT_MIN_PURCHASE_USD` are recorded but not credited.
-- USDC sent from a wallet nobody has linked waits as *unmatched*. It's credited automatically when its sender links that wallet, or an admin can assign it to someone.
-- Every transfer is credited once, keyed by its transaction hash and log index, however many times it's scanned or claimed.
+- A transfer from a wallet nobody has linked waits as *unmatched*. It's credited when its sender links that wallet, or an admin can assign it.
+- Every transfer is credited once, however many times it's scanned or claimed.
 - Sending from an exchange usually comes from the exchange's wallet, not yours, so it lands as unmatched; ask an admin to assign it.
 
 ## Setting it up
 
-You need a wallet you control on Base to receive USDC. ancore only needs its **address**; it never holds a private key.
+You need wallets you control to receive: one EVM address (it receives on Robinhood Chain, Ethereum and Base) and one Solana address. ancore only needs the **addresses**; it never holds a private key.
 
 ```bash
 FORGE_CREDITS_ENABLED=true
 FORGE_CREDIT_MARKUP=2.0
-FORGE_USDC_DEPOSIT_ADDRESS=0xYourReceivingAddress
-FORGE_BASE_NETWORK=mainnet          # or sepolia to test with free testnet USDC
-FORGE_BASE_RPC_URL=                 # optional; defaults to the public Base RPC
-FORGE_BASE_CONFIRMATIONS=10
+FORGE_EVM_DEPOSIT_ADDRESS=0xYourAddress
+FORGE_SOLANA_DEPOSIT_ADDRESS=YourSolanaAddress
+FORGE_CREDIT_CHAINS=robinhood,ethereum,base,solana   # leave one out to turn it off
+FORGE_DEFAULT_CHAIN=robinhood                        # shown first
+FORGE_CHAIN_NETWORK=mainnet                          # or testnet: Sepolia and Solana devnet (Robinhood has no testnet USDG)
+# optional: your own RPC per chain (the public ones are rate-limited)
+FORGE_RPC_ROBINHOOD=https://robinhood-mainnet.g.alchemy.com/v2/KEY
+FORGE_RPC_ETHEREUM=
+FORGE_RPC_BASE=
+FORGE_RPC_SOLANA=
 ```
 
-The public RPC is rate-limited; for production use one from a node provider (Alchemy, QuickNode, Coinbase Developer Platform…). Try it end to end on `sepolia` first: get test USDC from Circle's faucet and send it to your address.
+Token contracts used: USDG on Robinhood Chain `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` (chain 4663), USDC on Ethereum `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`, on Base `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, and on Solana the mint `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`.
+
+A Solana wallet gets its USDC account the first time someone sends it USDC (the sender's wallet creates it); the watcher picks deposits up from then on.
 
 ## Admins
 

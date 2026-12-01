@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import base_chain, notify
+from .. import chains, notify
 from ..credits import balance, exempt
 from ..db import get_db
 from ..models import CreditEntry, Deposit, User, Wallet
@@ -29,7 +29,7 @@ from ..settings import get_settings
 
 router = APIRouter(prefix="/v1", tags=["credits"])
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
-TX = re.compile(r"^0x[0-9a-fA-F]{64}$")
+TX = re.compile(r"^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{60,100})$")  # EVM hash or Solana signature
 
 
 def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = False) -> dict:
@@ -66,23 +66,46 @@ def _entries(db: Session, rows: list[CreditEntry]) -> list[dict]:
 
 
 def _dep(d: Deposit) -> dict:
+    c = chains.for_deposit(d)
     return {
         "id": str(d.id),
         "tx_hash": d.tx_hash,
         "from": d.from_address,
-        "usdc": d.amount_units / 10**6,
+        "amount": d.amount_units / 10 ** c["decimals"],
+        "usdc": d.amount_units / 10 ** c["decimals"],  # older name for amount
+        "symbol": c["symbol"],
+        "chain": d.chain,
+        "chain_name": c["name"],
         "status": d.status,
         "block": d.block,
         "network": d.network,
         "created_at": d.created_at,
-        "url": f"{base_chain.net()['explorer']}/tx/{d.tx_hash}",
+        "url": chains.tx_url(c, d.tx_hash),
+    }
+
+
+def _chain_out(c: dict) -> dict:
+    return {
+        "key": c["key"],
+        "kind": c["kind"],
+        "name": c["name"],
+        "symbol": c["symbol"],
+        "token": c["token"],
+        "decimals": c["decimals"],
+        "chain_id": c.get("chain_id"),
+        "deposit_address": c["deposit_address"],
+        "confirmations": c.get("confirmations"),
+        "explorer": c["explorer"],
+        "cluster": c.get("cluster"),
+        # what a browser wallet needs to add the network (public RPC, never this server's private one)
+        "public_rpc": chains.CHAINS[chains.network()][c["key"]]["rpc"],
     }
 
 
 @router.get("/credits")
 def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     s = get_settings()
-    n = base_chain.net()
+    on = chains.chains()
     rows = db.scalars(
         select(CreditEntry).where(CreditEntry.user_id == user.id).order_by(CreditEntry.id.desc()).limit(100)
     )
@@ -105,17 +128,10 @@ def my_credits(user: User = Depends(current_user), db: Session = Depends(get_db)
             "per_mtok_usd": s.credit_per_mtok_usd,
             "serving_hour_usd": s.credit_serving_hour_usd,
         },
-        "usdc": {
-            "enabled": base_chain.enabled(),
-            "network": s.base_network,
-            "network_name": n["name"],
-            "chain_id": n["chain_id"],
-            "token": n["usdc"],
-            "deposit_address": base_chain.deposit_address() or None,
-            "confirmations": s.base_confirmations,
-            "explorer": n["explorer"],
-        },
-        "wallets": [w.address for w in wallets],
+        "network": chains.network(),
+        "default_chain": on[0]["key"] if on else None,
+        "chains": [_chain_out(c) for c in on],
+        "wallets": [{"address": w.address, "kind": w.kind} for w in wallets],
         "deposits": [_dep(d) for d in deps],
         "entries": _entries(db, list(rows)),
     }
@@ -130,27 +146,29 @@ def _mac(data: str) -> str:
 
 
 class ChallengeIn(BaseModel):
-    address: str = Field(pattern=ADDRESS.pattern)
+    address: str = Field(min_length=32, max_length=64)
+    kind: str = Field(default="evm", pattern=r"^(evm|solana)$")  # an EVM wallet works on every EVM chain
 
 
 @router.post("/credits/wallets/challenge")
 def challenge(body: ChallengeIn, user: User = Depends(current_user)) -> dict:
-    """The message to sign with the wallet (personal_sign). Valid for 10 minutes."""
-    addr = body.address.lower()
+    """The message to sign with the wallet (personal_sign on EVM, signMessage on Solana). Valid for 10 minutes."""
+    if body.kind == "evm" and not ADDRESS.match(body.address):
+        raise HTTPException(422, "not an EVM address (0x followed by 40 hex characters)")
+    if body.kind == "solana" and not chains.is_solana_address(body.address):
+        raise HTTPException(422, "not a Solana address")
+    addr = chains.wallet_key(body.kind, body.address)
     issued = int(time.time())
-    message = (
-        f"Link this wallet to ancore account {user.email}.\n"
-        f"Wallet: {addr}\nIssued: {issued}\n"
-        "Signing is free and doesn't send a transaction."
-    )
-    token = base64.urlsafe_b64encode(json.dumps({"u": str(user.id), "a": addr, "t": issued}).encode()).decode()
+    message = chains.link_message(user.email, addr, issued)
+    data = {"u": str(user.id), "a": addr, "k": body.kind, "t": issued}
+    token = base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
     return {"message": message, "token": f"{token}.{_mac(token)}"}
 
 
 class LinkIn(BaseModel):
     token: str
     message: str
-    signature: str = Field(pattern=r"^0x[0-9a-fA-F]+$")
+    signature: str = Field(min_length=64, max_length=200)  # 0x hex (EVM), or hex/base58 ed25519 (Solana)
 
 
 @router.post("/credits/wallets", status_code=201)
@@ -170,30 +188,34 @@ def link_wallet(body: LinkIn, user: User = Depends(current_user), db: Session = 
     addr = data["a"]
     if f"Wallet: {addr}\nIssued: {data['t']}" not in body.message or user.email not in body.message:
         raise HTTPException(422, "the signed message doesn't match the request")
-    try:
-        signer = Account.recover_message(encode_defunct(text=body.message), signature=body.signature).lower()
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(422, "couldn't read the signature") from e
-    if signer != addr:
-        raise HTTPException(422, "the signature isn't from that wallet")
+    kind = data.get("k", "evm")
+    if kind == "solana":
+        if not chains.verify_solana(addr, body.message, body.signature):
+            raise HTTPException(422, "the signature isn't from that wallet")
+    else:
+        try:
+            signer = Account.recover_message(encode_defunct(text=body.message), signature=body.signature).lower()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(422, "couldn't read the signature") from e
+        if signer != addr:
+            raise HTTPException(422, "the signature isn't from that wallet")
     taken = db.scalar(select(Wallet).where(Wallet.address == addr))
     if taken is not None and taken.user_id != user.id:
         raise HTTPException(409, "that wallet is linked to another account")
     if taken is None:
-        db.add(Wallet(user_id=user.id, address=addr))
-    n = base_chain.link_wallet_credits(db, user.id, addr)
+        db.add(Wallet(user_id=user.id, address=addr, kind=kind))
+    n = chains.link_wallet_credits(db, user.id, addr)
     db.commit()
-    if n and base_chain.enabled():
-        try:
-            base_chain.scan(db)
-        except base_chain.ChainError:
-            pass  # the worker will credit them on its next pass
-    return {"address": addr, "earlier_deposits_found": n}
+    if n:
+        for d in db.scalars(select(Deposit).where(Deposit.from_address == addr, Deposit.status == "pending")):
+            chains._credit(db, d)  # they were already settled when the watcher saw them
+        db.commit()
+    return {"address": addr, "kind": kind, "earlier_deposits_found": n}
 
 
 @router.delete("/credits/wallets/{address}", status_code=204)
 def unlink_wallet(address: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    w = db.scalar(select(Wallet).where(Wallet.address == address.lower(), Wallet.user_id == user.id))
+    w = db.scalar(select(Wallet).where(Wallet.address.in_([address, address.lower()]), Wallet.user_id == user.id))
     if w is None:
         raise HTTPException(404, "wallet not found")
     db.delete(w)
@@ -206,16 +228,19 @@ def unlink_wallet(address: str, user: User = Depends(current_user), db: Session 
 
 class ClaimIn(BaseModel):
     tx_hash: str = Field(pattern=TX.pattern)
+    chain: str | None = None  # robinhood, ethereum, base or solana; left out: the default chain (or Solana)
 
 
 @router.post("/credits/deposits")
 def claim_deposit(body: ClaimIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[dict]:
-    """Point at your USDC transaction; it's read from the chain and credited once it has enough confirmations."""
-    if not base_chain.enabled():
-        raise HTTPException(503, "USDC deposits aren't set up on this server")
+    """Point at your transaction; it's read from the chain and credited once the chain has settled it."""
+    on = chains.chains()
+    if not on:
+        raise HTTPException(503, "deposits aren't set up on this server")
+    key = body.chain or ("solana" if not body.tx_hash.startswith("0x") else on[0]["key"])
     try:
-        deps = base_chain.claim(db, user, body.tx_hash.lower())
-    except base_chain.ChainError as e:
+        deps = chains.claim(db, key, body.tx_hash)
+    except chains.ChainError as e:
         raise HTTPException(422, str(e)) from e
     for d in deps:
         if d.user_id not in (None, user.id):
@@ -303,6 +328,6 @@ def assign(deposit_id: uuid.UUID, body: AssignIn, user: User = Depends(_admin), 
     if d.status != "unmatched":
         raise HTTPException(409, f"the deposit is {d.status}")
     d.user_id, d.status = target.id, "pending"
-    base_chain._credit(db, d)  # it was already past the confirmations when the watcher saw it
+    chains._credit(db, d)  # it was already settled when the watcher saw it
     db.commit()
     return _dep(d)

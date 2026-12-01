@@ -57,14 +57,17 @@ def background_duties(harness_mgr: HarnessManager) -> None:
     except Exception as e:  # noqa: BLE001 - a bad workflow must never stop the worker
         print(f"workflow problem: {e}")
     try:
-        from forge_api.base_chain import enabled, scan
+        from forge_api.chains import enabled, scan
 
         global _last_chain_scan
-        if enabled() and time.time() - _last_chain_scan > 30:  # Base makes a block every 2 s; no need to ask more
+        if enabled() and time.time() - _last_chain_scan > 30:  # new blocks every few seconds; no need to ask more
             _last_chain_scan = time.time()
             with SessionLocal() as db:
-                if n := scan(db):
-                    print(f"credits: {n} USDC deposit(s) found on Base")
+                for chain, n in scan(db).items():
+                    if isinstance(n, str):
+                        print(f"deposits on {chain}: {n}")
+                    elif n:
+                        print(f"credits: {n} deposit(s) found on {chain}")
     except Exception as e:  # noqa: BLE001 - a node hiccup must never stop jobs
         print(f"USDC deposit watcher problem: {e}")
     try:

@@ -1051,35 +1051,56 @@ export function AdminKeys() {
 
 // --- credits -----------------------------------------------------------------------------------
 
-interface Dep { id: string; tx_hash: string; from: string; usdc: number; status: string; created_at: string; url: string; email?: string | null }
+interface Dep {
+  id: string; tx_hash: string; from: string; usdc: number; amount: number; symbol: string; chain: string; chain_name: string;
+  status: string; created_at: string; url: string; email?: string | null;
+}
+interface ChainInfo {
+  key: string; kind: "evm" | "solana"; name: string; symbol: string; token: string; decimals: number; chain_id: number | null;
+  deposit_address: string; confirmations: number | null; explorer: string; cluster: string | null; public_rpc: string;
+}
 interface CreditInfo {
   enabled: boolean; exempt: boolean; balance_usd: number; markup: number; min_start_usd: number; min_deposit_usd: number;
-  charged_kinds: string[]; wallets: string[]; deposits: Dep[];
+  charged_kinds: string[]; wallets: { address: string; kind: "evm" | "solana" }[]; deposits: Dep[];
   prices: { training: string; min_run_usd: number; deploy_usd: number; per_mtok_usd: number; serving_hour_usd: number };
-  usdc: { enabled: boolean; network: string; network_name: string; chain_id: number; token: string; deposit_address: string | null; confirmations: number; explorer: string };
+  network: string; default_chain: string | null; chains: ChainInfo[];
   entries: { id: number; usd: number; kind: string; note: string; run_id: string | null; status: string | null; live: boolean; created_at: string }[];
 }
 
 type Eth = { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> };
 const eth = (): Eth | null => (typeof window !== "undefined" ? ((window as unknown as { ethereum?: Eth }).ethereum ?? null) : null);
+type Sol = { connect: () => Promise<{ publicKey: { toString(): string } }>; signMessage: (m: Uint8Array, enc: string) => Promise<{ signature: Uint8Array }> };
+const sol = (): Sol | null => (typeof window !== "undefined" ? ((window as unknown as { solana?: Sol }).solana ?? null) : null);
 
-async function switchChain(c: CreditInfo["usdc"]) {
+async function switchChain(c: ChainInfo) {
   const e = eth()!;
-  const hex = "0x" + c.chain_id.toString(16);
+  const hex = "0x" + (c.chain_id ?? 1).toString(16);
   try {
     await e.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
   } catch {
     await e.request({ method: "wallet_addEthereumChain", params: [{
-      chainId: hex, chainName: c.network_name, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-      rpcUrls: [c.chain_id === 8453 ? "https://mainnet.base.org" : "https://sepolia.base.org"], blockExplorerUrls: [c.explorer],
+      chainId: hex, chainName: c.name, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+      rpcUrls: [c.public_rpc], blockExplorerUrls: [c.explorer],
     }] });
   }
 }
 
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function toB58(bytes: Uint8Array): string {
+  let n = BigInt("0x" + (Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") || "0"));
+  let out = "";
+  while (n > BigInt(0)) { out = B58[Number(n % BigInt(58))] + out; n /= BigInt(58); }
+  for (const b of bytes) { if (b === 0) out = "1" + out; else break; }
+  return out;
+}
+
 const DEP_BADGE: Record<string, string> = { credited: "succeeded", pending: "pending", unmatched: "failed", too_small: "failed" };
+
+const CHAIN_DOT: Record<string, string> = { robinhood: "#CCFF00", ethereum: "#627EEA", base: "#0052FF", solana: "#9945FF" };
 
 export function CreditsPage() {
   const { data, reload } = useApi<CreditInfo>("/v1/credits", 5000);
+  const [picked, setPicked] = useState<string | null>(null);
   const [amount, setAmount] = useState("20");
   const [tx, setTx] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -1087,41 +1108,54 @@ export function CreditsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   if (!data) return <Empty>Loading…</Empty>;
-  const u = data.usdc;
-  const hasWallet = Boolean(eth());
+  const c = data.chains.find((x) => x.key === (picked ?? data.default_chain)) ?? data.chains[0];
+  const mine = (data.wallets ?? []).filter((w) => !c || w.kind === c.kind);
+  const hasWallet = c?.kind === "solana" ? Boolean(sol()) : Boolean(eth());
+  const symbols = [...new Set(data.chains.map((x) => x.symbol))].join(" or ");
 
   async function run(label: string, f: () => Promise<void>) {
     setBusy(label); setErr(null); setNote(null);
     try { await f(); } catch (e) { setErr(msg(e)); } finally { setBusy(null); reload(); }
   }
-  async function connectAndLink() {
+  async function linkEvm() {
     const accounts = (await eth()!.request({ method: "eth_requestAccounts" })) as string[];
     const address = accounts[0];
-    const ch = await post<{ message: string; token: string }>("/v1/credits/wallets/challenge", { address });
+    const ch = await post<{ message: string; token: string }>("/v1/credits/wallets/challenge", { address, kind: "evm" });
     const signature = (await eth()!.request({ method: "personal_sign", params: [ch.message, address] })) as string;
     const r = await post<{ earlier_deposits_found: number }>("/v1/credits/wallets", { token: ch.token, message: ch.message, signature });
-    setNote(`Linked ${address.slice(0, 6)}…${address.slice(-4)}` + (r.earlier_deposits_found ? `; found ${r.earlier_deposits_found} earlier deposit(s)` : ""));
+    setNote(`Linked ${address.slice(0, 6)}…${address.slice(-4)} for Robinhood Chain, Ethereum and Base` + (r.earlier_deposits_found ? `; found ${r.earlier_deposits_found} earlier deposit(s)` : ""));
   }
-  async function sendWithWallet() {
+  async function linkSolana() {
+    const { publicKey } = await sol()!.connect();
+    const address = publicKey.toString();
+    const ch = await post<{ message: string; token: string }>("/v1/credits/wallets/challenge", { address, kind: "solana" });
+    const { signature } = await sol()!.signMessage(new TextEncoder().encode(ch.message), "utf8");
+    const r = await post<{ earlier_deposits_found: number }>("/v1/credits/wallets", { token: ch.token, message: ch.message, signature: toB58(signature) });
+    setNote(`Linked ${address.slice(0, 4)}…${address.slice(-4)} for Solana` + (r.earlier_deposits_found ? `; found ${r.earlier_deposits_found} earlier deposit(s)` : ""));
+  }
+  async function sendEvm() {
     const accounts = (await eth()!.request({ method: "eth_requestAccounts" })) as string[];
     const from = accounts[0].toLowerCase();
-    if (!data!.wallets.includes(from)) throw new Error("link this wallet first (so the payment counts for you)");
-    await switchChain(u);
-    const units = BigInt(Math.round(Number(amount) * 1e6));
-    const dataHex = "0xa9059cbb" + u.deposit_address!.slice(2).padStart(64, "0") + units.toString(16).padStart(64, "0");  // transfer(to, amount)
-    const hash = (await eth()!.request({ method: "eth_sendTransaction", params: [{ from, to: u.token, data: dataHex }] })) as string;
+    if (!mine.some((w) => w.address === from)) throw new Error("link this wallet first (so the payment counts for you)");
+    await switchChain(c);
+    const units = BigInt(Math.round(Number(amount) * 10 ** c.decimals));
+    const dataHex = "0xa9059cbb" + c.deposit_address.slice(2).padStart(64, "0") + units.toString(16).padStart(64, "0");  // transfer(to, amount)
+    const hash = (await eth()!.request({ method: "eth_sendTransaction", params: [{ from, to: c.token, data: dataHex }] })) as string;
     setTx(hash);
-    setNote("Sent. Waiting for it to be included and confirmed; the credit appears here automatically.");
-    for (let i = 0; i < 20; i++) {
+    setNote(`Sent. The credit appears here once ${c.name} has confirmed it.`);
+    for (let i = 0; i < 30; i++) {
       await new Promise((r) => setTimeout(r, 4000));
-      try { await post("/v1/credits/deposits", { tx_hash: hash }); break; } catch { /* not mined yet */ }
+      try { await post("/v1/credits/deposits", { tx_hash: hash, chain: c.key }); break; } catch { /* not mined yet */ }
     }
   }
+  const solanaPay = c?.kind === "solana"
+    ? `solana:${c.deposit_address}?amount=${Number(amount) || 0}&spl-token=${c.token}&label=ancore&message=${encodeURIComponent("ancore credit")}`
+    : "";
 
   return (
     <>
       <PageHeader title="Credits" sub={data.enabled
-        ? `Training, deployments and serving use credit. 1 USDC = $1 of credit.`
+        ? `Training, deployments and serving use credit. 1 ${symbols} = $1 of credit.`
         : "Credits are off on this server: runs aren't charged."} />
       <div className="space-y-6">
         <div className="grid gap-4 lg:grid-cols-3">
@@ -1141,45 +1175,65 @@ export function CreditsPage() {
             )}
           </div>
           <div className="rounded-xl border border-zinc-200 bg-white p-5 lg:col-span-2">
-            <div className="mb-1 text-sm font-medium">Add credit with USDC on {u.network_name}</div>
-            {!u.enabled ? <p className="text-sm text-zinc-500">USDC deposits aren&apos;t set up on this server yet.</p> : (
+            <div className="mb-3 text-sm font-medium">Add credit</div>
+            {!c ? <p className="text-sm text-zinc-500">Deposits aren&apos;t set up on this server yet.</p> : (
               <div className="space-y-4 text-sm">
+                <div className="flex flex-wrap gap-2" role="tablist">
+                  {data.chains.map((x) => (
+                    <button key={x.key} role="tab" aria-selected={x.key === c.key}
+                      onClick={() => { setPicked(x.key); setTx(""); setNote(null); setErr(null); setCopied(false); }}
+                      className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 transition ${x.key === c.key
+                        ? "border-ember-500 bg-ember-50 font-medium text-zinc-900 dark:bg-ember-500/10 dark:text-zinc-100"
+                        : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: CHAIN_DOT[x.key] ?? "#999" }} />
+                      {x.name.replace(/ \(testnet\)$/, "")} <span className="text-xs text-zinc-500">{x.symbol}</span>
+                      {x.key === data.default_chain && <span className="rounded bg-zinc-100 px-1 text-[10px] uppercase text-zinc-500 dark:bg-zinc-800">default</span>}
+                    </button>
+                  ))}
+                </div>
                 <ol className="list-decimal space-y-3 pl-5">
                   <li>
-                    <b>Link your wallet</b> (one time): sign a message to prove it&apos;s yours. Only USDC from linked wallets is credited to you.
+                    <b>Link your {c.kind === "solana" ? "Solana" : "EVM"} wallet</b> (one time): sign a message to prove it&apos;s yours. Only {c.symbol} from linked wallets is credited to you.
+                    {c.kind === "evm" && <span className="text-zinc-500"> One EVM wallet counts on Robinhood Chain, Ethereum and Base.</span>}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {data.wallets.map((w) => (
-                        <span key={w} className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-xs">{w.slice(0, 6)}…{w.slice(-4)}
-                          <button className="ml-1.5 text-zinc-400 hover:text-zinc-700" title="Unlink" onClick={() => run("unlink", async () => { await del(`/v1/credits/wallets/${w}`); })}>×</button>
+                      {mine.map((w) => (
+                        <span key={w.address} className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-xs dark:bg-zinc-800">{w.address.slice(0, 6)}…{w.address.slice(-4)}
+                          <button className="ml-1.5 text-zinc-400 hover:text-zinc-700" title="Unlink" onClick={() => run("unlink", async () => { await del(`/v1/credits/wallets/${w.address}`); })}>×</button>
                         </span>
                       ))}
-                      {hasWallet ? <Button variant="ghost" onClick={() => run("link", connectAndLink)} disabled={!!busy}>{busy === "link" ? "Check your wallet…" : "Connect & link wallet"}</Button>
-                        : <span className="text-xs text-zinc-500">Install a wallet like MetaMask or Coinbase Wallet in this browser to link it.</span>}
+                      {hasWallet ? <Button variant="ghost" onClick={() => run("link", c.kind === "solana" ? linkSolana : linkEvm)} disabled={!!busy}>{busy === "link" ? "Check your wallet…" : "Connect & link wallet"}</Button>
+                        : <span className="text-xs text-zinc-500">{c.kind === "solana" ? "Install Phantom, Solflare or Backpack in this browser to link a Solana wallet." : "Install MetaMask, Coinbase Wallet or Rabby in this browser to link it."}</span>}
                     </div>
                   </li>
                   <li>
-                    <b>Send USDC on {u.network_name}</b> (minimum ${data.min_deposit_usd}) to:
+                    <b>Send {c.symbol} on {c.name}</b> (minimum ${data.min_deposit_usd}) to:
                     <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <code className="rounded bg-zinc-100 px-2 py-1 text-xs">{u.deposit_address}</code>
-                      <button className="text-xs text-ember-500 hover:underline" onClick={() => { navigator.clipboard.writeText(u.deposit_address!); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
+                      <code className="break-all rounded bg-zinc-100 px-2 py-1 text-xs dark:bg-zinc-800">{c.deposit_address}</code>
+                      <button className="text-xs text-ember-500 hover:underline" onClick={() => { navigator.clipboard.writeText(c.deposit_address); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
                     </div>
-                    {hasWallet && data.wallets.length > 0 && (
+                    {mine.length > 0 && (
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <span className="text-zinc-500">or send from your wallet: $</span>
+                        <span className="text-zinc-500">or {c.kind === "solana" ? "pay with your Solana wallet" : "send from your wallet"}: $</span>
                         <input type="number" min={data.min_deposit_usd} value={amount} onChange={(e) => setAmount(e.target.value)} className={`${inputCls} w-24!`} />
                         {[10, 20, 50].map((v) => <button key={v} onClick={() => setAmount(String(v))} className="rounded-lg border border-zinc-200 px-2 py-0.5 text-xs">${v}</button>)}
-                        <Button onClick={() => run("send", sendWithWallet)} disabled={!!busy}>{busy === "send" ? "Sending…" : `Send ${Number(amount || 0)} USDC`}</Button>
+                        {c.kind === "solana"
+                          ? <a href={solanaPay} className="rounded-lg bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700">Pay {Number(amount || 0)} {c.symbol}</a>
+                          : hasWallet && <Button onClick={() => run("send", sendEvm)} disabled={!!busy}>{busy === "send" ? "Sending…" : `Send ${Number(amount || 0)} ${c.symbol}`}</Button>}
                       </div>
                     )}
-                    <p className="mt-1 text-xs text-zinc-500">Only USDC on {u.network_name} (token <span className="font-mono">{u.token.slice(0, 10)}…</span>). Other tokens or networks can&apos;t be credited.</p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      Only {c.symbol} on {c.name} (token <span className="font-mono">{c.token.slice(0, 10)}…</span>). Other tokens or networks can&apos;t be credited.
+                      {c.kind === "evm" && " You pay the network fee in ETH."}
+                      {c.kind === "solana" && " The Pay button opens your Solana wallet (Solana Pay)."}
+                    </p>
                   </li>
                   <li>
-                    <b>Credit arrives by itself</b> after {u.confirmations} confirmations (under a minute). In a hurry? Paste your transaction hash:
+                    <b>Credit arrives by itself</b> {c.kind === "solana" ? "once the transfer is finalized (about 15 seconds)" : `after ${c.confirmations} confirmations`}. In a hurry? Paste your transaction {c.kind === "solana" ? "signature" : "hash"}:
                     <div className="mt-2 flex gap-2">
-                      <input value={tx} onChange={(e) => setTx(e.target.value.trim())} placeholder="0x…" className={`${inputCls} max-w-md! font-mono text-xs`} />
+                      <input value={tx} onChange={(e) => setTx(e.target.value.trim())} placeholder={c.kind === "solana" ? "5xYz…" : "0x…"} className={`${inputCls} max-w-md! font-mono text-xs`} />
                       <Button variant="ghost" disabled={!tx || !!busy} onClick={() => run("claim", async () => {
-                        const r = await post<Dep[]>("/v1/credits/deposits", { tx_hash: tx });
-                        setNote(r.map((d) => `${d.usdc} USDC: ${d.status === "pending" ? "waiting for confirmations" : d.status}`).join("; "));
+                        const r = await post<Dep[]>("/v1/credits/deposits", { tx_hash: tx, chain: c.key });
+                        setNote(r.map((d) => `${d.amount} ${d.symbol}: ${d.status === "pending" ? "waiting for confirmations" : d.status}`).join("; "));
                       })}>Check</Button>
                     </div>
                   </li>
@@ -1193,11 +1247,12 @@ export function CreditsPage() {
         <Card title="Deposits">
           {data.deposits.length === 0 ? <Empty>No deposits yet.</Empty> : (
             <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">When</th><th>Amount</th><th>From</th><th>Status</th><th /></tr></thead>
+              <thead className="text-left text-xs uppercase text-zinc-500"><tr><th className="pb-2">When</th><th>Amount</th><th>Chain</th><th>From</th><th>Status</th><th /></tr></thead>
               <tbody className="divide-y divide-zinc-100">
                 {data.deposits.map((d) => (
                   <tr key={d.id}>
-                    <td className="py-2 text-zinc-500">{ago(d.created_at)}</td><td className="font-mono">{d.usdc} USDC</td>
+                    <td className="py-2 text-zinc-500">{ago(d.created_at)}</td><td className="font-mono">{d.amount} {d.symbol}</td>
+                    <td className="text-zinc-600">{d.chain_name}</td>
                     <td className="font-mono text-xs">{d.from.slice(0, 6)}…{d.from.slice(-4)}</td>
                     <td><Badge status={DEP_BADGE[d.status] ?? d.status} /> <span className="text-xs text-zinc-500">{d.status === "too_small" ? "below the minimum" : d.status}</span></td>
                     <td className="text-right"><a href={d.url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">View on explorer</a></td>
@@ -1277,10 +1332,10 @@ export function AdminCredits() {
           </table>
           {data.deposits.length > 0 && (
             <div className="mt-5 text-sm">
-              <div className="mb-1 font-medium">USDC deposits</div>
+              <div className="mb-1 font-medium">Deposits</div>
               {data.deposits.slice(0, 20).map((d) => (
                 <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 py-1.5">
-                  <span><span className="font-mono">{d.usdc} USDC</span> from <span className="font-mono text-xs">{d.from.slice(0, 8)}…</span> · {d.email ?? "unknown wallet"} · {ago(d.created_at)}
+                  <span><span className="font-mono">{d.amount} {d.symbol}</span> on {d.chain_name} from <span className="font-mono text-xs">{d.from.slice(0, 8)}…</span> · {d.email ?? "unknown wallet"} · {ago(d.created_at)}
                     {" "}<a href={d.url} target="_blank" rel="noreferrer" className="text-xs text-ember-500 hover:underline">tx</a></span>
                   {d.status === "unmatched" ? (
                     <span className="flex items-center gap-2">

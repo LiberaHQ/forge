@@ -10,14 +10,14 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from test_worker import CHAT, SETTINGS, FakeGPU  # noqa: F401
 
-from forge_api import base_chain, db
+from forge_api import chains, db
 from forge_api.models import Run
 from forge_api.routers import access
 from forge_api.settings import get_settings
 from forge_worker.runner import Runner, claim_next
 
 US = "0x" + "ab" * 20
-USDC = base_chain.NETWORKS["mainnet"]["usdc"]
+USDC = chains.CHAINS["mainnet"]["base"]["token"]
 
 
 class FakeBase:
@@ -34,7 +34,7 @@ class FakeBase:
             "transactionHash": tx,
             "logIndex": "0x0",
             "blockNumber": hex(block or self.head),
-            "topics": [base_chain.TRANSFER, "0x" + "0" * 24 + frm[2:].lower(), "0x" + "0" * 24 + to[2:].lower()],
+            "topics": [chains.TRANSFER, "0x" + "0" * 24 + frm[2:].lower(), "0x" + "0" * 24 + to[2:].lower()],
             "data": hex(int(round(usdc * 10**6))),
         }
         self.txs[tx] = {"status": "0x1", "logs": [log], "blockNumber": log["blockNumber"]}
@@ -73,14 +73,16 @@ def chain(monkeypatch):
         "credit_markup": 2.0,
         "credit_min_start_usd": 1.0,
         "credit_min_purchase_usd": 1.0,
-        "usdc_deposit_address": US,
-        "base_network": "mainnet",
+        "evm_deposit_address": US,
+        "credit_chains": "base",
+        "default_chain": "base",
+        "chain_network": "mainnet",
         "base_confirmations": 10,
     }.items():
         monkeypatch.setattr(s, k, v)
     monkeypatch.setattr(access, "_limited", lambda request, per_hour=5: False)
     node = FakeBase()
-    monkeypatch.setattr(base_chain, "_transport", httpx.MockTransport(node.handler))
+    monkeypatch.setattr(chains, "_transport", httpx.MockTransport(node.handler))
     return node
 
 
@@ -108,7 +110,9 @@ def test_link_wallet_deposit_and_credit(client, make_user, chain):
     admin, h = _customer(client, make_user)
     me = Account.create()
     info = client.get("/v1/credits", headers=h).json()
-    assert info["usdc"]["deposit_address"] == US and info["usdc"]["chain_id"] == 8453 and info["balance_usd"] == 0
+    base = info["chains"][0]
+    assert base["deposit_address"] == US and base["chain_id"] == 8453 and base["symbol"] == "USDC"
+    assert info["default_chain"] == "base" and info["balance_usd"] == 0
 
     # someone else can't link my wallet with their own signature
     other = Account.create()
@@ -128,8 +132,8 @@ def test_link_wallet_deposit_and_credit(client, make_user, chain):
     assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 0
     chain.head += 10
     with db.SessionLocal() as s:
-        base_chain.scan(s)
-        base_chain.scan(s)  # again: nothing new, nothing credited twice
+        chains.scan(s)
+        chains.scan(s)  # again: nothing new, nothing credited twice
     c = client.get("/v1/credits", headers=h).json()
     assert c["balance_usd"] == 25.5 and [e["kind"] for e in c["entries"]] == ["purchase"]
     assert client.post("/v1/credits/deposits", json={"tx_hash": tx}, headers=h).json()[0]["status"] == "credited"
@@ -140,7 +144,7 @@ def test_link_wallet_deposit_and_credit(client, make_user, chain):
     chain.send(me.address, 99.0, to="0x" + "ef" * 20)
     chain.head += 10
     with db.SessionLocal() as s:
-        assert base_chain.scan(s) == 1
+        assert chains.scan(s)["base"] == 1
     assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 29.5
 
 
@@ -159,7 +163,7 @@ def test_unlinked_wallets_and_admin(client, make_user, chain):
     tx2 = chain.send(third.address, 7)
     chain.head += 20
     with db.SessionLocal() as s:
-        base_chain.scan(s)
+        chains.scan(s)
     deps = client.get("/v1/org/credits", headers=admin).json()["deposits"]
     unmatched = next(d for d in deps if d["tx_hash"] == tx2)
     assert unmatched["status"] == "unmatched" and unmatched["email"] is None
@@ -353,3 +357,119 @@ def test_every_gpu_run_is_charged_and_history_is_live(client, make_user, chain, 
     assert charges[str(pr_id)]["usd"] == pytest.approx(-0.2, abs=0.011)
     assert charges[str(tiny_id)]["usd"] == -0.05
     assert not any(e["live"] for e in hist if e["run_id"] == str(ev_id))
+
+
+class FakeSolana:
+    """getTokenAccountsByOwner, getSignaturesForAddress and getTransaction, enough for deposits."""
+
+    def __init__(self, owner: str, mint: str):
+        self.owner, self.mint, self.acct = owner, mint, "Acct" + "1" * 40
+        self.slot, self.sigs, self.txs = 100, [], {}
+
+    def send(self, sender: str, usdc: float) -> str:
+        self.slot += 5
+        sig = "5" + "ABCDEFGH"[len(self.sigs)] + "x" * 86  # base58: no 0, O, I or l
+        units = int(round(usdc * 10**6))
+
+        def bal(owner, amount, idx):
+            return {"accountIndex": idx, "mint": self.mint, "owner": owner, "uiTokenAmount": {"amount": str(amount)}}
+
+        self.txs[sig] = {
+            "slot": self.slot,
+            "meta": {
+                "err": None,
+                "preTokenBalances": [bal(sender, 1_000_000_000, 1), bal(self.owner, 0, 2)],
+                "postTokenBalances": [bal(sender, 1_000_000_000 - units, 1), bal(self.owner, units, 2)],
+            },
+        }
+        self.sigs.insert(0, {"signature": sig, "slot": self.slot, "err": None})  # newest first
+        return sig
+
+    def handle(self, m: str, p: list):
+        if m == "getTokenAccountsByOwner":
+            assert p[0] == self.owner and p[1] == {"mint": self.mint}
+            return {"value": [{"pubkey": self.acct}]}
+        if m == "getSignaturesForAddress":
+            return self.sigs[: p[1]["limit"]]
+        if m == "getTransaction":
+            return self.txs.get(p[0])
+        if m == "getSlot":
+            return self.slot
+        raise AssertionError(m)
+
+
+def test_four_chains_robinhood_first_and_solana(client, make_user, chain, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    def b58(raw: bytes) -> str:
+        n, out = int.from_bytes(raw, "big"), ""
+        while n:
+            n, r = divmod(n, 58)
+            out = chains.B58[r] + out
+        return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + out
+
+    sol_key = Ed25519PrivateKey.generate()
+    our_sol = b58(Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    s = get_settings()
+    for k, v in {
+        "credit_chains": "base,robinhood,solana",
+        "default_chain": "robinhood",
+        "solana_deposit_address": our_sol,
+    }.items():
+        monkeypatch.setattr(s, k, v)
+    usdg = chains.CHAINS["mainnet"]["robinhood"]["token"]
+    robinhood, sol = FakeBase(), FakeSolana(our_sol, chains.CHAINS["mainnet"]["solana"]["token"])
+
+    def route(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "robinhood" in url:
+            return robinhood.handler(request)
+        if "solana" in url:
+            body = json.loads(request.content)
+            return httpx.Response(
+                200, json={"jsonrpc": "2.0", "id": 1, "result": sol.handle(body["method"], body["params"])}
+            )
+        return chain.handler(request)
+
+    monkeypatch.setattr(chains, "_transport", httpx.MockTransport(route))
+    admin, h = _customer(client, make_user)
+    info = client.get("/v1/credits", headers=h).json()
+    assert [c["key"] for c in info["chains"]] == ["robinhood", "base", "solana"] and info[
+        "default_chain"
+    ] == "robinhood"
+    rh = info["chains"][0]
+    assert rh["symbol"] == "USDG" and rh["chain_id"] == 4663 and rh["token"] == usdg and rh["deposit_address"] == US
+
+    # one EVM wallet counts on every EVM chain: USDG on Robinhood Chain
+    me = Account.create()
+    assert _link(client, h, me).status_code == 201
+    tx = robinhood.send(me.address, 12.0, token=usdg)
+    robinhood.head += 20
+    r = client.post("/v1/credits/deposits", json={"tx_hash": tx, "chain": "robinhood"}, headers=h).json()
+    assert r[0]["status"] == "credited" and r[0]["symbol"] == "USDG" and r[0]["chain"] == "robinhood"
+    assert r[0]["url"].startswith("https://robinhoodchain.blockscout.com/tx/")
+    assert client.get("/v1/credits", headers=h).json()["balance_usd"] == 12
+
+    # Solana: link by an ed25519 signature, then the watcher finds the finalized transfer
+    my_sol = b58(sol_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    ch = client.post("/v1/credits/wallets/challenge", json={"address": my_sol, "kind": "solana"}, headers=h).json()
+    forged = Ed25519PrivateKey.generate().sign(ch["message"].encode()).hex()
+    assert client.post("/v1/credits/wallets", json={**ch, "signature": forged}, headers=h).status_code == 422
+    good = b58(sol_key.sign(ch["message"].encode()))
+    linked = client.post("/v1/credits/wallets", json={**ch, "signature": good}, headers=h)
+    assert linked.status_code == 201 and linked.json()["kind"] == "solana"
+    with db.SessionLocal() as ses:
+        chains.scan(ses)  # first pass on Solana remembers where "now" is
+    sig = sol.send(my_sol, 3.5)
+    with db.SessionLocal() as ses:
+        assert chains.scan(ses)["solana"] == 1
+        assert chains.scan(ses)["solana"] == 0  # seen already
+    c = client.get("/v1/credits", headers=h).json()
+    assert c["balance_usd"] == 15.5
+    dep = next(d for d in c["deposits"] if d["tx_hash"] == sig)
+    assert dep["chain"] == "solana" and dep["amount"] == 3.5 and dep["url"] == f"https://solscan.io/tx/{sig}"
+    assert {w["kind"] for w in c["wallets"]} == {"evm", "solana"}
+    # claiming the same signature again changes nothing
+    again = client.post("/v1/credits/deposits", json={"tx_hash": sig}, headers=h).json()
+    assert again[0]["status"] == "credited" and client.get("/v1/credits", headers=h).json()["balance_usd"] == 15.5

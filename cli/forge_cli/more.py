@@ -1084,27 +1084,40 @@ def credits_show(ctx: typer.Context) -> None:
 
 
 @credits_app.command("deposit")
-def credits_deposit() -> None:
-    """How to add credit: send USDC on Base from a wallet you've linked."""
+def credits_deposit(
+    chain: Annotated[str | None, typer.Option(help="robinhood, ethereum, base or solana (default: all)")] = None,
+) -> None:
+    """How to add credit: send USDG (Robinhood Chain) or USDC (Ethereum, Base, Solana) from a wallet you linked."""
     c = client.get("/v1/credits")
-    u = c["usdc"]
-    if not u["enabled"]:
-        raise fail("USDC deposits aren't set up on this server")
-    rprint(f"Send USDC on [bold]{u['network_name']}[/bold] (min ${c['min_deposit_usd']}) to:\n  {u['deposit_address']}")
-    rprint(f"Token: {u['token']}  ·  credited after {u['confirmations']} confirmations, 1 USDC = $1")
+    shown = [x for x in c.get("chains", []) if not chain or x["key"] == chain]
+    if not shown:
+        raise fail("deposits aren't set up on this server" if not chain else f"no deposits on '{chain}' here")
+    for x in shown:
+        tag = "  (default)" if x["key"] == c.get("default_chain") else ""
+        settle = "when finalized" if x["kind"] == "solana" else f"after {x['confirmations']} confirmations"
+        rprint(f"[bold]{x['symbol']} on {x['name']}[/bold]{tag}: send to {x['deposit_address']}")
+        rprint(f"  token {x['token']} · credited {settle} · min ${c['min_deposit_usd']} · 1 {x['symbol']} = $1")
+    kinds = {w["kind"] for w in c["wallets"]}
     if c["wallets"]:
-        rprint("Linked wallets: " + ", ".join(c["wallets"]))
-    else:
-        rprint("[yellow]Link your wallet first[/yellow] (Credits page in the console: sign a message with it).")
+        rprint("Linked wallets: " + ", ".join(f"{w['address']} ({w['kind']})" for w in c["wallets"]))
+    if not kinds or (any(x["kind"] == "solana" for x in shown) and "solana" not in kinds):
+        rprint("[yellow]Link the wallet you send from first[/yellow] (Credits page in the console: sign a message).")
     for d in c["deposits"][:10]:
-        rprint(f"  {ago(d['created_at']):>8}  {d['usdc']:>8} USDC  {d['status']:<10} {d['url']}")
+        rprint(
+            f"  {ago(d['created_at']):>8}  {d['amount']:>8} {d['symbol']:<4} {d['chain']:<9} "
+            f"{d['status']:<10} {d['url']}"
+        )
 
 
 @credits_app.command("claim")
-def credits_claim(tx_hash: str) -> None:
-    """Check a USDC transfer now instead of waiting for the scan."""
-    for d in client.post("/v1/credits/deposits", {"tx_hash": tx_hash}):
-        rprint(f"{d['usdc']} USDC: {d['status']}")
+def credits_claim(
+    tx_hash: str,
+    chain: Annotated[str | None, typer.Option(help="robinhood, ethereum, base or solana")] = None,
+) -> None:
+    """Check a deposit now instead of waiting for the watcher."""
+    body = {"tx_hash": tx_hash, **({"chain": chain} if chain else {})}
+    for d in client.post("/v1/credits/deposits", body):
+        rprint(f"{d['amount']} {d['symbol']} on {d['chain_name']}: {d['status']}")
 
 
 @org_app.command("grant")
