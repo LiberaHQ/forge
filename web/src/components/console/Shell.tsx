@@ -11,6 +11,9 @@ import { LogoMark } from "@/components/Logo";
 
 type NavItem = { label: string; href: (pid: string) => string; icon: keyof typeof Icons; match: RegExp; external?: boolean };
 const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "", items: [  // no heading: Chat sits on top, above the sections
+    { label: "Chat", href: () => "/chat", icon: "chat", match: /^\/chat/ },
+  ] },
   { group: "Runs", items: [
     { label: "Training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },
     { label: "Evals", href: (p) => `/projects/${p}/evals`, icon: "evals", match: /\/evals$/ },
@@ -29,7 +32,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { label: "Conversations", href: (p) => `/projects/${p}/conversations`, icon: "chat", match: /\/conversations$/ },
   ] },
   { group: "Analysis", items: [
-    { label: "Chat", href: () => "/chat", icon: "chat", match: /^\/chat/ },
     { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },
     { label: "Compare", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
     { label: "Credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
@@ -94,8 +96,8 @@ export default function Shell({ children }: { children: ReactNode }) {
             </button>
           )}
           {NAV.map(({ group, items }) => (
-            <div key={group} className="mb-5">
-              {!collapsed && <div className="mb-1.5 px-3 text-[13px] font-semibold text-zinc-700">{group}</div>}
+            <div key={group || "top"} className="mb-5">
+              {!collapsed && group && <div className="mb-1.5 px-3 text-[13px] font-semibold text-zinc-700">{group}</div>}
               {items.map((it) => {
                 const Icon = Icons[it.icon];
                 const active = it.match.test(pathname);
