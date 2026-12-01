@@ -25,7 +25,7 @@ What happens at $0:
 
 ## Cost estimate before a run
 
-Before a run is queued, ancore estimates it: the number of steps (`max_steps`, or epochs × dataset rows ÷ rows per step), times the median seconds per step of your earlier runs of the same kind and model (a rough guess from the model's size when there are none yet), plus about 90 seconds of setup, times the GPU's hourly price and the markup.
+Before a run is queued, Ancore estimates it: the number of steps (`max_steps`, or epochs × dataset rows ÷ rows per step), times the median seconds per step of your earlier runs of the same kind and model (a rough guess from the model's size when there are none yet), plus about 90 seconds of setup, times the GPU's hourly price and the markup.
 
 - The **New run** form shows the estimate as you edit the spec; `ancore train` prints it before queuing.
 - A run is refused (402) when even `FORGE_CREDIT_BLOCK_FACTOR` (0.75) of its estimate is more than your balance, since estimates are rough. Lower `max_steps` or add credit.
@@ -38,7 +38,7 @@ A run that fails because of the platform is refunded in full: the GPU machine be
 ## Low credit alerts
 
 - Under `FORGE_CREDIT_LOW_USD` ($2.00) the console shows a banner on every page, red at $0.
-- ancore sends an alert, at most once a day, when your balance drops under that line, and right away when a run or the serving machine is stopped for lack of credit, or a run is refunded.
+- Ancore sends an alert, at most once a day, when your balance drops under that line, and right away when a run or the serving machine is stopped for lack of credit, or a run is refunded.
 - Alerts go by email when SMTP is set, and to a webhook when `FORGE_ALERT_WEBHOOK_URL` is set. The webhook gets JSON: `{"event", "email", "user_id", "subject", "message", "time", ...}` with `event` one of `credit_low`, `run_stopped_no_credit`, `serving_stopped_no_credit`, `run_refunded`.
 
 ```bash
@@ -79,7 +79,7 @@ Things to know:
 
 ## Setting it up
 
-You need wallets you control to receive: one EVM address (it receives on Robinhood Chain, Ethereum and Base) and one Solana address. ancore only needs the **addresses**; it never holds a private key.
+You need wallets you control to receive: one EVM address (it receives on Robinhood Chain, Ethereum and Base) and one Solana address. Ancore only needs the **addresses**; it never holds a private key.
 
 ```bash
 FORGE_CREDITS_ENABLED=true

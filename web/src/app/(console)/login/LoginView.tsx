@@ -62,10 +62,10 @@ export default function LoginView() {
   return (
     <div className="w-full max-w-sm pt-8">
       <div className="mb-8 flex flex-col items-center gap-3 text-center">
-        <Link href="/" aria-label="ancore home">
+        <Link href="/" aria-label="Ancore home">
           <LogoMark size={40} />
         </Link>
-        <h1 className="font-serif text-[34px] leading-none">Sign in to ancore</h1>
+        <h1 className="font-serif text-[34px] leading-none">Sign in to Ancore</h1>
         <p className="text-sm text-zinc-500">An API key is required to sign in.</p>
       </div>
       {mode === "request" ? <RequestKey onDone={(k) => { setKey(k); setMode("key"); }} onBack={() => setMode("key")} /> : (
@@ -197,7 +197,7 @@ function RequestKey({ onDone, onBack }: { onDone: (key: string) => void; onBack:
           <p className="text-sm text-zinc-600">Ask for your own API key. An admin approves it, then you collect it here.</p>
           <input required type="email" placeholder="you@company.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={inputCls} />
           <input placeholder="Your name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
-          <textarea placeholder="What will you use ancore for? (optional)" rows={3} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={inputCls} />
+          <textarea placeholder="What will you use Ancore for? (optional)" rows={3} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={inputCls} />
           <button type="submit" disabled={busy} className="w-full rounded-xl bg-zinc-900 px-4 py-2.5 text-[15px] font-medium text-white hover:bg-zinc-700 disabled:opacity-50">
             {busy ? "Sending…" : "Request an API key"}
           </button>

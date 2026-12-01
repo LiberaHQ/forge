@@ -1,4 +1,4 @@
-"""The ancore worker: runs queued jobs on the GPU machine and, when serving is switched on
+"""The Ancore worker: runs queued jobs on the GPU machine and, when serving is switched on
 (console Inference page, or `ancore serving start`), keeps your deployments served there too.
 
     uv run python -m forge_worker              # jobs + serving switch, plus a worker for every compute target
@@ -122,7 +122,7 @@ def main() -> None:
     harness_mgr = HarnessManager()
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(
-        f"ancore worker{f' [{compute}]' if compute else ''}: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, "
+        f"Ancore worker{f' [{compute}]' if compute else ''}: GPU machine {s.ssh_user}@{s.ssh_host}:{s.ssh_port}, "
         "waiting for jobs" + ("" if args.no_serving else " and the serving switch")
     )
     try:

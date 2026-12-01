@@ -1,4 +1,4 @@
-# ancore
+# Ancore
 
 My own model customization platform (train, eval, serve open models on rented GPUs).
 Phase 1 (prove the loop by hand) is done. Phase 2 (train from the CLI) is in progress: 2.1 and 2.2 are built.
@@ -10,7 +10,7 @@ api/                          control plane: FastAPI + Postgres (forge_api)
   migrations/                 Alembic migrations
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner: trains queued runs on your GPU machine over SSH
-cli/                          the `ancore` command: login, project, secrets, datasets, train
+cli/                          the `Ancore` command: login, project, secrets, datasets, train
 sdk/                          forge_sdk: Agent, Environment, Grader, SimulatedUser, Trace for evals
 examples/math/                worked eval example (forge.yaml, classes, 30 tasks)
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
@@ -38,7 +38,7 @@ uv sync
 ```
 
 ```bash
-createdb ancore && createdb forge_test
+createdb Ancore && createdb forge_test
 ```
 
 ```bash
@@ -171,7 +171,7 @@ promote job runs and resumes when it ends (deployments answer 503 with `Retry-Af
 or **Stop serving** turns it off. (`uv run python -m forge_worker.serving` still runs the manager on its own, for
 machines where a separate process makes sense; don't run both.)
 
-Call it like any OpenAI model, with your ancore API key, as `<project>/<deployment>`:
+Call it like any OpenAI model, with your Ancore API key, as `<project>/<deployment>`:
 
 ```python
 from openai import OpenAI
@@ -186,7 +186,7 @@ print(
 
 Requests before a deployment is ready get HTTP 503 with `Retry-After`. Usage (requests, tokens in and out, errors) is
 counted per deployment per day (`ancore inference get story-model`, or the console's Deployments tab). Every response
-carries an `X-Forge-Trace-Id` header. The gateway is part of the ancore API instead of LiteLLM: one less service to run.
+carries an `X-Forge-Trace-Id` header. The gateway is part of the Ancore API instead of LiteLLM: one less service to run.
 On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
 `/v1/load_lora_adapter` endpoints the manager uses.
 
@@ -200,7 +200,7 @@ application" with redirect URI `http://localhost:8800/v1/auth/google/callback`) 
 http://localhost:3000/agents.md and follow it"): it checks the API, signs in the CLI, connects the
 read-only MCP server and explains the everyday commands.
 
-**Playground.** Try any ready deployment or router with your ancore key: the console's **Playground** (top bar, or
+**Playground.** Try any ready deployment or router with your Ancore key: the console's **Playground** (top bar, or
 **Try it** on a deployment) streams answers, can send the same prompt to two models side by side, shows latency, time
 to first token, tokens, which deployment a router picked and the trace id, and gives the same request as Python and
 curl. From the terminal:
@@ -221,7 +221,7 @@ which). `ancore routers update chat --target story-v1=50 --target story-v2=50` s
 it on real traffic). `--rate-limit` caps requests per minute per API key in Redis; over the cap the gateway answers 429
 with `Retry-After`.
 
-**MCP server (Phase 5.5).** `ancore mcp install` prints the command that adds a read-only ancore MCP server to Claude
+**MCP server (Phase 5.5).** `ancore mcp install` prints the command that adds a read-only Ancore MCP server to Claude
 Code (`--run` runs it). Agents can then list projects, runs, logs, metrics, eval scores and traces, compare two evals,
 and read deployments, versions, usage, routers, workflows, collections, code versions and billing. It cannot start, change or delete anything.
 
@@ -269,7 +269,7 @@ any OpenID Connect provider (`FORGE_OIDC_ISSUER`, `FORGE_OIDC_CLIENT_ID`, `FORGE
 data retention default (`ancore org zdr-default --on`). More GPU machines: `ancore compute add big --ssh root@host:port`,
 start `uv run python -m forge_worker --compute big`, and send a project there with `ancore project settings --compute
 big`. Hosted harnesses: `ancore harnesses create mine --env E --grader G` runs your environment and grader as a service
-at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `forge_sdk.remote` and your ancore key). Base models deploy
+at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `forge_sdk.remote` and your Ancore key). Base models deploy
 without training: `ancore inference deploy --name base --model Qwen/Qwen3-0.6B`. Monthly statements:
 `ancore billing statement 2026-11 --csv nov.csv` (token prices: `FORGE_PRICE_INPUT_PER_MTOK_USD`,
 `FORGE_PRICE_OUTPUT_PER_MTOK_USD`). Workflow `check` steps poll your own function (`checks:` in forge.yaml) and gates

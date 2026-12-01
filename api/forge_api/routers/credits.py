@@ -161,7 +161,7 @@ def challenge(body: ChallengeIn, user: User = Depends(current_user)) -> dict:
     if addr in (chains.evm_address(), chains.solana_address()):
         raise HTTPException(
             422,
-            "that's ancore's deposit address, not yours: link the wallet you send from (switch account in your wallet)",
+            "that's Ancore's deposit address, not yours: link the wallet you send from (switch account in your wallet)",
         )
     issued = int(time.time())
     message = chains.link_message(user.email, addr, issued)

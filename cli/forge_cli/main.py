@@ -1,4 +1,4 @@
-"""ancore: train, eval and serve open models on rented GPUs."""
+"""Ancore: train, eval and serve open models on rented GPUs."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ def resolve_run(run_id: str, project: str | None = None) -> dict:
 
 @app.command()
 def login(
-    api_url: Annotated[str, typer.Option(help="ancore API address")] = config.DEFAULT_URL,
+    api_url: Annotated[str, typer.Option(help="Ancore API address")] = config.DEFAULT_URL,
     key: Annotated[str | None, typer.Option(help="API key (prompted, hidden, if left out)")] = None,
 ) -> None:
     """Save your API key in ~/.forge (only readable by you)."""
@@ -134,7 +134,7 @@ def whoami() -> None:
 
 @app.command()
 def health() -> None:
-    """Check that the ancore API is up."""
+    """Check that the Ancore API is up."""
     client.call("GET", "/health", need_key=False)
     rprint(f"[green]ok[/green] {config.api_url()}")
 
@@ -1278,7 +1278,7 @@ def mcp_main(ctx: typer.Context) -> None:
 def mcp_install(
     run: Annotated[bool, typer.Option("--run", help="Run the command instead of printing it")] = False,
 ) -> None:
-    """Register the ancore MCP server with Claude Code (user scope)."""
+    """Register the Ancore MCP server with Claude Code (user scope)."""
     import shutil
     import subprocess
     import sys
@@ -1286,7 +1286,7 @@ def mcp_install(
     exe = shutil.which("ancore") or shutil.which("forge") or f"{sys.executable} -m forge_cli.main"
     cmd = ["claude", "mcp", "add", "--scope", "user", "ancore", "--", *exe.split(), "mcp"]
     if not run:
-        rprint("Run this to add the read-only ancore MCP server to Claude Code:\n")
+        rprint("Run this to add the read-only Ancore MCP server to Claude Code:\n")
         rprint("  " + " ".join(cmd))
         rprint("\nIt reads with the API key from ancore login (or FORGE_API_KEY). Restart Claude Code afterwards.")
         return
@@ -1306,7 +1306,7 @@ def inference_chat(
     temperature: Annotated[float, typer.Option()] = 0.7,
     stream: Annotated[bool, typer.Option(help="Print the answer as it arrives")] = True,
 ) -> None:
-    """Send one test prompt through the gateway with your ancore key, like your apps would."""
+    """Send one test prompt through the gateway with your Ancore key, like your apps would."""
     import json as _json
 
     import httpx
@@ -1358,7 +1358,7 @@ def inference_chat(
                 print(data["choices"][0]["message"]["content"])
                 usage = data.get("usage")
     except httpx.HTTPError as e:
-        raise fail(f"can't reach the ancore API at {config.api_url()} ({e.__class__.__name__})") from e
+        raise fail(f"can't reach the Ancore API at {config.api_url()} ({e.__class__.__name__})") from e
     parts = [f"{time.time() - t0:.2f}s"]
     if first is not None:
         parts.append(f"first token {first:.2f}s")

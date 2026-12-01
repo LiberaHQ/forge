@@ -1,1 +1,1 @@
-"""ancore command line."""
+"""Ancore command line."""

@@ -173,7 +173,7 @@ def sign_in(db: Session, email: str, name: str, via: str, next_path: str, sso: b
     if user is not None and not user.active:
         return _to_console(error=f"{email}'s account is deactivated")
     if user is None and invite is None and email not in allowed and not sso:
-        return _to_console(error=f"{email or 'This account'} is not allowed to sign in to this ancore")
+        return _to_console(error=f"{email or 'This account'} is not allowed to sign in to this Ancore")
     if user is None:
         if invite is not None:
             org_id, role = invite.org_id, invite.role

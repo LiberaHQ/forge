@@ -16,7 +16,7 @@ Supports streaming, `tools`/`tool_calls`, `temperature`, `top_p`, `max_tokens`, 
 ```python
 import anthropic
 
-client = anthropic.Anthropic(base_url="http://localhost:8800", api_key="<your ancore key>")
+client = anthropic.Anthropic(base_url="http://localhost:8800", api_key="<your Ancore key>")
 msg = client.messages.create(
     model="stories/story-model", max_tokens=300, messages=[{"role": "user", "content": "Hello"}]
 )

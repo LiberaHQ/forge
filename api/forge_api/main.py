@@ -1,4 +1,4 @@
-"""ancore API.  uv run uvicorn forge_api.main:app --port 8800 --reload"""
+"""Ancore API.  uv run uvicorn forge_api.main:app --port 8800 --reload"""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from .schemas import MeOut
 from .security import current_user
 from .settings import get_settings
 
-app = FastAPI(title="ancore", version="0.1.0")
+app = FastAPI(title="Ancore", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],

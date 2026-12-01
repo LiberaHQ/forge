@@ -3,7 +3,7 @@ From an empty project to a fine-tuned model behind an API, in about ten commands
 
 ## Before you start
 
-- The ancore API, worker and console are running (see [self-hosting](/docs/self-hosting)).
+- The Ancore API, worker and console are running (see [self-hosting](/docs/self-hosting)).
 - A GPU machine is set in `.env` (`FORGE_GPU_SSH_HOST`, `FORGE_GPU_SSH_PORT`) and reachable with your SSH key.
 
 ## 1. Install the CLI and sign in
@@ -57,7 +57,7 @@ ancore serving start
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:8800/v1", api_key="<your ancore key>")
+client = OpenAI(base_url="http://localhost:8800/v1", api_key="<your Ancore key>")
 reply = client.chat.completions.create(
     model="stories/story-model",
     messages=[{"role": "user", "content": "Write a two-line poem about rain."}],

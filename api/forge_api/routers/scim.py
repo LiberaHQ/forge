@@ -1,5 +1,5 @@
 """SCIM 2.0 user provisioning (RFC 7644, the subset identity providers use for users): your IdP creates,
-updates and deactivates ancore accounts. Set FORGE_SCIM_TOKEN; point the IdP at <api>/scim/v2 with that
+updates and deactivates Ancore accounts. Set FORGE_SCIM_TOKEN; point the IdP at <api>/scim/v2 with that
 bearer token. Users land in the default org as members (role can be set with the "roles" attribute)."""
 
 from __future__ import annotations

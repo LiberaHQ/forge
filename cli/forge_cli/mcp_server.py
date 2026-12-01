@@ -1,4 +1,4 @@
-"""Read-only MCP server over the ancore API, for coding agents (Claude Code, Cursor, ...).
+"""Read-only MCP server over the Ancore API, for coding agents (Claude Code, Cursor, ...).
 
     ancore mcp                 # stdio server (what agents launch)
     ancore mcp install         # prints/runs the command that registers it with Claude Code
@@ -23,7 +23,7 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 server = MCPServer(
     name="ancore",
     instructions=(
-        "Read-only access to the user's ancore platform: projects, datasets, training and eval runs, logs, "
+        "Read-only access to the user's Ancore platform: projects, datasets, training and eval runs, logs, "
         "metrics, eval scores and traces, checkpoints, deployments, usage and routers. Run ids may be given as "
         "the first 8 characters shown in tables. Nothing here can start, change or delete anything."
     ),
@@ -43,7 +43,7 @@ def _get(path: str, params: dict | None = None) -> Any:
             f"{config.api_url()}{path}", params=params, headers={"Authorization": f"Bearer {key}"}, timeout=30
         )
     except httpx.HTTPError as e:
-        raise ForgeError(f"ancore API at {config.api_url()} is not reachable ({e.__class__.__name__})") from e
+        raise ForgeError(f"Ancore API at {config.api_url()} is not reachable ({e.__class__.__name__})") from e
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail", r.text)

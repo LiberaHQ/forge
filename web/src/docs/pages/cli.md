@@ -1,5 +1,5 @@
 # CLI reference
-Every `ancore` command group. Add `--help` to any command for its options.
+Every `Ancore` command group. Add `--help` to any command for its options.
 
 | Group | Commands |
 |---|---|

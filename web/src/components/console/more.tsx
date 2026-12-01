@@ -1041,7 +1041,7 @@ export function AdminKeys() {
               </select>
             </div>
             <div><Button type="submit">Generate key</Button></div>
-            <p className="text-xs text-zinc-500">The key is shown once. Send it to the person yourself; ancore doesn&apos;t email it.</p>
+            <p className="text-xs text-zinc-500">The key is shown once. Send it to the person yourself; Ancore doesn&apos;t email it.</p>
           </form>
         </Card>
       )}
@@ -1149,7 +1149,7 @@ export function CreditsPage() {
     }
   }
   const solanaPay = c?.kind === "solana"
-    ? `solana:${c.deposit_address}?amount=${Number(amount) || 0}&spl-token=${c.token}&label=ancore&message=${encodeURIComponent("ancore credit")}`
+    ? `solana:${c.deposit_address}?amount=${Number(amount) || 0}&spl-token=${c.token}&label=Ancore&message=${encodeURIComponent("Ancore credit")}`
     : "";
 
   return (

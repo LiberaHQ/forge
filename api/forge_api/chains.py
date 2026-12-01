@@ -544,7 +544,7 @@ def wallet_key(kind: str, address: str) -> str:
 
 def link_message(email: str, address: str, issued: int) -> str:
     return (
-        f"Link this wallet to ancore account {email}.\n"
+        f"Link this wallet to Ancore account {email}.\n"
         f"Wallet: {address}\nIssued: {issued}\n"
         "Signing is free and doesn't send a transaction."
     )

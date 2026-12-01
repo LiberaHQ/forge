@@ -1,6 +1,6 @@
 import { useId } from "react";
 
-/** The ancore mark: a folder that is also an "a". */
+/** The Ancore mark: a folder that is also an "a". */
 export const LOGO_PATH = "M0 0H168L212 51H439V279L492 323V490H0V334A116 117 0 0 1 113 217H272V311H120A31 31 0 0 0 89 342V389H350V140H0Z";
 
 export function LogoMark({ size = 24, className = "" }: { size?: number; className?: string }) {
@@ -28,10 +28,10 @@ export function XIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-/** The X (Twitter) mark, linking to ancore's account. */
+/** The X (Twitter) mark, linking to Ancore's account. */
 export function XLink({ className = "", size = 16 }: { className?: string; size?: number }) {
   return (
-    <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="ancore on X" title="@Ancore_si on X" className={className}>
+    <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="Ancore on X" title="@Ancore_si on X" className={className}>
       <XIcon size={size} />
     </a>
   );

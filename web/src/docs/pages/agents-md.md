@@ -1,10 +1,10 @@
 # Coding agents
-Let Claude Code, Cursor or Codex drive ancore for you.
+Let Claude Code, Cursor or Codex drive Ancore for you.
 
 Tell your coding agent:
 
 ```text
-Fetch http://localhost:3000/agents.md and follow it to set up ancore here.
+Fetch http://localhost:3000/agents.md and follow it to set up Ancore here.
 ```
 
 The file walks the agent through checking the API, signing in the CLI, connecting the read-only [MCP server](/docs/mcp) and the everyday commands. It also tells the agent to remind you to stop rented GPU machines.

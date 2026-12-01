@@ -1,4 +1,4 @@
-"""Anthropic Messages API <-> OpenAI chat format, so Anthropic SDK clients can call ancore deployments."""
+"""Anthropic Messages API <-> OpenAI chat format, so Anthropic SDK clients can call Ancore deployments."""
 
 from __future__ import annotations
 

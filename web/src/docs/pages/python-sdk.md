@@ -1,5 +1,5 @@
 # Python SDK
-Drive ancore from notebooks and scripts.
+Drive Ancore from notebooks and scripts.
 
 ```python
 from forge_sdk import Client

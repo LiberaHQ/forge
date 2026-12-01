@@ -53,7 +53,7 @@ class RequestIn(BaseModel):
 def request_access(body: RequestIn, request: Request, db: Session = Depends(get_db)) -> dict:
     """Ask for an API key. Returns a claim code, shown once: keep it to check the status and collect the key."""
     if not get_settings().access_requests:
-        raise HTTPException(403, "this ancore doesn't take key requests; ask an admin for a key")
+        raise HTTPException(403, "this Ancore doesn't take key requests; ask an admin for a key")
     if _limited(request):
         raise HTTPException(429, "too many requests from here; try again in an hour")
     email = body.email.strip().lower()

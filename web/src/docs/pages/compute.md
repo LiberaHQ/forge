@@ -22,7 +22,7 @@ To keep a project or a run on one machine, pin it: `ancore project settings --co
 
 The **Organization** page shows each machine: up or down, the GPU it found, and whether it's serving or which run it's on. `ancore compute list` shows the same.
 
-> **Note**: run the worker in one place only. Two ancore installs pointed at the same GPU machine stop each other's jobs.
+> **Note**: run the worker in one place only. Two Ancore installs pointed at the same GPU machine stop each other's jobs.
 
 ## What the worker does on a machine
 
@@ -33,4 +33,4 @@ The **Organization** page shows each machine: up or down, the GPU it found, and 
 
 Hosted harnesses, live-traffic scoring, workflows and the USDC deposit watcher run in the main worker only.
 
-> **Warning**: ancore doesn't rent or stop machines for you. Stop rented GPUs when you're done.
+> **Warning**: Ancore doesn't rent or stop machines for you. Stop rented GPUs when you're done.

@@ -1,7 +1,7 @@
 # Task files
 Files your tasks refer to: CSVs, images, repository snapshots.
 
-Upload a file once; ancore names it by its content hash.
+Upload a file once; Ancore names it by its content hash.
 
 ```bash
 ancore blobs upload sales.csv

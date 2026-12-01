@@ -3,7 +3,7 @@ Members, roles, sign-in and provisioning.
 
 ## Signing in
 
-An API key is required to sign in, to the console and to everything else. People without one click **Request an API key** on the sign-in page (email, name, what they'll use ancore for). An owner or admin of the main org approves or rejects it on the **Organization** page (or `ancore org requests`, `ancore org approve <id>`, `ancore org reject <id>`), choosing:
+An API key is required to sign in, to the console and to everything else. People without one click **Request an API key** on the sign-in page (email, name, what they'll use Ancore for). An owner or admin of the main org approves or rejects it on the **Organization** page (or `ancore org requests`, `ancore org approve <id>`, `ancore org reject <id>`), choosing:
 
 | Approve as | The person gets |
 |---|---|

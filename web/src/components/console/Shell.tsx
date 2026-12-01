@@ -76,9 +76,9 @@ export default function Shell({ children }: { children: ReactNode }) {
     <div className="forge-shell flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
       <aside className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-[#25272d] dark:bg-[#16171b] transition-[width] ${collapsed ? "w-[68px]" : "w-60"}`}>
         <div className="flex h-16 items-center justify-between border-b border-zinc-200 px-4">
-          <Link href="/" aria-label="ancore home" className="flex items-center gap-2">
+          <Link href="/" aria-label="Ancore home" className="flex items-center gap-2">
             <LogoMark size={28} />
-            {!collapsed && <span className="font-serif text-[22px] leading-none">ancore</span>}
+            {!collapsed && <span className="font-serif text-[22px] leading-none">Ancore</span>}
           </Link>
           {!collapsed && (
             <button onClick={toggle} title="Collapse sidebar" className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700">

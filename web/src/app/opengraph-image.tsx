@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 import { LOGO_PATH } from "@/components/Logo";
 
-export const alt = "ancore: train, evaluate and serve your own AI models";
+export const alt = "Ancore: train, evaluate and serve your own AI models";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -19,7 +19,7 @@ export default function OpengraphImage() {
             </defs>
             <path d={LOGO_PATH} fill="url(#g)" />
           </svg>
-          <div style={{ fontSize: 96, fontWeight: 600, letterSpacing: -2 }}>ancore</div>
+          <div style={{ fontSize: 96, fontWeight: 600, letterSpacing: -2 }}>Ancore</div>
         </div>
         <div style={{ marginTop: 48, fontSize: 48, lineHeight: 1.2, maxWidth: 960 }}>
           Create, train, and deploy custom AI models.

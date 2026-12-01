@@ -1,5 +1,5 @@
 # MCP server
-Read-only ancore tools for coding agents.
+Read-only Ancore tools for coding agents.
 
 ```bash
 ancore mcp install          # prints the `claude mcp add` command

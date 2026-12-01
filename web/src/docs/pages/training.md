@@ -1,5 +1,5 @@
 # Training overview
-Every way to train in ancore, and the options they share.
+Every way to train in Ancore, and the options they share.
 
 | Method | `--method` | Learns from |
 |---|---|---|

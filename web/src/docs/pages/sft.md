@@ -18,4 +18,4 @@ ancore train run --model Qwen/Qwen3-0.6B --train-dataset wp \
 | `gradient_checkpointing` | true | Less memory, about 30% slower |
 | `precision` | fp16 | Use fp32 if the loss goes NaN |
 
-> **Tip**: On Turing GPUs (no bf16), ancore keeps trainable weights in fp32 so fp16 mixed precision works.
+> **Tip**: On Turing GPUs (no bf16), Ancore keeps trainable weights in fp32 so fp16 mixed precision works.

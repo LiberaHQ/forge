@@ -22,7 +22,7 @@ function find(slug?: string[]) {
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { page } = find((await params).slug);
-  return { title: { absolute: page ? `${page.title} · ancore docs` : "ancore docs" }, description: page?.description };
+  return { title: { absolute: page ? `${page.title} · Ancore docs` : "Ancore docs" }, description: page?.description };
 }
 
 export default function DocsPage({ params }: Params) {
@@ -51,7 +51,7 @@ async function Doc({ params }: Params) {
           }))} />
           <Link href="/docs" className="flex items-center gap-2">
             <LogoMark size={26} />
-            <span className="font-serif text-[22px] leading-none">ancore</span>
+            <span className="font-serif text-[22px] leading-none">Ancore</span>
             <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">docs</span>
           </Link>
           <div className="flex flex-1 justify-end sm:justify-center"><Search items={search} /></div>
