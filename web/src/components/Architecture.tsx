@@ -10,9 +10,9 @@ export const CHAINS: [string, string, string, string][] = [
   ["Solana", "USDC", "#9945FF", ""],
 ];
 
-function Box({ title, sub, icon, accent = false }: { title: string; sub: string; icon: string; accent?: boolean }) {
+function Box({ title, sub, icon, accent = false, status }: { title: string; sub: string; icon: string; accent?: boolean; status?: string }) {
   return (
-    <div className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 ${accent ? "border-[#ead9cf] bg-[#fff8f4]" : "border-[#efece5] bg-white"}`}>
+    <div className={`relative flex items-start gap-3 rounded-xl border px-3.5 py-3 ${status ? "pt-6" : ""} ${accent ? "border-[#ead9cf] bg-[#fff8f4]" : "border-[#efece5] bg-white"}`}>
       <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${accent ? "bg-[#ffe7da]" : "bg-[#f3f1ea]"}`}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={accent ? EMBER : "#5b5850"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={icon} /></svg>
       </span>
@@ -20,6 +20,15 @@ function Box({ title, sub, icon, accent = false }: { title: string; sub: string;
         <span className="block text-[14px] font-semibold leading-tight">{title}</span>
         <span className="mt-0.5 block text-[12px] leading-snug text-[#7a756a]">{sub}</span>
       </span>
+      {status && (
+        <span className="absolute right-2.5 top-2.5 flex items-center gap-1 font-mono text-[9px] uppercase tracking-wide text-[#2f7a3e]">
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="ancore-ping absolute inline-flex h-full w-full rounded-full bg-[#2fa55a] opacity-75" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#2fa55a]" />
+          </span>
+          {status}
+        </span>
+      )}
     </div>
   );
 }
@@ -34,14 +43,29 @@ function Column({ label, children, className = "" }: { label: string; children: 
 }
 
 /** A connector between columns: an arrow with a label (sideways on wide screens, down on phones). */
-function Link2({ label }: { label: string }) {
+/** A connector between columns with live traffic: requests flow forward (orange), results flow back (green).
+ * Sideways on wide layouts, top to bottom when the columns stack. */
+function Link2({ label, speed = 2.4 }: { label: string; speed?: number }) {
+  const fwd = [0, 1, 2].map((i) => ({ animationDelay: `${(i * speed) / 3}s`, animationDuration: `${speed}s` }));
+  const back = [0, 1].map((i) => ({ animationDelay: `${(i * speed) / 2 + 0.4}s`, animationDuration: `${speed * 1.3}s` }));
+  const pill = <span className="rounded-full border border-[#ead9cf] bg-white px-2 py-0.5 font-mono text-[10px] text-[#b94818] shadow-sm">{label}</span>;
   return (
-    <div className="flex items-center justify-center py-2 @4xl:py-0" aria-hidden>
-      <div className="flex flex-col items-center gap-1 @4xl:flex-row">
-        <span className="h-6 w-px bg-gradient-to-b from-[#e2c9bb] to-[#d9541e] @4xl:h-px @4xl:w-8 @4xl:bg-gradient-to-r" />
-        <span className="rounded-full border border-[#ead9cf] bg-white px-2 py-0.5 font-mono text-[10px] text-[#b94818]">{label}</span>
-        <span className="h-6 w-px bg-gradient-to-b from-[#d9541e] to-[#e2c9bb] @4xl:h-px @4xl:w-8 @4xl:bg-gradient-to-r" />
-        <span className="-mt-1 text-[10px] text-[#d9541e] @4xl:-ml-1 @4xl:mt-0"><span className="@4xl:hidden">▼</span><span className="hidden @4xl:inline">▶</span></span>
+    <div aria-hidden className="flex items-center justify-center py-1 @4xl:px-1 @4xl:py-0">
+      {/* wide: two lanes left to right */}
+      <div className="relative hidden h-16 w-28 @4xl:block">
+        <span className="absolute inset-x-0 top-[22px] h-px bg-gradient-to-r from-[#f0c9b6] via-[#e2703f] to-[#f0c9b6]" />
+        <span className="absolute inset-x-0 top-[42px] h-px bg-[#bfe0c9]" />
+        {fwd.map((st, i) => <span key={`f${i}`} className="ancore-flow-x absolute top-[19px] h-1.5 w-1.5 rounded-full shadow-[0_0_8px_2px_rgba(217,84,30,0.45)]" style={{ ...st, background: EMBER }} />)}
+        {back.map((st, i) => <span key={`b${i}`} className="ancore-back-x absolute top-[39px] h-1.5 w-1.5 rounded-full bg-[#2fa55a] shadow-[0_0_6px_1px_rgba(47,165,90,0.4)]" style={st} />)}
+        <span className="absolute left-1/2 top-0 -translate-x-1/2">{pill}</span>
+      </div>
+      {/* narrow: two lanes top to bottom */}
+      <div className="relative h-20 w-20 @4xl:hidden">
+        <span className="absolute inset-y-0 left-[30px] w-px bg-gradient-to-b from-[#ead9cf] via-[#e98a62] to-[#ead9cf]" />
+        <span className="absolute inset-y-0 left-[50px] w-px bg-[#bfe0c9]" />
+        {fwd.map((st, i) => <span key={`f${i}`} className="ancore-flow-y absolute left-[27px] h-1.5 w-1.5 rounded-full shadow-[0_0_8px_2px_rgba(217,84,30,0.45)]" style={{ ...st, background: EMBER }} />)}
+        {back.map((st, i) => <span key={`b${i}`} className="ancore-back-y absolute left-[47px] h-1.5 w-1.5 rounded-full bg-[#2fa55a]" style={st} />)}
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">{pill}</span>
       </div>
     </div>
   );
@@ -72,22 +96,22 @@ export function ArchitectureDiagram({ className = "mt-14" }: { className?: strin
           <Box title="CLI" sub="ancore train · eval · deploy" icon={ICON.terminal} />
           <Box title="Your apps" sub="OpenAI- and Anthropic-compatible API" icon={ICON.app} />
         </Column>
-        <Link2 label="HTTPS" />
+        <Link2 label="HTTPS" speed={2.2} />
         <Column label="Ancore" className="border-[#ead9cf] bg-white shadow-[0_30px_60px_-40px_rgba(217,84,30,0.45)]">
           <div className="grid gap-2.5 sm:grid-cols-2">
-            <Box accent title="API & gateway" sub="keys, projects, routing, streaming" icon={ICON.api} />
-            <Box accent title="Scheduler" sub="queues runs onto the GPU pool" icon={ICON.queue} />
+            <Box accent title="API & gateway" sub="keys, projects, routing, streaming" icon={ICON.api} status="live" />
+            <Box accent title="Scheduler" sub="queues runs onto the GPU pool" icon={ICON.queue} status="live" />
             <Box title="Database" sub="runs, scores, credit ledger" icon={ICON.db} />
             <Box title="Storage" sub="datasets, checkpoints, traces" icon={ICON.storage} />
             <Box title="Evals & workflows" sub="your graders, quality gates" icon={ICON.eval} />
             <Box title="Credits" sub="stablecoin deposits, live metering" icon={ICON.coin} />
           </div>
         </Column>
-        <Link2 label="jobs" />
+        <Link2 label="jobs" speed={2.8} />
         <Column label="GPU pool">
-          <Box accent title="Training" sub="SFT, GRPO, distillation" icon={ICON.gpu} />
-          <Box accent title="Evaluation" sub="your agent, env and grader at scale" icon={ICON.eval} />
-          <Box accent title="Serving" sub="LoRA adapters behind one endpoint" icon={ICON.serve} />
+          <Box accent title="Training" sub="SFT, GRPO, distillation" icon={ICON.gpu} status="running" />
+          <Box accent title="Evaluation" sub="your agent, env and grader at scale" icon={ICON.eval} status="scoring" />
+          <Box accent title="Serving" sub="LoRA adapters behind one endpoint" icon={ICON.serve} status="streaming" />
           <div className="rounded-xl border border-dashed border-[#e2ded4] px-3.5 py-2.5 text-[12px] leading-snug text-[#7a756a]">
             Runs go to whichever GPU is free; if one goes away, its work moves to another.
           </div>

@@ -85,3 +85,19 @@ html.dark {
 .dark .forge-shell .bg-zinc-900.text-white:not([class*="dark:bg-"]) { background-color: #eceef2; color: #121316; }
 .dark .forge-shell .bg-zinc-900.text-white:not([class*="dark:hover:bg-"]):hover { background-color: #d4d7df; }
 .dark .forge-shell input, .dark .forge-shell textarea, .dark .forge-shell select { color: #eceef2; }
+
+/* Homepage / docs system diagram: traffic moving between the boxes */
+@keyframes ancore-flow-x { 0% { left: 0; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { left: calc(100% - 6px); opacity: 0; } }
+@keyframes ancore-back-x { 0% { left: calc(100% - 6px); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { left: 0; opacity: 0; } }
+@keyframes ancore-flow-y { 0% { top: 0; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { top: calc(100% - 6px); opacity: 0; } }
+@keyframes ancore-back-y { 0% { top: calc(100% - 6px); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { top: 0; opacity: 0; } }
+@keyframes ancore-ping { 75%, 100% { transform: scale(2.4); opacity: 0; } }
+.ancore-flow-x { animation: ancore-flow-x 2.4s linear infinite both; }
+.ancore-back-x { animation: ancore-back-x 3s linear infinite both; }
+.ancore-flow-y { animation: ancore-flow-y 2.4s linear infinite both; }
+.ancore-back-y { animation: ancore-back-y 3s linear infinite both; }
+.ancore-ping { animation: ancore-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .ancore-flow-x, .ancore-back-x, .ancore-flow-y, .ancore-back-y { animation: none; opacity: 0; }
+  .ancore-ping { animation: none; }
+}
