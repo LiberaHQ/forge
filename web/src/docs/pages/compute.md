@@ -34,3 +34,14 @@ The **Organization** page shows each machine: up or down, the GPU it found, and 
 Hosted harnesses, live-traffic scoring, workflows and the USDC deposit watcher run in the main worker only.
 
 > **Warning**: Ancore doesn't rent or stop machines for you. Stop rented GPUs when you're done.
+
+## Sharing the GPU with serving
+
+Serving and jobs (training, evals, promotions) can run on the same GPU at the same time when there's room:
+
+- Before a job starts on the machine that's serving, the worker reads the GPU's free memory (`nvidia-smi`) and compares it with what the job will need. If the job fits with about 1.2 GB to spare for serving's own requests, serving keeps answering while the job runs.
+- What a job needs is learned: every GPU job's peak memory is measured while it runs and saved with the run (`gpu_peak_mib` in its result). The next job of the same kind and model is expected to need the most of its last five peaks plus 15%. Before anything has been measured, cautious defaults apply (about 3 GB for SFT, 6.5 GB for GRPO on a 0.6B model, more for bigger models).
+- If the job doesn't fit, serving pauses for it, as before, and comes back by itself when it ends.
+- If a job that shared the GPU still runs out of memory, that attempt is refunded and the run is queued again, in the same place in line, to run alone (`"exclusive": true` in its spec). Set `"exclusive": true` yourself to always give a run the whole GPU.
+
+The Inference page says when a job is sharing the GPU.

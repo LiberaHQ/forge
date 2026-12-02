@@ -168,7 +168,9 @@ export function ServingCard() {
                 Usually takes about <b>{typical}</b> in all{st.seconds_since_change != null && <>; started {dur(st.seconds_since_change)} ago</>}.
                 You can leave this page; it keeps going.</>}
               {st.state === "serving" && <>Requests are answered right away{st.seconds_since_change != null && <>; on for {dur(st.seconds_since_change)}</>}.
-                If a training run needs the GPU, serving pauses for it and comes back by itself.</>}
+                {st.gpu_busy_with
+                  ? <> {st.gpu_busy_with.id ? `A ${st.gpu_busy_with.kind} run is` : "Another job is"} sharing the GPU right now; it fits next to serving, so your models keep answering.</>
+                  : <> Jobs that fit in the GPU&apos;s free memory run next to serving; serving pauses only for one that doesn&apos;t fit, and comes back by itself.</>}</>}
               {st.state === "stopping" && <>The model is being unloaded from the GPU. This takes up to about <b>{dur(st.stop_seconds)}</b>;
                 after that, deployments answer with an error until you start serving again.</>}
             </p>

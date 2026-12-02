@@ -65,7 +65,7 @@ reply = client.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-> **Note**: Small GPUs can't train and serve at once. The worker pauses serving while a job uses the GPU and resumes afterwards.
+> **Note**: Jobs share the GPU with serving when they fit in its free memory, so your models keep answering while you train. Serving pauses only for a job that doesn't fit (a big model, or GRPO on a small card) and resumes by itself afterwards. See [Compute](/docs/compute#sharing-the-gpu-with-serving).
 
 ## Next steps
 

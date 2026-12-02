@@ -24,6 +24,7 @@ from forge_api.models import Run, ServingNode
 from forge_api.workflows import advance as advance_workflows
 
 from .checks import run_check
+from .gpumem import NO_GPU, PeakSampler, fits_next_to_serving, record_peak, retry_alone
 from .harnesses import HarnessManager
 from .online import score_conversations
 from .pool import DEFAULT, Probe, Supervisor, another_idle_machine, choose_serving_machine, serving_machine, set_busy
@@ -187,17 +188,36 @@ def main() -> None:
                 time.sleep(args.idle_seconds)
                 continue
             with SessionLocal() as db:
-                kind = db.get(Run, rid).kind.value
-            if mgr is not None and mgr.pid is not None and kind not in ("grade", "judge", "pipeline"):  # no GPU needed
-                mgr.pause(f"paused: {kind} run {str(rid)[:8]} is using the GPU; resumes when it ends")
-                print(f"serving: paused for run {rid}")
+                r = db.get(Run, rid)
+                rkind, rspec = r.kind, dict(r.spec or {})
+            kind = rkind.value
+            gpu_job = rkind not in NO_GPU
+            shared, beat = False, None
+            if mgr is not None and mgr.pid is not None and gpu_job:
+                # serving keeps answering when the job fits in the GPU's free memory; else it pauses for the job
+                fits, why = fits_next_to_serving(provider, rkind, rspec)
+                if fits:
+                    shared = True
+                    mgr._set_node(healthy=True, message=f"serving, sharing the GPU with a {kind} run")
+                    beat = mgr._beating()  # the loop is busy with the job: keep serving's heartbeat fresh
+                    print(f"serving: keeps running next to run {rid} ({why})")
+                else:
+                    mgr.pause(f"paused: {kind} run {str(rid)[:8]} is using the GPU; resumes when it ends")
+                    print(f"serving: paused for run {rid} ({why})")
             print(f"run {rid}: starting on {name}")
             set_busy(name, rid)
+            sampler = PeakSampler(provider) if gpu_job else None
             try:
                 status = runner.execute(rid)
             finally:
                 set_busy(name, None)
+                if beat is not None:
+                    beat.set()
+                if sampler is not None:
+                    record_peak(rid, sampler.stop())
             print(f"run {rid}: {status.value}")
+            if shared and status.value == "failed" and (again := retry_alone(rid)):
+                print(f"run {rid}: ran out of GPU memory next to serving; queued again alone as {again}")
             if status.value == "queued":
                 probe.healthy(force=True)  # it failed before training: check the machine before taking more
             if args.once:
