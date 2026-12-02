@@ -4,13 +4,13 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LogoMark } from "@/components/Logo";
 import { Markdown } from "@/docs/markdown";
-import { getCreds } from "@/lib/api";
+import { getCreds, type Me, type Project } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { useLastProject } from "@/lib/project";
 
 type Role = "system" | "user" | "assistant";
 interface Msg { role: Role; content: string; error?: boolean }
-interface Chat { id: string; title: string; model: string; messages: Msg[]; updated: number }
+interface Chat { id: string; title: string; model: string; messages: Msg[]; updated: number; projectId?: string }
 interface ChatModel {
   id: string; kind: "deployment" | "router"; project: string; name: string; base_model: string;
   fine_tuned: boolean; status: "ready" | "offline" | "provisioning" | "failed"; defaults: Record<string, number>;
@@ -191,9 +191,16 @@ function Message({ m, streaming, onCopy }: { m: Msg; streaming: boolean; onCopy:
 
 export default function ChatView() {
   const { data, reload } = useApi<{ serving: boolean; models: ChatModel[] }>("/v1/chat/models", 15000);
-  const models = data?.models ?? [];
+  const { data: me } = useApi<Me>("/v1/me");
+  const { data: projects } = useApi<Project[]>("/v1/projects");
   const lastProject = useLastProject();
-  const inferenceHref = lastProject ? `/projects/${lastProject}/inference` : "/projects";
+  // Chat is per project: the chats and models of the project you're in (switch projects in the header)
+  const project = projects?.find((p) => p.id === lastProject) ?? projects?.[0] ?? null;
+  const pid = project?.id ?? null;
+  const allModels = data?.models ?? [];
+  const models = project ? allModels.filter((m) => m.project === project.name) : [];
+  const storeKey = me ? `${STORE}.${me.user_id}` : null;
+  const inferenceHref = pid ? `/projects/${pid}/inference` : "/projects";
   const servingOff = data !== null && data !== undefined && !data.serving;
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -208,24 +215,36 @@ export default function ChatView() {
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
-  // load saved chats and settings once (this browser only)
+  // load this person's saved chats (this browser only), once we know who they are and which projects they see.
+  // Chats saved before chats were per person and project are given to the project their model belongs to, and
+  // only if this person can see that project.
+  const loaded = useRef<string | null>(null);
   useEffect(() => {
+    if (!storeKey || !projects || loaded.current === storeKey) return;
     /* eslint-disable react-hooks/set-state-in-effect -- reading localStorage after mount */
-    const saved = load<Chat[]>(STORE, []);
+    const byName = new Map(projects.map((p) => [p.name, p.id]));
+    let saved = load<Chat[] | null>(storeKey, null);
+    if (saved === null) {
+      saved = load<Chat[]>(STORE, [])
+        .map((c) => ({ ...c, projectId: c.projectId ?? byName.get(c.model.split("/")[0]) }))
+        .filter((c) => c.projectId && projects.some((p) => p.id === c.projectId));
+      localStorage.setItem(storeKey, JSON.stringify(saved));
+    }
     setChats(saved);
     setSettings((s) => ({ ...s, ...load(SETTINGS, {}) }));
     setModel(load<string>(LAST_MODEL, ""));
-    if (saved[0]) setActiveId(saved[0].id);
+    loaded.current = storeKey;
     /* eslint-enable react-hooks/set-state-in-effect */
-  }, []);
-  const loaded = useRef(false);
+  }, [storeKey, projects]);
   useEffect(() => {
-    if (!loaded.current) { loaded.current = true; return; }  // the first pass runs before the saved chats are read
-    localStorage.setItem(STORE, JSON.stringify(chats.slice(0, 200)));
+    if (!storeKey || loaded.current !== storeKey) return;  // not before this person's chats are read
+    localStorage.setItem(storeKey, JSON.stringify(chats.slice(0, 300)));
     localStorage.setItem(SETTINGS, JSON.stringify(settings));
-  }, [chats, settings]);
+  }, [chats, settings, storeKey]);
 
-  const active = chats.find((c) => c.id === activeId) ?? null;
+  const shown = chats.filter((c) => c.projectId === pid);
+  // a chat from another project never stays open: start fresh when you switch projects
+  const active = shown.find((c) => c.id === activeId) ?? null;
   const firstReady = models.find((m) => m.status === "ready")?.id ?? models[0]?.id ?? "";
   const chosen = active?.model && models.some((m) => m.id === active.model) ? active.model
     : model && models.some((m) => m.id === model) ? model : firstReady;
@@ -293,7 +312,7 @@ export default function ChatView() {
     const history: Msg[] = [...messages.filter((m) => !m.error), { role: "user", content: t }];
     if (!id) {
       id = newId();
-      const chat: Chat = { id, title: t.slice(0, 60), model: chosen, messages: history, updated: Date.now() };
+      const chat: Chat = { id, title: t.slice(0, 60), model: chosen, messages: history, updated: Date.now(), projectId: pid ?? undefined };
       setChats((cs) => [chat, ...cs]);
       setActiveId(id);
     } else {
@@ -320,8 +339,9 @@ export default function ChatView() {
             <span className="text-lg leading-none">+</span> New chat
           </button>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {chats.length === 0 && <p className="px-2 text-xs text-zinc-500">Your chats are kept in this browser.</p>}
-            {chats.map((c) => (
+            {project && <div className="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">Chats in {project.name}</div>}
+            {shown.length === 0 && <p className="px-2 text-xs text-zinc-500">No chats in this project yet. They&apos;re kept in this browser, per project.</p>}
+            {shown.map((c) => (
               <div key={c.id} className={`group flex items-center rounded-lg ${c.id === activeId ? "bg-zinc-200/70 dark:bg-zinc-800" : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60"}`}>
                 {renaming === c.id ? (
                   <input autoFocus defaultValue={c.title} className="m-1 w-full rounded border border-zinc-300 bg-white px-2 py-1 text-sm dark:bg-zinc-900"
@@ -389,7 +409,9 @@ export default function ChatView() {
               <h1 className="mt-4 font-serif text-[32px] leading-tight">What can I help with?</h1>
               <p className="mt-2 text-sm text-zinc-500">
                 {chosenInfo ? <>Chatting with <b>{chosenInfo.name}</b>{chosenInfo.fine_tuned ? `, fine-tuned from ${chosenInfo.base_model}` : ""}.</>
-                  : models.length ? "Pick a model above." : <>Deploy a model first: <Link href="/projects" className="text-ember-500 hover:underline">your projects</Link>.</>}
+                  : models.length ? "Pick a model above."
+                  : <>{project ? <><b>{project.name}</b> has no deployed models yet. </> : null}Deploy one on the{" "}
+                    <Link href={pid ? `/projects/${pid}/models` : "/projects"} className="text-ember-500 hover:underline">Models page</Link>, or switch project at the top.</>}
               </p>
               <div className="mt-8 grid w-full gap-2 sm:grid-cols-2">
                 {SUGGESTIONS.map((s) => (
@@ -438,7 +460,7 @@ export default function ChatView() {
             )}
           </form>
           <p className="mt-2 text-center text-xs text-zinc-400">
-            Replies come from your own model and can be wrong. Chats are saved in this browser; each reply uses credit per token.
+            Replies come from your own model and can be wrong. Chats are saved in this browser, per project; each reply uses credit per token.
           </p>
         </div>
       </section>
