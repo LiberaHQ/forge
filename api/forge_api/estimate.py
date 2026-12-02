@@ -89,6 +89,8 @@ def hourly(db: Session, spec: dict) -> float:
 
 def estimate(db: Session, project_id: uuid.UUID, kind: RunKind, spec: dict) -> dict | None:
     """None when the kind isn't estimated or the dataset size is unknown."""
+    if kind in WHOLE_RUN:
+        return whole_run(db, kind, spec)
     if kind not in ESTIMATED or not spec.get("model"):
         return None
     steps = run_steps(db, project_id, kind, spec)
@@ -109,4 +111,29 @@ def estimate(db: Session, project_id: uuid.UUID, kind: RunKind, spec: dict) -> d
         "basis": f"median of your last {based_on} {kind.value} runs of {spec['model']}"
         if based_on
         else f"rough guess for a {model_billions(spec['model']):g}B model (no finished runs to learn from yet)",
+    }
+
+
+# GPU jobs without steps: estimated from how long the same kind of job took before
+WHOLE_RUN = {RunKind.eval: 600.0, RunKind.promote: 240.0}
+
+
+def whole_run(db: Session, kind: RunKind, spec: dict) -> dict:
+    from .queue import typical_seconds
+
+    known = typical_seconds(db).get(kind)
+    secs = known or WHOLE_RUN[kind]
+    price = hourly(db, spec)
+    gpu = secs / 3600 * price
+    return {
+        "steps": None,
+        "seconds": round(secs),
+        "seconds_per_step": None,
+        "hourly_usd": price,
+        "gpu_usd": round(gpu, 4),
+        "credit_usd": round(gpu * get_settings().credit_markup, 2),
+        "based_on_runs": 1 if known else 0,
+        "basis": f"typical length of your recent {kind.value} runs"
+        if known
+        else f"rough guess for a {kind.value} run (none finished yet to learn from)",
     }

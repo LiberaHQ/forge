@@ -326,3 +326,31 @@ def test_new_model_in_one_workspace_leaves_others_serving(client, make_user):
         s.commit()
     assert client.get("/v1/serving", headers=a).json()["state"] == "serving"
     assert client.get("/v1/serving", headers=b).json()["state"] == "serving"
+
+
+def test_activity_lists_whats_in_progress_and_just_finished(client, make_user):
+    from forge_api.models import Run, RunKind, RunStatus
+
+    a, b = make_user("a@x.com", org="team-a"), make_user("b@y.com", org="team-b")
+    pa, pb = _project(client, a, "pa"), _project(client, b, "pb")
+    with db.SessionLocal() as s:
+        s.add(Run(project_id=pa, kind=RunKind.sft, spec={"model": "Qwen/Qwen3-0.6B"}, status=RunStatus.running))
+        s.add(
+            Run(
+                project_id=pa,
+                kind=RunKind.eval,
+                spec={"model": "m"},
+                status=RunStatus.failed,
+                finished_at=datetime.now(UTC),
+                error="CUDA out of memory",
+            )
+        )
+        s.add(Run(project_id=pb, kind=RunKind.sft, spec={"model": "m"}, status=RunStatus.queued))
+        s.commit()
+    out = client.get("/v1/activity", headers=a).json()
+    assert out["active"] == 1
+    kinds = [(i["type"], i["status"], i["active"]) for i in out["items"]]
+    assert kinds == [("run", "running", True), ("run", "failed", False)]  # B's run isn't visible
+    assert out["items"][0]["href"].startswith("/runs/") and out["items"][1]["error"] == "CUDA out of memory"
+    est = client.post(f"/v1/projects/{pa}/runs/estimate", json={"kind": "eval", "spec": {"model": "m"}}, headers=a)
+    assert est.json()["estimate"]["seconds"] > 0

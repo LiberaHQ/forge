@@ -1,10 +1,10 @@
 import { Suspense } from "react";
-import { ProjectHome } from "@/components/console/pages";
+import { ProjectOverview } from "@/components/console/guide";
 
 export default function Page() {
   return (
     <Suspense fallback={null}>
-      <ProjectHome />
+      <ProjectOverview />
     </Suspense>
   );
 }

@@ -38,10 +38,7 @@ export function Button({
 export const inputCls =
   "w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 outline-none focus:border-ember-500 focus:ring-2 focus:ring-ember-100 dark:border-[#34373f] dark:bg-[#22242a] dark:text-[#eceef2] dark:focus:ring-ember-500/20 dark:focus:border-ember-500";
 
-export function ErrorNote({ error }: { error: string | null }) {
-  if (!error) return null;
-  return <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">{error}</p>;
-}
+export { ErrorNote } from "./ErrorNote";
 
 const STATUS: Record<string, string> = {
   queued: "bg-zinc-100 text-zinc-700 dark:bg-[#26282e] dark:text-[#c9cdd6]",
@@ -59,8 +56,28 @@ export function Badge({ status }: { status: RunStatus | string }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS[status] ?? STATUS.queued}`}>{status}</span>;
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="py-6 text-center text-sm text-zinc-500">{children}</p>;
+/** An empty list. With a title it explains what goes here and offers the next step (an action link or button). */
+export function Empty({ children, title, action }: { children?: ReactNode; title?: string; action?: ReactNode }) {
+  if (!title && !action) return <p className="py-6 text-center text-sm text-zinc-500">{children}</p>;
+  return (
+    <div className="flex flex-col items-center px-4 py-8 text-center">
+      {title && <div className="text-[15px] font-semibold text-zinc-800 dark:text-zinc-100">{title}</div>}
+      {children && <p className="mt-1 max-w-lg text-sm text-zinc-500">{children}</p>}
+      {action && <div className="mt-4 flex flex-wrap items-center justify-center gap-3">{action}</div>}
+    </div>
+  );
+}
+
+/** A link styled as the primary button, for "next step" actions. */
+export function ActionLink({ href, children, variant = "primary", external }: {
+  href: string; children: ReactNode; variant?: "primary" | "ghost"; external?: boolean;
+}) {
+  const cls = variant === "primary"
+    ? "bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-ember-500 dark:hover:bg-ember-500/85"
+    : "border border-zinc-300 text-zinc-800 hover:bg-zinc-100 dark:border-[#34373f] dark:text-zinc-100 dark:hover:bg-[#2a2d35]";
+  return external
+    ? <a href={href} target="_blank" rel="noreferrer" className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition ${cls}`}>{children}</a>
+    : <Link href={href} className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition ${cls}`}>{children}</Link>;
 }
 
 export function Crumbs({ items }: { items: { href?: string; label: string }[] }) {

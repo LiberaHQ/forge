@@ -11,6 +11,7 @@ from .db import get_db
 from .models import User
 from .routers import (
     access,
+    activity,
     auth,
     conversations,
     credits,
@@ -61,6 +62,7 @@ app.include_router(harnesses.router)
 app.include_router(scim.router)
 app.include_router(access.router)
 app.include_router(credits.router)
+app.include_router(activity.router)
 
 
 @app.get("/health")

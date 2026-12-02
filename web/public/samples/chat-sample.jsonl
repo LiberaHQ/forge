@@ -1,0 +1,4 @@
+{"messages": [{"role": "user", "content": "What's your refund window?"}, {"role": "assistant", "content": "You can ask for a refund within 30 days of purchase. Reply with your order number and I'll start it."}]}
+{"messages": [{"role": "user", "content": "Can I change my delivery address?"}, {"role": "assistant", "content": "Yes, as long as the order hasn't shipped. Send me the new address and the order number."}]}
+{"messages": [{"role": "system", "content": "You are a concise support assistant."}, {"role": "user", "content": "Do you ship to Nepal?"}, {"role": "assistant", "content": "Yes. Delivery to Nepal takes 7 to 12 business days."}]}
+{"prompt": "Summarise: The meeting moved from Monday to Wednesday at 3 PM.", "completion": "The meeting is now on Wednesday at 3 PM."}

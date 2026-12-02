@@ -8,35 +8,39 @@ import { rememberProject, setLocal, useLastProject, useLocal } from "@/lib/proje
 import { useApi } from "@/lib/hooks";
 import { Icons } from "./icons";
 import { LogoMark } from "@/components/Logo";
+import { ActivityTray, Toasts } from "./activity";
+import { GettingStarted } from "./guide";
+import { CommandPalette, type PaletteEntry } from "./palette";
 
-type NavItem = { label: string; href: (pid: string) => string; icon: keyof typeof Icons; match: RegExp; external?: boolean };
+type NavItem = { label: string; docs: string; href: (pid: string) => string; icon: keyof typeof Icons; match: RegExp; external?: boolean };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "", items: [  // no heading: Chat sits on top, above the sections
-    { label: "Chat", href: () => "/chat", icon: "chat", match: /^\/chat/ },
+    { label: "Chat", docs: "gateway", href: () => "/chat", icon: "chat", match: /^\/chat/ },
   ] },
   { group: "Runs", items: [
-    { label: "Training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },
-    { label: "Evals", href: (p) => `/projects/${p}/evals`, icon: "evals", match: /\/evals$/ },
-    { label: "Workflows", href: (p) => `/projects/${p}/workflows`, icon: "routers", match: /\/workflows$/ },
+    { label: "Training", docs: "training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },
+    { label: "Evals", docs: "evals", href: (p) => `/projects/${p}/evals`, icon: "evals", match: /\/evals$/ },
+    { label: "Workflows", docs: "workflows", href: (p) => `/projects/${p}/workflows`, icon: "routers", match: /\/workflows$/ },
   ] },
   { group: "Project", items: [
-    { label: "Datasets", href: (p) => `/projects/${p}/datasets`, icon: "datasets", match: /\/datasets$/ },
-    { label: "Models", href: (p) => `/projects/${p}/models`, icon: "models", match: /\/models$/ },
-    { label: "Code", href: (p) => `/projects/${p}/code`, icon: "compare", match: /\/code$/ },
-    { label: "Collections", href: (p) => `/projects/${p}/collections`, icon: "folder", match: /\/collections$/ },
-    { label: "Secrets", href: (p) => `/projects/${p}/secrets`, icon: "secrets", match: /\/secrets$/ },
+    { label: "Overview", docs: "quickstart", href: (p) => `/projects/${p}`, icon: "folder", match: /^\/projects\/[0-9a-f-]{36}$/ },
+    { label: "Datasets", docs: "datasets", href: (p) => `/projects/${p}/datasets`, icon: "datasets", match: /\/datasets$/ },
+    { label: "Models", docs: "checkpoints", href: (p) => `/projects/${p}/models`, icon: "models", match: /\/models$/ },
+    { label: "Code", docs: "projects", href: (p) => `/projects/${p}/code`, icon: "compare", match: /\/code$/ },
+    { label: "Collections", docs: "projects", href: (p) => `/projects/${p}/collections`, icon: "folder", match: /\/collections$/ },
+    { label: "Secrets", docs: "projects", href: (p) => `/projects/${p}/secrets`, icon: "secrets", match: /\/secrets$/ },
   ] },
   { group: "Deployments", items: [
-    { label: "Inference", href: (p) => `/projects/${p}/inference`, icon: "inference", match: /\/inference$/ },
-    { label: "Routers", href: (p) => `/projects/${p}/routers`, icon: "routers", match: /\/routers$/ },
-    { label: "Conversations", href: (p) => `/projects/${p}/conversations`, icon: "chat", match: /\/conversations$/ },
+    { label: "Inference", docs: "deployments", href: (p) => `/projects/${p}/inference`, icon: "inference", match: /\/inference$/ },
+    { label: "Routers", docs: "routers", href: (p) => `/projects/${p}/routers`, icon: "routers", match: /\/routers$/ },
+    { label: "Conversations", docs: "online-evals", href: (p) => `/projects/${p}/conversations`, icon: "chat", match: /\/conversations$/ },
   ] },
   { group: "Analysis", items: [
-    { label: "Playground", href: () => "/playground", icon: "chat", match: /^\/playground/ },
-    { label: "Compare", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
-    { label: "Credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
-    { label: "Usage & billing", href: () => "/billing", icon: "building", match: /^\/billing/ },
-    { label: "Organization", href: () => "/org", icon: "secrets", match: /^\/org$/ },
+    { label: "Playground", docs: "gateway", href: () => "/playground", icon: "chat", match: /^\/playground/ },
+    { label: "Compare", docs: "evals", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
+    { label: "Credits", docs: "credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
+    { label: "Usage & billing", docs: "billing", href: () => "/billing", icon: "building", match: /^\/billing/ },
+    { label: "Organization", docs: "teams", href: () => "/org", icon: "secrets", match: /^\/org$/ },
   ] },
 ];
 
@@ -65,6 +69,19 @@ export default function Shell({ children }: { children: ReactNode }) {
   useEffect(() => { if (fromPath) rememberProject(fromPath); }, [fromPath]);
   const pid = fromPath ?? (projects.some((p) => p.id === remembered) ? remembered : projects[0]?.id) ?? null;
   const project = projects.find((p) => p.id === pid);
+
+  const section = NAV.flatMap((g) => g.items).find((it) => it.match.test(pathname));
+  const runId = pathname.match(/^\/runs\/([0-9a-f-]{36})/)?.[1];
+  const docsSlug = section?.docs ?? (pathname === "/projects" ? "projects" : "introduction");
+  const onProjectPage = Boolean(fromPath) && !/^\/projects\/[0-9a-f-]{36}$/.test(pathname);
+  const paletteEntries: PaletteEntry[] = [
+    ...NAV.flatMap((g) => g.items)
+      .filter((it) => pid || !it.href("x").includes("/projects/"))
+      .map((it) => ({ label: it.label, hint: g(it), href: it.href(pid ?? ""), group: "Pages" })),
+    { label: "All projects", hint: "create or switch projects", href: "/projects", group: "Pages" },
+    ...NAV.flatMap((g) => g.items).map((it) => ({ label: `${it.label} docs`, hint: `/docs/${it.docs}`, href: `/docs/${it.docs}`, group: "Docs" })),
+  ];
+  function g(it: NavItem) { return NAV.find((x) => x.items.includes(it))?.group || "Chat"; }
 
   if (isLogin) return <main className="forge-shell flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16 text-zinc-900">{children}</main>;
   // Nothing of the console (or its pages' requests) until the key is checked: signed-out visitors go
@@ -129,8 +146,24 @@ export default function Shell({ children }: { children: ReactNode }) {
           <span className="text-[15px] font-semibold">{me?.org_name ?? "…"}</span>
           <span className="text-zinc-300">/</span>
           <ProjectSwitcher projects={projects} current={project} />
-          {project && <span className="hidden font-mono text-[13px] text-zinc-400 sm:inline">prj_{project.id.replace(/-/g, "").slice(0, 12)}</span>}
+          {(section || runId) && <>
+            <span className="text-zinc-300">/</span>
+            {runId ? <>
+              {project && <Link href={`/projects/${project.id}/training`} className="hidden text-[15px] text-zinc-600 hover:text-zinc-900 md:inline">Runs</Link>}
+              <span className="hidden text-zinc-300 md:inline">/</span>
+              <span className="font-mono text-[14px] text-zinc-900 dark:text-zinc-100">run {runId.slice(0, 8)}</span>
+            </> : <span className="text-[15px] text-zinc-900 dark:text-zinc-100">{section!.label}</span>}
+          </>}
+          {project && <span className="hidden font-mono text-[13px] text-zinc-400 xl:inline">prj_{project.id.replace(/-/g, "").slice(0, 12)}</span>}
           <div className="ml-auto flex items-center gap-2">
+            <button onClick={() => window.dispatchEvent(new Event("ancore-palette"))} title="Search pages, projects, runs and models (Cmd+K)"
+              className="hidden h-9 items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-500 hover:bg-zinc-50 md:flex dark:border-[#34373f] dark:bg-[#22242a]">
+              <span>Search</span><kbd className="rounded border border-zinc-200 px-1.5 font-mono text-[11px] dark:border-[#34373f]">⌘K</kbd>
+            </button>
+            <ActivityTray />
+            <a href={`/docs/${docsSlug}`} target="_blank" rel="noreferrer" title={`Help: how ${section?.label ?? "this page"} works`}
+              aria-label="Help for this page"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-[15px] font-semibold text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 dark:border-[#34373f] dark:bg-[#22242a]">?</a>
             <ThemeToggle />
             {me && <Avatar me={me} onLogout={async () => {
               await api("/v1/auth/logout", { method: "POST" }).catch(() => undefined);  // ends a Google session
@@ -150,9 +183,12 @@ export default function Shell({ children }: { children: ReactNode }) {
             </div>
           )}
           {pathname !== "/credits" && pathname !== "/chat" && <CreditBanner />}
+          {onProjectPage && pid && <GettingStarted pid={pid} compact />}
           {children}
         </main>
       </div>
+      <CommandPalette pages={paletteEntries} projects={projects} pid={pid} />
+      <Toasts />
     </div>
   );
 }
@@ -182,7 +218,7 @@ function ProjectSwitcher({ projects, current }: { projects: Project[]; current?:
       {open && (
         <div className="absolute left-0 top-11 z-20 w-64 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-lg">
           {projects.map((p) => (
-            <Link key={p.id} href={`/projects/${p.id}/training`} onClick={() => setOpen(false)}
+            <Link key={p.id} href={`/projects/${p.id}`} onClick={() => setOpen(false)}
               className={`flex items-center gap-2 px-3 py-2 text-sm hover:bg-zinc-50 ${p.id === current?.id ? "font-medium text-ember-500" : ""}`}>
               <Icons.folder width={15} height={15} className="text-zinc-400" />{p.name}
             </Link>

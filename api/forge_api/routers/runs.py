@@ -31,9 +31,11 @@ def too_expensive(db: Session, user: User, project_id: uuid.UUID, kind: RunKind,
         return None
     have = credits.balance(db, user.id) / 100
     if est["credit_usd"] * get_settings().credit_block_factor > have:
+        size = f"{est['steps']} steps, " if est.get("steps") else ""
+        smaller = " or make the run smaller (max_steps)" if est.get("steps") else ""
         return (
-            f"this run is estimated at ${est['credit_usd']:.2f} of credit ({est['steps']} steps, about "
-            f"{est['seconds'] // 60} min) and you have ${have:.2f}; add credit or make the run smaller (max_steps)"
+            f"this run is estimated at ${est['credit_usd']:.2f} of credit ({size}about "
+            f"{max(1, est['seconds'] // 60)} min) and you have ${have:.2f}; add credit{smaller}"
         )
     return None
 

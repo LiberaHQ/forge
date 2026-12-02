@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
+import { ActionLink, Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
 import { api, del, getCreds, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { DropZone } from "@/components/DropZone";
@@ -79,7 +79,13 @@ export function WorkflowsPage() {
         <ErrorNote error={error} />
         <Card title="Workflows">
           {!data ? <Empty>Loading…</Empty> : data.length === 0 ? (
-            <Empty>No workflows yet. Start one here, or from the CLI: ancore workflow run workflow.yaml</Empty>
+            <Empty title="No workflows yet" action={<>
+              <Button onClick={() => setShowNew(true)}>New workflow</Button>
+              <ActionLink variant="ghost" href="/docs/workflows" external>How workflows work</ActionLink>
+            </>}>
+              A workflow chains steps for you: train, evaluate, and deploy only if the score is good enough. Pick a
+              template to start, or run <code>ancore workflow run workflow.yaml</code> from the CLI.
+            </Empty>
           ) : (
             <div className="divide-y divide-zinc-100">
               {data.map((w) => (
@@ -242,6 +248,11 @@ function NewWorkflow({ pid, onDone }: { pid: string; onDone: () => void }) {
         {versions && versions.length === 0 && <span className="text-amber-700"> Push code on the Code page before using eval or GRPO steps.</span>}
         {" "}<Link href="/docs/workflows" className="text-ember-500 hover:underline">All step types</Link>
       </p>
+      <p className="mb-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700 dark:border-[#2c2e35] dark:bg-[#1c1d22] dark:text-zinc-300">
+        Cost: each step that uses the GPU (training, eval, promotion) is charged like the same run started by hand, for
+        the real time it takes. Make sure your credit covers the whole chain; a step that can&apos;t be paid for stops
+        the workflow there. <Link href="/credits" className="text-ember-500 hover:underline">Check your credit</Link>
+      </p>
       <textarea value={value} onChange={(e) => { setText(e.target.value); setOk(null); }} rows={18} spellCheck={false} className={`${inputCls} font-mono text-xs`} />
       <div className="mt-3 flex items-center gap-2">
         <Button variant="ghost" onClick={() => call("/validate")}>Check</Button>
@@ -368,7 +379,10 @@ export function CodePage() {
       <ErrorNote error={error} />
       <div className="mb-6"><PushCode pid={pid} onDone={reload} /></div>
       <Card title="Versions">
-        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty>No versions yet. Upload a zip above, or run ancore project push in the folder with forge.yaml.</Empty> : (
+        {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty title="No code yet" action={<ActionLink variant="ghost" href="/docs/projects" external>What goes in a project</ActionLink>}>
+          Your code is the agent, environment and grader that evals and GRPO training run. Upload a zip of the folder
+          with forge.yaml above, or run <code>ancore project push</code> in it.
+        </Empty> : (
           <div className="divide-y divide-zinc-100">
             {data.map((v) => (
               <div key={v.version} className="py-3 text-sm">

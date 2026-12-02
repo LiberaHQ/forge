@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
+import { ActionLink, Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { DropZone } from "@/components/DropZone";
@@ -25,8 +25,38 @@ const EXAMPLE_SPEC = {
 };
 
 interface Estimate {
-  estimate: { steps: number; seconds: number; gpu_usd: number; credit_usd: number; basis: string } | null;
+  estimate: { steps: number | null; seconds: number; gpu_usd: number; credit_usd: number; basis: string } | null;
   charged: boolean; balance_usd: number; blocked: string | null;
+}
+
+/** "About 6 min of GPU = $0.01 of credit (you have $4.20)", before anything that uses the GPU starts. Says so plainly
+ * when the credit won't cover it. */
+export function CostLine({ projectId, kind, spec, what = "this" }: {
+  projectId: string; kind: Run["kind"]; spec: Record<string, unknown> | null; what?: string;
+}) {
+  const [est, setEst] = useState<Estimate | null>(null);
+  const key = JSON.stringify(spec);
+  useEffect(() => {
+    if (!spec) return;
+    const t = setTimeout(async () => {
+      try { setEst(await post<Estimate>(`/v1/projects/${projectId}/runs/estimate`, { kind, spec })); } catch { setEst(null); }
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, kind, key]);
+  if (!spec || !est?.estimate) return null;
+  const e = est.estimate;
+  const mins = Math.max(1, Math.round(e.seconds / 60));
+  return (
+    <div className={`rounded-lg border px-3 py-2 text-sm ${est.blocked ? "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200" : "border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-[#2c2e35] dark:bg-[#1c1d22] dark:text-zinc-300"}`}>
+      Before you start: {what} takes about <b>{mins} min</b> of GPU
+      {e.steps ? <> ({e.steps} steps)</> : null}
+      {est.charged ? <> and costs about <b>${e.credit_usd.toFixed(2)}</b> of credit. You have ${est.balance_usd.toFixed(2)}.</>
+        : e.gpu_usd > 0 ? <> (about ${e.gpu_usd.toFixed(3)} of GPU time).</> : "."}
+      <div className="text-xs text-zinc-500">Estimate: {e.basis}. You&apos;re charged for the real time used.</div>
+      {est.blocked && <div className="mt-1 font-medium">Not enough credit: <Link href="/credits" className="underline">add credit</Link> first.</div>}
+    </div>
+  );
 }
 
 export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Run["kind"][]; title: string }) {
@@ -86,7 +116,29 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
           {isEval && <Link href={`/compare?project=${projectId}`} className="hover:underline">Compare evals</Link>}
           {(canTrain || isEval) && <Button variant="ghost" onClick={() => setShowNew((v) => !v)}>{showNew ? "Close" : isEval ? "New eval" : "New run"}</Button>}
         </div>}>
-        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? <Empty>{isEval ? "No evals yet. Start one with New eval." : canTrain ? "No training runs yet." : "No pipeline runs yet. Start one with ancore pipelines run."}</Empty> : (
+        {runs === null ? <Empty>Loading…</Empty> : runs.length === 0 ? (isEval ? (
+          <Empty title="No evals yet" action={<>
+            <Button onClick={() => setShowNew(true)}>New eval</Button>
+            <ActionLink variant="ghost" href={`/projects/${projectId}/code`}>Upload your code</ActionLink>
+            <ActionLink variant="ghost" href="/docs/evals" external>How evals work</ActionLink>
+          </>}>
+            An eval scores a model on your own tasks, so you know whether training helped. It runs your project&apos;s
+            code (agent, environment and grader), so upload that first if you haven&apos;t.
+          </Empty>
+        ) : canTrain ? (
+          <Empty title="No training runs yet" action={<>
+            <Button onClick={() => setShowNew(true)}>New run</Button>
+            <ActionLink variant="ghost" href={`/projects/${projectId}/datasets`}>Upload a dataset</ActionLink>
+            <ActionLink variant="ghost" href="/docs/training" external>How training works</ActionLink>
+          </>}>
+            Training teaches a base model from your examples. Upload a dataset, then start a run: you&apos;ll see how
+            long it takes and what it costs before it starts.
+          </Empty>
+        ) : (
+          <Empty title="No pipeline runs yet" action={<ActionLink variant="ghost" href="/docs/pipelines" external>How pipelines work</ActionLink>}>
+            Pipelines build datasets with your own code. Start one from the CLI with <code>ancore pipelines run</code>.
+          </Empty>
+        )) : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
               <tr><th className="pb-2">Run</th><th>Kind</th><th>Model</th><th>Status</th>{isEval && <th>Score</th>}<th>Duration</th><th>Created</th><th /></tr>
@@ -203,7 +255,15 @@ export function Datasets({ projectId }: { projectId: string }) {
     <div className="space-y-6">
       <ErrorNote error={error} />
       <Card title="Datasets">
-        {datasets === null ? <Empty>Loading…</Empty> : datasets.length === 0 ? <Empty>No datasets yet.</Empty> : (
+        {datasets === null ? <Empty>Loading…</Empty> : datasets.length === 0 ? (
+          <Empty title="No datasets yet" action={<>
+            <ActionLink href="#upload">Upload a dataset</ActionLink>
+            <a href="/samples/chat-sample.jsonl" download className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-[#34373f] dark:hover:bg-[#2a2d35]">Download a sample file</a>
+          </>}>
+            A dataset is the examples your model learns from (or is tested on): a .jsonl file with one chat per line.
+            Download the sample to see the format.
+          </Empty>
+        ) : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
               <tr><th className="pb-2">Name</th><th>Kind</th><th>Status</th><th>Rows</th><th>Created</th><th /></tr>
@@ -215,7 +275,7 @@ export function Datasets({ projectId }: { projectId: string }) {
                   <td>{d.kind}</td>
                   <td>
                     <Badge status={d.status} />
-                    {d.error && <div className="mt-1 max-w-xs text-xs text-red-600">{d.error}</div>}
+                    {d.error && <div className="mt-2 max-w-md"><ErrorNote error={d.error} pid={projectId} /></div>}
                   </td>
                   <td>{d.row_count?.toLocaleString() ?? "—"}</td>
                   <td className="text-zinc-500">{ago(d.created_at)}</td>
@@ -244,6 +304,7 @@ export function Datasets({ projectId }: { projectId: string }) {
           </div>
         )}
       </Card>
+      <div id="upload" className="scroll-mt-24" />
       <Card title="Upload a dataset">
         <form onSubmit={upload} className="space-y-3">
           <p className="text-sm text-zinc-500">
@@ -294,7 +355,12 @@ export function Secrets({ projectId }: { projectId: string }) {
         <p className="mb-3 text-sm text-zinc-500">
           Stored encrypted. Values are never shown again, only names. Runs get the secrets they need as environment variables.
         </p>
-        {secrets === null ? <Empty>Loading…</Empty> : secrets.length === 0 ? <Empty>No secrets yet.</Empty> : (
+        {secrets === null ? <Empty>Loading…</Empty> : secrets.length === 0 ? (
+          <Empty title="No secrets yet">
+            Secrets hold API keys your code needs while it runs, such as a judge model&apos;s key. They&apos;re encrypted
+            and never shown again. Add one below; most projects don&apos;t need any.
+          </Empty>
+        ) : (
           <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {secrets.map((s) => (
               <li key={s.key} className="flex items-center justify-between py-2 text-sm">
@@ -387,7 +453,13 @@ export function Deployments({ projectId }: { projectId: string }) {
       <ErrorNote error={error} />
       {deps === null ? <Empty>Loading…</Empty> : deps.length === 0 ? (
         <Card title="Deployments">
-          <Empty>No deployments yet. Promote a run&apos;s final checkpoint on its run page, then deploy it.</Empty>
+          <Empty title="No deployments yet" action={<>
+            <ActionLink href={`/projects/${projectId}/models`}>Deploy a trained model</ActionLink>
+            <ActionLink variant="ghost" href={`/projects/${projectId}/training`}>Train one first</ActionLink>
+          </>}>
+            A deployment puts a model behind the API so your apps and Chat can use it. Promote a finished run&apos;s
+            checkpoint on the Models page and deploy it, or deploy a base model above to try serving right away.
+          </Empty>
         </Card>
       ) : deps.map((d) => (
         <Card key={d.id} title={<span className="font-mono normal-case text-zinc-900 dark:text-zinc-100">{d.model}</span>}
@@ -395,7 +467,7 @@ export function Deployments({ projectId }: { projectId: string }) {
             {d.status === "ready" && <Link href={`/playground?model=${encodeURIComponent(d.model)}`} className="text-sm font-medium hover:underline">Try it</Link>}
             <Button variant="danger" onClick={async () => { if (confirm(`Take ${d.model} down?`)) { await del(`/v1/deployments/${d.id}`); reload(); } }}>
               Delete</Button></div>}>
-          {d.error && <ErrorNote error={d.error} />}
+          {d.error && <ErrorNote error={d.error} pid={projectId} />}
           <p className="mb-3 text-sm text-zinc-500">
             {d.checkpoint_id ? <>Checkpoint <span className="font-mono">{d.checkpoint_id.slice(0, 8)}</span> on {d.base_model}</>
               : <>Base model <span className="font-mono">{d.base_model}</span></>} · created {ago(d.created_at)}
@@ -604,6 +676,7 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
             </div>
           </div>
         )}
+        <CostLine projectId={projectId} kind="eval" spec={{ model: f.model, dataset: ds }} what="this eval" />
         <ErrorNote error={err} />
         <Button type="submit" disabled={busy || !ds || (f.target === "run" ? !run : !f.model.trim())}>{busy ? "Queuing…" : "Run eval"}</Button>
       </form>

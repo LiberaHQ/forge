@@ -77,7 +77,7 @@ export default function RunView() {
           )}
         </div>
       </div>
-      <ErrorNote error={cancelError ?? run.error} />
+      <ErrorNote error={cancelError ?? run.error} pid={run.project_id} />
 
       <RunTags run={run} onChange={reload} />
       {(TRAINING_KINDS as readonly string[]).includes(run.kind) && <TrainingView run={run} events={events} followUp={followUp} />}

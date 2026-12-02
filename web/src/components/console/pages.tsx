@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
+import { ActionLink, Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
 import { api, del, post, type Checkpoint, type Deployment, type Run } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
+import { Term } from "@/components/Term";
 import { DeployBaseModel, OrgSecrets } from "./more";
-import { Datasets, Deployments, Runs, Secrets } from "./ProjectSections";
+import { CostLine, Datasets, Deployments, Runs, Secrets } from "./ProjectSections";
 
 export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
   return (
@@ -36,7 +37,7 @@ export function TrainingPage() {
   const pid = usePid();
   return (
     <>
-      <PageHeader title="Training" sub="Fine-tuning runs (SFT, GRPO, distillation, OPSD and decision models). The worker picks queued runs up and trains them on your GPU." />
+      <PageHeader title="Training" sub={<>Fine-tuning runs (<Term t="SFT" />, <Term t="GRPO" />, <Term t="distillation" />, <Term t="OPSD" /> and decision models) on the GPU pool. Each run saves <Term t="checkpoint">checkpoints</Term> you can deploy.</>} />
       <Runs projectId={pid} kinds={["sft", "grpo", "distill", "opsd", "decision"]} title="Training runs" />
     </>
   );
@@ -46,7 +47,7 @@ export function EvalsPage() {
   const pid = usePid();
   return (
     <>
-      <PageHeader title="Evals" sub="Your agent, environment and grader, scored against a base model or a checkpoint." />
+      <PageHeader title="Evals" sub={<>Your <Term t="agent" />, <Term t="environment" /> and <Term t="grader" />, scored against a <Term t="base model" /> or a <Term t="checkpoint" />.</>} />
       <Runs projectId={pid} kinds={["eval", "grade", "judge"]} title="Eval runs" />
     </>
   );
@@ -56,7 +57,7 @@ export function DatasetsPage() {
   const pid = usePid();
   return (
     <>
-      <PageHeader title="Datasets" sub="Training and eval data, checked line by line on upload or written by your pipelines." />
+      <PageHeader title="Datasets" sub={<>Training and eval data as <Term t="JSONL" />, checked line by line on upload or written by your pipelines.</>} />
       <div className="space-y-6">
         <Datasets projectId={pid} />
         <Runs projectId={pid} kinds={["pipeline"]} title="Pipeline runs" />
@@ -77,7 +78,7 @@ export function SecretsPage() {
 export function InferencePage() {
   return (
     <>
-      <PageHeader title="Inference" sub="Promoted checkpoints and base models served behind the OpenAI- and Anthropic-compatible gateway." />
+      <PageHeader title="Inference" sub={<>Your <Term t="deployment">deployments</Term>, answered while <Term t="serving" /> is on, behind the OpenAI- and Anthropic-compatible <Term t="gateway" />.</>} />
       <div className="mb-6 space-y-6"><ServingCard /><DeployBaseModel /></div>
       <Deployments projectId={usePid()} />
     </>
@@ -251,10 +252,16 @@ export function ModelsPage() {
 
   return (
     <>
-      <PageHeader title="Models" sub="Finished checkpoints of your training runs. Promote one to make it deployable." />
+      <PageHeader title="Models" sub={<>Finished <Term t="checkpoint">checkpoints</Term> of your training runs. <Term t="promote">Promote</Term> one to make it deployable.</>} />
+      {trained.length > 0 && <div className="mb-4"><CostLine projectId={pid} kind="promote" spec={{}} what="promoting a checkpoint (a one-time test load)" /></div>}
       <ErrorNote error={msg} />
       <Card title="Checkpoints">
-        {runs === null ? <Empty>Loading…</Empty> : trained.length === 0 ? <Empty>No finished training runs yet.</Empty> : (
+        {runs === null ? <Empty>Loading…</Empty> : trained.length === 0 ? (
+          <Empty title="No trained models yet" action={<ActionLink href={`/projects/${pid}/training`}>Start a training run</ActionLink>}>
+            Every finished training run shows its checkpoints here. Promote one (a quick test load on the GPU), then
+            deploy it to use it in Chat and through the API.
+          </Empty>
+        ) : (
           <table className="w-full text-sm">
             <thead className="text-left text-xs uppercase text-zinc-500">
               <tr><th className="pb-2">Checkpoint</th><th>Run</th><th>Base</th><th>Metrics</th><th>Status</th><th /></tr>
@@ -298,13 +305,19 @@ export function RoutersPage() {
   const [editing, setEditing] = useState<RouterRow | "new" | null>(null);
   return (
     <>
-      <PageHeader title="Routers" sub="One stable model name over several deployments: weighted splits, shadow traffic and rate limits."
+      <PageHeader title="Routers" sub={<>One stable model name over several <Term t="deployment">deployments</Term>: weighted splits, shadow traffic and rate limits.</>}
         actions={<Button onClick={() => setEditing("new")}>New router</Button>} />
       <ErrorNote error={error} />
       {editing && <RouterForm pid={pid} deps={deps ?? []} initial={editing === "new" ? null : editing}
         onDone={() => { setEditing(null); reload(); }} />}
       <div className="space-y-4">
-        {routers?.length === 0 && !editing && <Card><Empty>No routers yet.</Empty></Card>}
+        {routers?.length === 0 && !editing && <Card><Empty title="No routers yet" action={<>
+          <Button onClick={() => setEditing("new")}>New router</Button>
+          <ActionLink variant="ghost" href="/docs/routers" external>How routers work</ActionLink>
+        </>}>
+          A router gives your app one model name and splits traffic behind it, for example 90% to your current model
+          and 10% to a new one. You need at least one deployment first.
+        </Empty></Card>}
         {routers?.map((r) => (
           <Card key={r.id} title={<span className="font-mono">{r.model}</span>} actions={
             <div className="flex gap-3 text-sm">

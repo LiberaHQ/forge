@@ -30,13 +30,16 @@ export default function ProjectsPage() {
       <ErrorNote error={error} />
       <Card title="All projects">
         {projects === null ? <Empty>Loading…</Empty> : projects.length === 0 ? (
-          <Empty>No projects yet. Create one below.</Empty>
+          <Empty title="Create your first project">
+            A project keeps one model&apos;s datasets, training runs, evals and deployments together. Give it a name
+            below, for example support-bot.
+          </Empty>
         ) : (
           <ul className="divide-y divide-zinc-100">
             {projects.map((p) => (
               <li key={p.id}>
                 <div className="flex items-center justify-between py-3">
-                  <Link href={`/projects/${p.id}/training`} className="font-medium hover:text-ember-500">{p.name}</Link>
+                  <Link href={`/projects/${p.id}`} className="font-medium hover:text-ember-500">{p.name}</Link>
                   <span className="flex items-center gap-4 text-sm text-zinc-500">
                     <span className="font-mono text-xs text-zinc-400">prj_{p.id.replace(/-/g, "").slice(0, 12)}</span>
                     created {ago(p.created_at)}
