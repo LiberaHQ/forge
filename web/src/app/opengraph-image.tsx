@@ -22,7 +22,7 @@ export default function OpengraphImage() {
           <div style={{ fontSize: 96, fontWeight: 600, letterSpacing: -2 }}>Ancore</div>
         </div>
         <div style={{ marginTop: 48, fontSize: 48, lineHeight: 1.2, maxWidth: 960 }}>
-          Create, train, and deploy custom AI models.
+          Train, deploy & inference open models.
         </div>
         <div style={{ marginTop: 20, fontSize: 30, color: "#6b675d" }}>
           Datasets, fine-tuning, evals, inference and production on your own GPUs.

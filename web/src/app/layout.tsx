@@ -6,13 +6,13 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 const serif = Newsreader({ variable: "--font-serif", subsets: ["latin"], style: ["normal", "italic"] });
 
-const TITLE = "Ancore: create, train and deploy custom AI models";
+const TITLE = "Ancore | Train, Deploy & Inference Open Models";
 const DESCRIPTION =
-  "Fine-tune open models on your data, score them with your own evals, and serve them behind an OpenAI-compatible endpoint. Datasets, training, evaluation, inference and production in one place.";
+  "Train, deploy & inference open models on your own data, in your own secure environment. Built for individuals and enterprises, and improving with every run.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://ancore.si"),
-  title: { default: TITLE, template: "%s · Ancore" },
+  title: { default: TITLE, template: "%s | Ancore" },
   description: DESCRIPTION,
   applicationName: "Ancore",
   keywords: ["fine-tuning", "LoRA", "GRPO", "evals", "open models", "model training", "AI inference", "Qwen", "OpenAI-compatible"],
