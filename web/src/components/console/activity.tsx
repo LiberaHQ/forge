@@ -111,11 +111,11 @@ export function Toasts() {
       // items that disappeared: a deployment that finished loading, serving that came up
       for (const prev of before.items) {
         if (!prev.active || after.items.some((i) => i.id === prev.id)) continue;
-        if (prev.type === "deployment") out.push({ id: `${prev.id}:ready`, text: `${prev.title} is ready`, tone: "ok", href: prev.href, error: null });
-        if (prev.type === "serving") {
-          const up = after.serving === "serving";
-          out.push({ id: `serving:${after.serving}`, text: up ? "Serving is on: your models can answer" : "Serving is off", tone: "ok", href: prev.href, error: null });
-        }
+        // gone from the list only means "ready" while serving is on; when you stop or cancel serving, models
+        // leave the list too, and you did that yourself, so there's nothing to tell you
+        const up = after.serving === "serving";
+        if (prev.type === "deployment" && up) out.push({ id: `${prev.id}:ready`, text: `${prev.title} is ready`, tone: "ok", href: prev.href, error: null });
+        if (prev.type === "serving" && up) out.push({ id: "serving:on", text: "Serving is on: your models can answer", tone: "ok", href: prev.href, error: null });
         if (prev.type === "deposit") out.push({ id: `${prev.id}:done`, text: "Your deposit was confirmed", tone: "ok", href: "/credits", error: null });
       }
       if (out.length) setToasts((t) => [...t.filter((x) => !out.some((o) => o.id === x.id)), ...out].slice(-4));
