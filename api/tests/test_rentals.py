@@ -221,7 +221,9 @@ def test_a_gpu_that_never_comes_up_is_given_back_free(client, make_user, fake):
     assert fake.destroyed == [911]
 
 
-def test_renting_is_off_without_a_key(client, make_user):
+def test_renting_is_off_without_a_key(client, make_user, monkeypatch):
+    monkeypatch.setattr(get_settings(), "vast_api_key", "")
+    monkeypatch.setattr(vast, "_client", None)
     h = make_user("a@x.com")
     assert client.get("/v1/gpus/offers", headers=h).json()["enabled"] is False
     assert client.post("/v1/gpus/rent", json={"offer_id": 1}, headers=h).status_code == 503
