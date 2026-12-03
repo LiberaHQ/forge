@@ -63,7 +63,7 @@ export function GpusPage() {
   const { data: rentals, error: rErr, reload } = useApi<Rentals>("/v1/gpus/rentals", 5000);
   const { data: credits } = useApi<Credits>("/v1/credits", 30000);
   const current = rentals?.current ?? null;
-  const { data: offers, error: oErr, reload: reloadOffers } = useApi<Offers>(current ? null : "/v1/gpus/offers", 30000);
+  const { data: offers, error: oErr, reload: reloadOffers } = useApi<Offers>(rentals ? "/v1/gpus/offers" : null, 30000);
   const [pick, setPick] = useState<Offer | null>(null);
   const [info, setInfo] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +74,7 @@ export function GpusPage() {
 
   async function rent(o: Offer) {
     setBusy(true); setErr(null);
-    try { await post("/v1/gpus/rent", { offer_id: o.id, gpu: o.gpu, vram_gb: o.vram_gb, price_hourly_usd: o.price_hourly_usd }); setPick(null); await reload(); }
+    try { await post("/v1/gpus/rent", { offer_id: o.id, gpu: o.gpu, vram_gb: o.vram_gb, price_hourly_usd: o.price_hourly_usd, replace: !!switching }); setPick(null); await reload(); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); setPick(null); reloadOffers(); }
     finally { setBusy(false); }
   }
@@ -86,6 +86,8 @@ export function GpusPage() {
   }
 
   const pays = credits?.enabled && !credits.exempt;
+  // with a GPU already yours (not on its way out), renting another switches to it
+  const switching = current && current.status !== "stopping" ? current : null;
   const prepay = offers?.prepay_hours ?? 1;
   return (
     <>
@@ -95,8 +97,8 @@ export function GpusPage() {
         <ErrorNote error={err ?? rErr} />
         {current && <CurrentGpu r={current} busy={busy} confirm={confirmStop} setConfirm={setConfirmStop} stop={stop} />}
 
-        {!current && rentals && (
-          <Card title="Available GPUs" actions={<span className="text-xs text-zinc-500">prices include everything</span>}>
+        {rentals && (
+          <Card title={current ? "Other GPUs" : "Available GPUs"} actions={<span className="text-xs text-zinc-500">prices include everything</span>}>
             <ErrorNote error={oErr} />
             <p className="mb-4 text-sm text-zinc-500">
               Every GPU free right now, cheapest first. GPUs marked <b>bf16</b> (RTX 30 series and newer) train faster
@@ -130,7 +132,7 @@ export function GpusPage() {
                                 <td className="pr-4">{o.vram_gb} GB</td>
                                 <td className="pr-4 font-medium">{usd(o.price_hourly_usd)}</td>
                                 <td className="pr-4 text-zinc-500">{usd(o.price_hourly_usd * 24)}</td>
-                                <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}><Button variant="ghost" onClick={() => setPick(o)}>Rent</Button></td>
+                                <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}><Button variant="ghost" onClick={() => setPick(o)}>{switching ? "Switch" : "Rent"}</Button></td>
                               </tr>
                             ))}
                           </tbody>
@@ -143,7 +145,8 @@ export function GpusPage() {
             )}
             {pick && (
               <div ref={confirmRef} className="mt-4 rounded-xl border border-ember-500/40 bg-ember-50 px-4 py-3 text-sm dark:bg-ember-500/10">
-                <div className="font-semibold">Rent a {pick.gpu} ({pick.vram_gb} GB) for {usd(pick.price_hourly_usd)} an hour?</div>
+                <div className="font-semibold">{switching ? `Switch from your ${switching.gpu} to` : "Rent"} a {pick.gpu} ({pick.vram_gb} GB) for {usd(pick.price_hourly_usd)} an hour?</div>
+                {switching && <p className="mt-1 text-zinc-700 dark:text-zinc-300">Your {switching.gpu} is given back once the new one is rented, and its charging stops then{switching.busy ? "; the job running on it now is stopped" : ""}. Your models and checkpoints are kept.</p>}
                 <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-zinc-700 dark:text-zinc-300">
                   <li>It takes about 5 to 15 minutes to come up. You&apos;re charged only from when it&apos;s ready; if it doesn&apos;t come up within {offers?.start_timeout_min ?? 25} minutes it&apos;s given back for free.</li>
                   <li>Then it&apos;s charged per minute (about {usd(pick.price_hourly_usd * 24)} a day) until you stop it. It stops by itself if your credit runs out.</li>
@@ -151,7 +154,7 @@ export function GpusPage() {
                   <li>Your workspace&apos;s runs and serving move to it; the first job on it spends a few minutes installing the trainer.</li>
                 </ul>
                 <div className="mt-3 flex flex-wrap gap-3">
-                  <Button disabled={busy} onClick={() => rent(pick)}>{busy ? "Renting…" : `Rent for ${usd(pick.price_hourly_usd)}/hour`}</Button>
+                  <Button disabled={busy} onClick={() => rent(pick)}>{busy ? "Renting…" : `${switching ? "Switch" : "Rent"} for ${usd(pick.price_hourly_usd)}/hour`}</Button>
                   <Button variant="ghost" onClick={() => setPick(null)}>Cancel</Button>
                   {pays && credits!.balance_usd < pick.price_hourly_usd * prepay && <ActionLink href="/credits" variant="ghost">Add credit</ActionLink>}
                 </div>

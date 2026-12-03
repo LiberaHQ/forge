@@ -261,3 +261,17 @@ def test_renting_moves_on_when_the_machine_is_taken_meanwhile(client, make_user,
     r = client.post("/v1/gpus/rent", json={"offer_id": 12}, headers=h)
     assert r.status_code == 502 and "taken" in r.json()["detail"]  # no other RTX 2080 Ti: nothing rented
     assert fake.rented == []
+
+
+def test_switch_to_another_gpu(client, make_user, fake):
+    h = make_user("a@x.com")
+    _grant("a@x.com", 5)
+    first = client.post("/v1/gpus/rent", json={"offer_id": 12}, headers=h).json()
+    r = client.post("/v1/gpus/rent", json={"offer_id": 11, "replace": True}, headers=h)
+    assert r.status_code == 201, r.text
+    body = client.get("/v1/gpus/rentals", headers=h).json()
+    assert body["current"]["gpu"] == "RTX 3090"
+    old = next(x for x in body["past"] if x["id"] == first["id"])
+    assert old["status"] == "stopping" and "switched" in old["message"]
+    _tick()
+    assert fake.destroyed == [912]

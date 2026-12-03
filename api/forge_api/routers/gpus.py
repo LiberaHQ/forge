@@ -60,13 +60,14 @@ class RentIn(BaseModel):
     gpu: str | None = None
     vram_gb: float | None = None
     price_hourly_usd: float | None = None
+    replace: bool = False  # switch: give back the workspace's current GPU once this one is rented
 
 
 @router.post("/rent", status_code=201)
 def rent(body: RentIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     _member(user)
     try:
-        r = rentals.rent(db, user, body.offer_id, body.gpu, body.vram_gb, body.price_hourly_usd)
+        r = rentals.rent(db, user, body.offer_id, body.gpu, body.vram_gb, body.price_hourly_usd, body.replace)
     except rentals.RentalError as e:
         raise HTTPException(e.status, str(e)) from e
     return rentals.out(db, r)

@@ -110,6 +110,7 @@ def rent(
     gpu: str | None = None,
     vram_gb: float | None = None,
     price: float | None = None,
+    replace: bool = False,
 ) -> GpuRental:
     """Rent this offer for the user's workspace. Raises RentalError.
 
@@ -119,8 +120,13 @@ def rent(
     s = get_settings()
     if not vast.enabled():
         raise RentalError(503, "no GPUs are free right now; try again in a little while")
-    if (r := active(db, user.org_id)) is not None:
-        raise RentalError(409, f"your workspace already has a GPU ({r.gpu}, {r.status}); stop it first")
+    old = active(db, user.org_id)
+    if old is not None and old.status == "stopping":
+        old = None  # on its way out already
+    if old is not None and not replace:
+        raise RentalError(409, f"your workspace already has a GPU ({old.gpu}, {old.status}); switch or stop it first")
+    if old is not None and old.user_id != user.id and user.role not in ("owner", "admin"):
+        raise RentalError(403, "only the person who rented your workspace's GPU or an admin can switch it")
     free = offers_raw_all()
     exact = next((o for o in free if o["id"] == int(offer_id)), None)
     if exact is not None:
@@ -178,6 +184,8 @@ def rent(
         target_name=target,
     )
     db.add(row)
+    if old is not None:  # the new one is rented: give the old one back
+        stop(db, old, f"switched to a {row.gpu}")
     db.commit()
     return row
 
