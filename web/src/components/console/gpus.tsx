@@ -62,7 +62,7 @@ const usd = (x: number) => (x < 1 ? `$${x.toFixed(3)}` : `$${x.toFixed(2)}`);
 export function GpusPage() {
   const { data: rentals, error: rErr, reload } = useApi<Rentals>("/v1/gpus/rentals", 5000);
   const { data: credits } = useApi<Credits>("/v1/credits", 30000);
-  const { data: offers, error: oErr, reload: reloadOffers } = useApi<Offers>(rentals ? "/v1/gpus/offers" : null, 30000);
+  const { data: offers, error: oErr, reload: reloadOffers } = useApi<Offers>(rentals ? "/v1/gpus/offers" : null, 120000);
   const [pick, setPick] = useState<Offer | null>(null);
   const [info, setInfo] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);

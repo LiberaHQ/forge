@@ -85,6 +85,7 @@ def fake(monkeypatch):
         monkeypatch.setattr(s, k, v)
     f = FakeVast()
     monkeypatch.setattr(vast, "_client", f)
+    monkeypatch.setattr(rentals, "_offers_cache", None)
     return f
 
 

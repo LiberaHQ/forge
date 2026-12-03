@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import secrets
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -113,12 +114,32 @@ def catalog() -> list[dict]:
     return sorted(best.values(), key=lambda o: (o["price_hourly_usd"], -o["vram_gb"]))
 
 
-def offers_raw_all() -> list[dict]:
+# Vast limits how many offer rows a day an account may search, so everyone shares one search every few minutes
+# (renting tries the next machine of the same kind when one was taken meanwhile). When Vast refuses, the last list
+# found is shown.
+OFFERS_TTL = 300.0
+OFFERS_ROWS = 200
+_offers_cache: tuple[float, list[dict]] | None = None
+
+
+def offers_raw_all(fresh: bool = False) -> list[dict]:
+    global _offers_cache
+    now = time.monotonic()
+    if not fresh and _offers_cache is not None and now - _offers_cache[0] < OFFERS_TTL:
+        return _offers_cache[1]
     s = get_settings()
     markup = s.credit_markup if s.credits_enabled else 1.0
     regions = [r.strip() for r in s.vast_regions.split(",") if r.strip()] or None
-    raw = vast.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd, regions=regions, limit=400)
-    return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
+    try:
+        raw = vast.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd, regions=regions, limit=OFFERS_ROWS)
+    except vast.VastError:
+        if _offers_cache is not None:  # e.g. the daily search quota: keep showing the last list
+            _offers_cache = (now - OFFERS_TTL + 60, _offers_cache[1])  # try again in a minute
+            return _offers_cache[1]
+        raise
+    items = [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
+    _offers_cache = (now, items)
+    return items
 
 
 def rent(
