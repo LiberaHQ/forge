@@ -2,8 +2,10 @@
 any workspace has serving on; only the deployments of workspaces that switched it on are loaded and answered, and each
 of those workspaces pays for its own serving time.
 
-A workspace that rented its own GPU (GpuRental, status ready) is served from that GPU instead: its own model server,
-node id = the rental's compute target name, only its deployments, no serving charge (the rental is billed)."""
+A workspace can rent GPUs of its own (GpuRental, status ready), each with its own model server (node id = the
+rental's compute target name) that serves only that workspace's deployments, with no serving charge (the rental is
+billed). Each deployment is served on the GPU it names (Deployment.gpu), else on the workspace's default GPU, else on
+the shared one."""
 
 from __future__ import annotations
 
@@ -29,14 +31,55 @@ def node(db: Session, node_id: str = NODE) -> ServingNode:
     return n
 
 
+SHARED = "shared"  # Deployment.gpu / run spec value: the shared GPU even when the workspace has a default GPU
+
+
 def own_gpu(db: Session, org_id: uuid.UUID) -> GpuRental | None:
-    """The workspace's rented GPU, once it's connected."""
-    return db.scalar(select(GpuRental).where(GpuRental.org_id == org_id, GpuRental.status == "ready").limit(1))
+    """The workspace's default rented GPU, once it's connected."""
+    return db.scalar(
+        select(GpuRental)
+        .where(GpuRental.org_id == org_id, GpuRental.status == "ready", GpuRental.is_default.is_(True))
+        .limit(1)
+    )
+
+
+def ready_gpus(db: Session, org_id: uuid.UUID) -> dict[str, GpuRental]:
+    """The workspace's connected rented GPUs, by compute target name."""
+    return {
+        r.target_name: r
+        for r in db.scalars(select(GpuRental).where(GpuRental.org_id == org_id, GpuRental.status == "ready"))
+    }
 
 
 def node_id_for(db: Session, org_id: uuid.UUID) -> str:
+    """Where the workspace's work goes when it doesn't name a GPU: its default GPU, else the shared one."""
     r = own_gpu(db, org_id)
     return r.target_name if r is not None else NODE
+
+
+def node_id_for_deployment(db: Session, d: Deployment, org_id: uuid.UUID | None = None) -> str:
+    """The model server that serves this deployment: the GPU it names if that's connected, else the default."""
+    if org_id is None:
+        p = db.get(Project, d.project_id)
+        org_id = p.org_id if p is not None else None
+    if org_id is None:
+        return NODE
+    if d.gpu == SHARED:
+        return NODE
+    if d.gpu and d.gpu in ready_gpus(db, org_id):
+        return d.gpu
+    return node_id_for(db, org_id)
+
+
+def nodes_for_org(db: Session, org_id: uuid.UUID) -> set[str]:
+    """Every model server this workspace needs while its serving is on: its default, and each GPU its deployments
+    name."""
+    ids = {node_id_for(db, org_id)}
+    for d in db.scalars(
+        select(Deployment).join(Project, Project.id == Deployment.project_id).where(Project.org_id == org_id)
+    ):
+        ids.add(node_id_for_deployment(db, d, org_id))
+    return ids
 
 
 def node_for_org(db: Session, org_id: uuid.UUID) -> ServingNode:
@@ -48,11 +91,11 @@ def switch(db: Session, org_id: uuid.UUID) -> ServingSwitch | None:
 
 
 def orgs_on(db: Session, node_id: str | None = None) -> set[uuid.UUID]:
-    """Workspaces with serving on; with node_id, only those that node serves."""
+    """Workspaces with serving on; with node_id, only those that node serves (some of their deployments)."""
     on = set(db.scalars(select(ServingSwitch.org_id).where(ServingSwitch.desired.is_(True))))
     if node_id is None:
         return on
-    return {o for o in on if node_id_for(db, o) == node_id}
+    return {o for o in on if node_id in nodes_for_org(db, o)}
 
 
 def is_on(db: Session, org_id: uuid.UUID) -> bool:

@@ -57,6 +57,7 @@ export interface Deployment {
   zdr: boolean; online_eval: Record<string, unknown> | null;
   defaults: Record<string, number> | null;
   version?: number; live_version?: number | null; tags?: string[] | null;
+  gpu?: string | null; served_on?: string | null;
 }
 export interface Usage { day: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }
 export interface RunEvent { id: number; time: string; level: string; message: string }

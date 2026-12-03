@@ -146,6 +146,7 @@ def promote(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Se
 
 class DeploymentIn(BaseModel):
     name: str = Field(pattern=NAME)
+    gpu: str | None = None  # which GPU serves it: none = the workspace's default, "shared", or a rented GPU's id
     checkpoint_id: uuid.UUID | None = None  # a promoted checkpoint...
     model: str | None = None  # ...or a base model by name, e.g. Qwen/Qwen3-0.6B
 
@@ -165,17 +166,22 @@ class DeploymentOut(BaseModel):
     version: int = 1
     live_version: int | None = None
     tags: list | None = None
+    gpu: str | None = None  # the GPU it asked for (None = the workspace's default)
+    served_on: str | None = None  # where it's served right now: "shared" or a rented GPU's id
     created_at: datetime
 
 
 def _out(db: Session, d: Deployment) -> DeploymentOut:
     p = db.get(Project, d.project_id)
     status = d.status
-    if status == DeploymentStatus.ready and (_node(db, p.org_id) is None or not serving_switch.is_on(db, p.org_id)):
+    if status == DeploymentStatus.ready and (_dep_node(db, d) is None or not serving_switch.is_on(db, p.org_id)):
         # "ready" in the database means loaded the last time a server ran; nothing answers without one
         status = DeploymentStatus.offline
+    on = serving_switch.node_id_for_deployment(db, d, p.org_id)
     return DeploymentOut(
         id=d.id,
+        gpu=d.gpu,
+        served_on="shared" if on == serving_switch.NODE else on,
         project_id=d.project_id,
         name=d.name,
         model=f"{p.name}/{d.name}",
@@ -212,6 +218,7 @@ def deploy(
     if (body.checkpoint_id is None) == (body.model is None):
         raise HTTPException(422, "give checkpoint_id (a promoted checkpoint) or model (a base model), not both")
     zdr = bool(user.org.zdr_default)
+    gpu = check_gpu(db, user.org_id, body.gpu)
     if body.model:
         d = Deployment(project_id=project_id, name=body.name, checkpoint_id=None, base_model=body.model, zdr=zdr)
     else:
@@ -223,6 +230,7 @@ def deploy(
         d = Deployment(
             project_id=project_id, name=body.name, checkpoint_id=ck.id, base_model=run.spec.get("model", ""), zdr=zdr
         )
+    d.gpu = gpu
     db.add(d)
     credits.charge_deploy(db, user, body.name)
     try:
@@ -231,6 +239,40 @@ def deploy(
         db.rollback()
         raise HTTPException(409, f"deployment '{body.name}' already exists in this project") from e
     db.refresh(d)
+    return _out(db, d)
+
+
+def check_gpu(db: Session, org_id, gpu: str | None) -> str | None:
+    """A GPU a deployment or run may name: "shared", or one of the workspace's rented GPUs (not given back)."""
+    if not gpu or gpu == "default":
+        return None
+    if gpu == serving_switch.SHARED:
+        return gpu
+    from ..models import GpuRental
+    from ..rentals import ACTIVE
+
+    r = db.scalar(select(GpuRental).where(GpuRental.org_id == org_id, GpuRental.target_name == gpu))
+    if r is None or r.status not in ACTIVE:
+        raise HTTPException(422, f"'{gpu}' isn't one of your workspace's GPUs; see the GPUs page")
+    return gpu
+
+
+class GpuIn(BaseModel):
+    gpu: str | None = None
+
+
+@router.post("/deployments/{deployment_id}/gpu", response_model=DeploymentOut)
+def move_deployment(
+    deployment_id: uuid.UUID, body: GpuIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    """Serve this deployment on another GPU: it loads there and stops answering from the old one."""
+    d = deployment_for(db, user, deployment_id)
+    d.gpu = check_gpu(db, db.get(Project, d.project_id).org_id, body.gpu)
+    if d.status in (DeploymentStatus.ready, DeploymentStatus.failed):
+        d.status, d.error = DeploymentStatus.provisioning, None  # it loads on the new GPU
+    db.flush()
+    serving_switch.sync(db)
+    db.commit()
     return _out(db, d)
 
 
@@ -320,9 +362,19 @@ async def _shadow(url: str, body: dict, dep_id: uuid.UUID) -> None:
         record_usage(dep_id, 0, 0, error=True)
 
 
+def _dep_node(db: Session, d: Deployment) -> ServingNode | None:
+    """The model server that serves this deployment (the GPU it names, the workspace's default, or the shared
+    one), if it answers."""
+    return _node_by_id(db, serving_switch.node_id_for_deployment(db, d))
+
+
 def _node(db: Session, org_id=None) -> ServingNode | None:
-    """The model server that serves this workspace (its own rented GPU, or the shared one), if it answers."""
-    n = db.get(ServingNode, serving_switch.node_id_for(db, org_id) if org_id is not None else "default")
+    """The model server that serves this workspace by default (its default GPU, or the shared one), if it answers."""
+    return _node_by_id(db, serving_switch.node_id_for(db, org_id) if org_id is not None else "default")
+
+
+def _node_by_id(db: Session, node_id: str) -> ServingNode | None:
+    n = db.get(ServingNode, node_id)
     if n is None or not n.healthy or not n.url or n.heartbeat_at is None:
         return None
     if (datetime.now(UTC) - n.heartbeat_at).total_seconds() > NODE_STALE_SECONDS:
@@ -387,7 +439,7 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
     out = []
     for d, p in rows:
         status = d.status.value
-        if d.status == DeploymentStatus.ready and not answers(p.org_id):
+        if d.status == DeploymentStatus.ready and not (p.org_id in on and _dep_node(db, d) is not None):
             status = "offline"
         out.append(
             {
@@ -429,7 +481,7 @@ async def _decide(node_url: str, body: dict) -> dict:
 
 async def _decide_label(db: Session, dm: Deployment, messages: list[dict]) -> str | None:
     """The decision model's label for a chat request (routers with policy "decision")."""
-    node = _node(db, db.get(Project, dm.project_id).org_id)
+    node = _dep_node(db, dm)
     if node is None:
         return None
     try:
@@ -466,7 +518,7 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
         return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}", 30)
-    node = _node(db, db.get(Project, row.project_id).org_id)
+    node = _dep_node(db, row)
     if node is None:
         return oai_error(503, "no healthy serving machine right now", 30)
     public = body["model"]
@@ -563,7 +615,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
         return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}" + (f": {row.error}" if row.error else ""), 30)
-    node = _node(db, db.get(Project, row.project_id).org_id)
+    node = _dep_node(db, row)
     if node is None:
         return oai_error(503, "no healthy serving machine right now", 30)
     dep_id, upstream = row.id, f"{node.url}/v1/chat/completions"

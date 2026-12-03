@@ -51,10 +51,10 @@ const GROUPS = [
 interface Offers { enabled: boolean; why?: string; offers: Offer[]; prepay_hours?: number; start_timeout_min?: number; disk_gb?: number }
 interface Rental {
   id: string; gpu: string; vram_gb: number; location: string; price_hourly_usd: number; status: string;
-  message: string | null; target: string; busy: boolean; created_at: string; ready_at: string | null;
+  message: string | null; target: string; is_default: boolean; busy: boolean; created_at: string; ready_at: string | null;
   ended_at: string | null; hours: number; cost_usd: number;
 }
-interface Rentals { enabled: boolean; current: Rental | null; past: Rental[] }
+interface Rentals { enabled: boolean; active: Rental[]; default: string | null; past: Rental[] }
 interface Credits { enabled: boolean; exempt: boolean; balance_usd: number }
 
 const usd = (x: number) => (x < 1 ? `$${x.toFixed(3)}` : `$${x.toFixed(2)}`);
@@ -62,43 +62,57 @@ const usd = (x: number) => (x < 1 ? `$${x.toFixed(3)}` : `$${x.toFixed(2)}`);
 export function GpusPage() {
   const { data: rentals, error: rErr, reload } = useApi<Rentals>("/v1/gpus/rentals", 5000);
   const { data: credits } = useApi<Credits>("/v1/credits", 30000);
-  const current = rentals?.current ?? null;
   const { data: offers, error: oErr, reload: reloadOffers } = useApi<Offers>(rentals ? "/v1/gpus/offers" : null, 30000);
   const [pick, setPick] = useState<Offer | null>(null);
   const [info, setInfo] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (pick) confirmRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [pick]);
 
   async function rent(o: Offer) {
     setBusy(true); setErr(null);
-    try { await post("/v1/gpus/rent", { offer_id: o.id, gpu: o.gpu, vram_gb: o.vram_gb, price_hourly_usd: o.price_hourly_usd, replace: !!switching }); setPick(null); await reload(); }
+    try { await post("/v1/gpus/rent", { offer_id: o.id, gpu: o.gpu, vram_gb: o.vram_gb, price_hourly_usd: o.price_hourly_usd, }); setPick(null); await reload(); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); setPick(null); reloadOffers(); }
     finally { setBusy(false); }
   }
   async function stop(r: Rental) {
     setBusy(true); setErr(null);
-    try { await post(`/v1/gpus/rentals/${r.id}/stop`); setConfirmStop(false); await reload(); }
+    try { await post(`/v1/gpus/rentals/${r.id}/stop`); setConfirmStop(null); await reload(); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  async function makeDefault(target: string | null) {
+    setBusy(true); setErr(null);
+    try { await post("/v1/gpus/default", { target }); await reload(); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
 
   const pays = credits?.enabled && !credits.exempt;
-  // with a GPU already yours (not on its way out), renting another switches to it
-  const switching = current && current.status !== "stopping" ? current : null;
+  const mine = rentals?.active ?? [];
   const prepay = offers?.prepay_hours ?? 1;
   return (
     <>
-      <PageHeader title="Your own GPU"
-        sub="Rent a GPU just for your workspace. While it's yours, your training, evals and serving run on it, with no waiting behind anyone else. Billed per minute from your credit; give it back when you're done." />
+      <PageHeader title="Your GPUs"
+        sub="Rent GPUs just for your workspace, as many as you need. Your default GPU runs everything that doesn't name a GPU; pick another one when you start training, an eval or a deployment. Billed per minute from your credit; give each back when you're done." />
       <div className="space-y-6">
         <ErrorNote error={err ?? rErr} />
-        {current && <CurrentGpu r={current} busy={busy} confirm={confirmStop} setConfirm={setConfirmStop} stop={stop} />}
+        {rentals && mine.length > 0 && (
+          <Card title="Your GPUs">
+            <ul className="space-y-3">
+              <SharedRow isDefault={!rentals.default} busy={busy} makeDefault={() => makeDefault(null)} />
+              {mine.map((r) => (
+                <MyGpu key={r.id} r={r} busy={busy} confirm={confirmStop === r.id}
+                  setConfirm={(b) => setConfirmStop(b ? r.id : null)} stop={stop} makeDefault={() => makeDefault(r.target)} />
+              ))}
+            </ul>
+          </Card>
+        )}
 
         {rentals && (
-          <Card title={current ? "Other GPUs" : "Available GPUs"} actions={<span className="text-xs text-zinc-500">prices include everything</span>}>
+          <Card title={mine.length ? "Rent another GPU" : "Available GPUs"} actions={<span className="text-xs text-zinc-500">prices include everything</span>}>
             <ErrorNote error={oErr} />
             <p className="mb-4 text-sm text-zinc-500">
               Every GPU free right now, cheapest first. GPUs marked <b>bf16</b> (RTX 30 series and newer) train faster
@@ -132,7 +146,7 @@ export function GpusPage() {
                                 <td className="pr-4">{o.vram_gb} GB</td>
                                 <td className="pr-4 font-medium">{usd(o.price_hourly_usd)}</td>
                                 <td className="pr-4 text-zinc-500">{usd(o.price_hourly_usd * 24)}</td>
-                                <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}><Button variant="ghost" onClick={() => setPick(o)}>{switching ? "Switch" : "Rent"}</Button></td>
+                                <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}><Button variant="ghost" onClick={() => setPick(o)}>Rent</Button></td>
                               </tr>
                             ))}
                           </tbody>
@@ -145,16 +159,15 @@ export function GpusPage() {
             )}
             {pick && (
               <div ref={confirmRef} className="mt-4 rounded-xl border border-ember-500/40 bg-ember-50 px-4 py-3 text-sm dark:bg-ember-500/10">
-                <div className="font-semibold">{switching ? `Switch from your ${switching.gpu} to` : "Rent"} a {pick.gpu} ({pick.vram_gb} GB) for {usd(pick.price_hourly_usd)} an hour?</div>
-                {switching && <p className="mt-1 text-zinc-700 dark:text-zinc-300">Your {switching.gpu} is given back once the new one is rented, and its charging stops then{switching.busy ? "; the job running on it now is stopped" : ""}. Your models and checkpoints are kept.</p>}
+                <div className="font-semibold">Rent a {pick.gpu} ({pick.vram_gb} GB) for {usd(pick.price_hourly_usd)} an hour?</div>
                 <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-zinc-700 dark:text-zinc-300">
                   <li>It takes about 5 to 15 minutes to come up. You&apos;re charged only from when it&apos;s ready; if it doesn&apos;t come up within {offers?.start_timeout_min ?? 25} minutes it&apos;s given back for free.</li>
                   <li>Then it&apos;s charged per minute (about {usd(pick.price_hourly_usd * 24)} a day) until you stop it. It stops by itself if your credit runs out.</li>
                   {pays && <li>You need at least {usd(pick.price_hourly_usd * prepay)} of credit to start (you have ${credits!.balance_usd.toFixed(2)}).</li>}
-                  <li>Your workspace&apos;s runs and serving move to it; the first job on it spends a few minutes installing the trainer.</li>
+                  <li>{mine.some((r) => r.status !== "stopping") ? "Your other GPUs keep running. Pick this one when you start a run or a deployment, or make it your default." : "It becomes your default GPU: your runs and serving move to it."} The first job on it spends a few minutes installing the trainer.</li>
                 </ul>
                 <div className="mt-3 flex flex-wrap gap-3">
-                  <Button disabled={busy} onClick={() => rent(pick)}>{busy ? "Renting…" : `${switching ? "Switch" : "Rent"} for ${usd(pick.price_hourly_usd)}/hour`}</Button>
+                  <Button disabled={busy} onClick={() => rent(pick)}>{busy ? "Renting…" : `Rent for ${usd(pick.price_hourly_usd)}/hour`}</Button>
                   <Button variant="ghost" onClick={() => setPick(null)}>Cancel</Button>
                   {pays && credits!.balance_usd < pick.price_hourly_usd * prepay && <ActionLink href="/credits" variant="ghost">Add credit</ActionLink>}
                 </div>
@@ -233,43 +246,64 @@ function GpuInfo({ o, close, rent }: { o: Offer; close: () => void; rent: () => 
   );
 }
 
-function CurrentGpu({ r, busy, confirm, setConfirm, stop }: {
-  r: Rental; busy: boolean; confirm: boolean; setConfirm: (b: boolean) => void; stop: (r: Rental) => void;
+function SharedRow({ isDefault, busy, makeDefault }: { isDefault: boolean; busy: boolean; makeDefault: () => void }) {
+  return (
+    <li className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200 px-4 py-3 text-sm dark:border-[#2c2e35]">
+      <span className="h-2.5 w-2.5 rounded-full bg-zinc-400" />
+      <span className="font-semibold">Shared GPU</span>
+      {isDefault && <DefaultBadge />}
+      <span className="text-zinc-500">Ancore&apos;s GPU pool, shared with other workspaces, billed per run.</span>
+      {!isDefault && <span className="ml-auto"><Button variant="ghost" disabled={busy} onClick={makeDefault}>Make default</Button></span>}
+    </li>
+  );
+}
+
+function DefaultBadge() {
+  return <span className="rounded-full bg-ember-500/15 px-2 py-0.5 text-xs font-medium text-ember-600 dark:text-ember-400">Default</span>;
+}
+
+function MyGpu({ r, busy, confirm, setConfirm, stop, makeDefault }: {
+  r: Rental; busy: boolean; confirm: boolean; setConfirm: (b: boolean) => void; stop: (r: Rental) => void; makeDefault: () => void;
 }) {
   const tone = r.status === "ready"
     ? "border-green-200 bg-green-50 text-green-900 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-200"
+    : r.status === "stopping" ? "border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300"
     : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200";
   return (
-    <Card title="Your GPU" actions={r.status !== "stopping" &&
-      <Button variant="danger" disabled={busy} onClick={() => setConfirm(true)}>{r.status === "starting" ? "Cancel" : "Stop and give back"}</Button>}>
-      <div className={`rounded-xl border px-4 py-3 text-sm ${tone}`}>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className={`h-2.5 w-2.5 rounded-full ${r.status === "ready" ? "bg-green-500" : "bg-amber-500 animate-pulse"}`} />
-          <span className="text-[15px] font-semibold">
-            {r.status === "starting" && `Starting your ${r.gpu}`}
-            {r.status === "ready" && `${r.gpu} (${r.vram_gb} GB) is yours`}
-            {r.status === "stopping" && `Giving back your ${r.gpu}`}
+    <li className={`rounded-xl border px-4 py-3 text-sm ${tone}`}>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className={`h-2.5 w-2.5 rounded-full ${r.status === "ready" ? "bg-green-500" : r.status === "stopping" ? "bg-zinc-400 animate-pulse" : "bg-amber-500 animate-pulse"}`} />
+        <span className="text-[15px] font-semibold">
+          {r.status === "starting" && `Starting your ${r.gpu}`}
+          {r.status === "ready" && `${r.gpu} (${r.vram_gb} GB)`}
+          {r.status === "stopping" && `Giving back your ${r.gpu}`}
+        </span>
+        {r.is_default && r.status !== "stopping" && <DefaultBadge />}
+        <span className="text-xs opacity-80">{usd(r.price_hourly_usd)}/hour{r.location ? ` · ${r.location}` : ""}</span>
+        {r.status !== "stopping" && (
+          <span className="ml-auto flex gap-2">
+            {!r.is_default && <Button variant="ghost" disabled={busy} onClick={makeDefault}>Make default</Button>}
+            <Button variant="danger" disabled={busy} onClick={() => setConfirm(true)}>{r.status === "starting" ? "Cancel" : "Give back"}</Button>
           </span>
-          <span className="ml-auto text-xs">{usd(r.price_hourly_usd)}/hour{r.location ? ` · ${r.location}` : ""}</span>
-        </div>
-        <p className="mt-1.5">
-          {r.status === "starting" && <>This usually takes 5 to 15 minutes. You&apos;re not charged until it&apos;s ready. Your runs keep using the shared GPU meanwhile. {r.message && <span className="opacity-80">({r.message})</span>}</>}
-          {r.status === "ready" && <>Your training, evals and serving run here. {r.busy ? "It's running a job right now. " : ""}
-            Running for {r.hours.toFixed(2)} hours so far, {usd(r.cost_usd)}. Serving on it has no separate hourly charge.</>}
-          {r.status === "stopping" && <>Your runs and serving go back to the shared GPU in a minute.</>}
-        </p>
+        )}
       </div>
+      <p className="mt-1.5">
+        {r.status === "starting" && <>Usually takes 5 to 15 minutes; you&apos;re not charged until it&apos;s ready. {r.message && <span className="opacity-80">({r.message})</span>}</>}
+        {r.status === "ready" && <>{r.is_default ? "Runs and deployments that don't name a GPU use this one. " : "Pick it when you start a run or a deployment. "}
+          {r.busy ? "Running a job right now. " : ""}On for {r.hours.toFixed(2)} hours, {usd(r.cost_usd)} so far. Serving on it has no separate charge.</>}
+        {r.status === "stopping" && <>What used it goes back to your default GPU in a minute.</>}
+      </p>
       {confirm && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
           <span className="flex-1">
             {r.status === "starting" ? "Cancel this GPU? You haven't been charged." :
               <>Give this GPU back? Charging stops right away. {r.busy && <b>The job running on it now is stopped. </b>}
-                Your checkpoints and models are kept; serving moves back to the shared GPU.</>}
+                Your models are kept; deployments on it move to your {r.is_default ? "next GPU or the shared GPU" : "default GPU"}.</>}
           </span>
           <Button variant="danger" disabled={busy} onClick={() => stop(r)}>{r.status === "starting" ? "Cancel it" : "Give it back"}</Button>
           <Button variant="ghost" onClick={() => setConfirm(false)}>Keep it</Button>
         </div>
       )}
-    </Card>
+    </li>
   );
 }

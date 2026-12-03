@@ -138,9 +138,20 @@ def create_run(project_id: uuid.UUID, body: RunIn, user: User = Depends(current_
 
 
 def attach_compute(db: Session, user: User, project_id: uuid.UUID, spec: dict) -> None:
-    """spec.compute: a named GPU machine (from the request, else the project's setting); none = the default one."""
+    """spec.compute: a named GPU machine (from the request, else the project's setting); none = the default one.
+    spec.gpu (from the console's GPU picker): "shared" for the shared GPU, or one of the workspace's rented GPUs;
+    none = the workspace's default GPU."""
     from ..models import ComputeTarget, Project
+    from .deploy import check_gpu
 
+    gpu = check_gpu(db, user.org_id, spec.pop("gpu", None))
+    if gpu == "shared":
+        spec["shared_gpu"] = True  # not to the workspace's default rented GPU
+        spec.pop("compute", None)
+        return
+    if gpu:
+        spec["compute"] = gpu  # a rented GPU: it waits for that one (even while it's still starting)
+        return
     name = spec.get("compute") or ((db.get(Project, project_id).settings or {}).get("compute"))
     if not name:
         spec.pop("compute", None)

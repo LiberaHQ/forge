@@ -9,6 +9,7 @@ import { useApi } from "@/lib/hooks";
 import { Term } from "@/components/Term";
 import { DeployBaseModel, OrgSecrets } from "./more";
 import { CostLine, Datasets, Deployments, Runs, Secrets } from "./ProjectSections";
+import { GpuPicker } from "./gpupicker";
 
 export function PageHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {
   return (
@@ -235,6 +236,7 @@ export function ModelsPage() {
   const [cks, setCks] = useState<Record<string, Checkpoint[]>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [deployGpu, setDeployGpu] = useState("");
 
   useEffect(() => {
     trained.forEach((r) => api<Checkpoint[]>(`/v1/runs/${r.id}/checkpoints`).then((c) =>
@@ -249,7 +251,7 @@ export function ModelsPage() {
   async function deploy(c: Checkpoint) {
     const name = prompt("Deployment name (clients call it as <project>/<name>):");
     if (!name) return;
-    try { const d = await post<Deployment>(`/v1/projects/${pid}/deployments`, { name, checkpoint_id: c.id }); setMsg(`Deployed as ${d.model}.`); }
+    try { const d = await post<Deployment>(`/v1/projects/${pid}/deployments`, { name, checkpoint_id: c.id, gpu: deployGpu || null }); setMsg(`Deployed as ${d.model}.`); }
     catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   }
 
@@ -258,6 +260,7 @@ export function ModelsPage() {
       <PageHeader title="Models" sub={<>Finished <Term t="checkpoint">checkpoints</Term> of your training runs. <Term t="promote">Promote</Term> one to make it deployable.</>} />
       {trained.length > 0 && <div className="mb-4"><CostLine projectId={pid} kind="promote" spec={{}} what="promoting a checkpoint (a one-time test load)" /></div>}
       <ErrorNote error={msg} />
+      <div className="mb-4"><GpuPicker value={deployGpu} onChange={setDeployGpu} what="deployment" /></div>
       <Card title="Checkpoints">
         {runs === null ? <Empty>Loading…</Empty> : trained.length === 0 ? (
           <Empty title="No trained models yet" action={<ActionLink href={`/projects/${pid}/training`}>Start a training run</ActionLink>}>

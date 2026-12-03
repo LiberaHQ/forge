@@ -60,14 +60,13 @@ class RentIn(BaseModel):
     gpu: str | None = None
     vram_gb: float | None = None
     price_hourly_usd: float | None = None
-    replace: bool = False  # switch: give back the workspace's current GPU once this one is rented
 
 
 @router.post("/rent", status_code=201)
 def rent(body: RentIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     _member(user)
     try:
-        r = rentals.rent(db, user, body.offer_id, body.gpu, body.vram_gb, body.price_hourly_usd, body.replace)
+        r = rentals.rent(db, user, body.offer_id, body.gpu, body.vram_gb, body.price_hourly_usd)
     except rentals.RentalError as e:
         raise HTTPException(e.status, str(e)) from e
     return rentals.out(db, r)
@@ -78,12 +77,57 @@ def list_rentals(user: User = Depends(current_user), db: Session = Depends(get_d
     rows = db.scalars(
         select(GpuRental).where(GpuRental.org_id == user.org_id).order_by(GpuRental.created_at.desc()).limit(20)
     ).all()
-    current = next((r for r in rows if r.status in rentals.ACTIVE), None)
+    mine = [r for r in rows if r.status in rentals.ACTIVE]
+    mine.sort(key=lambda r: r.created_at)
     return {
         "enabled": vast.enabled(),
-        "current": rentals.out(db, current) if current else None,
-        "past": [rentals.out(db, r) for r in rows if r is not current],
+        "active": [rentals.out(db, r) for r in mine],
+        "default": next((r.target_name for r in mine if r.is_default), None),  # None: the shared GPU
+        "past": [rentals.out(db, r) for r in rows if r.status not in rentals.ACTIVE],
     }
+
+
+class DefaultIn(BaseModel):
+    target: str | None = None  # a rented GPU's id, or none for the shared GPU
+
+
+@router.post("/default")
+def set_default(body: DefaultIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """The GPU your workspace's runs and deployments use when they don't name one."""
+    _member(user)
+    if body.target:
+        r = db.scalar(select(GpuRental).where(GpuRental.org_id == user.org_id, GpuRental.target_name == body.target))
+        if r is None or r.status not in ("starting", "ready"):
+            raise HTTPException(404, "that GPU isn't one of yours")
+    rentals.set_default(db, user.org_id, body.target or None)
+    db.commit()
+    return {"default": body.target or None}
+
+
+@router.get("/choices")
+def choices(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """The GPUs a run or deployment can be sent to, for the console's pickers."""
+    mine = rentals.all_active(db, user.org_id)
+    default = next((r for r in mine if r.is_default and r.status != "stopping"), None)
+    opts = [
+        {
+            "id": "",
+            "label": f"Default ({default.gpu})" if default else "Default (shared GPU)",
+            "status": default.status if default else "ready",
+        },
+        {"id": "shared", "label": "Shared GPU", "status": "ready"},
+    ]
+    for r in mine:
+        if r.status == "stopping":
+            continue
+        opts.append(
+            {
+                "id": r.target_name,
+                "label": f"{r.gpu} ({round(r.vram_mib / 1024)} GB)" + (" · starting" if r.status == "starting" else ""),
+                "status": r.status,
+            }
+        )
+    return {"options": opts, "default": default.target_name if default else None}
 
 
 @router.post("/rentals/{rental_id}/stop")

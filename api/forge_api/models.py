@@ -275,6 +275,9 @@ class Deployment(Base):
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     live_version: Mapped[int | None] = mapped_column(Integer)
     tags: Mapped[list | None] = mapped_column(JSON)
+    # which GPU serves it: None = the workspace's default GPU, "shared" = the shared GPU, else a rented GPU's
+    # compute target name (back to the default if that GPU is given back)
+    gpu: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -558,6 +561,9 @@ class GpuRental(Base):
     ssh_host: Mapped[str | None] = mapped_column(String(255))
     ssh_port: Mapped[int | None] = mapped_column(Integer)
     target_name: Mapped[str] = mapped_column(String(100), unique=True)  # the compute target it becomes
+    # the workspace's default GPU: runs and deployments that don't name a GPU use it (at most one per workspace;
+    # none = the shared GPU)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = _created()
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

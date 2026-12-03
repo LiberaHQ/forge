@@ -251,11 +251,11 @@ def bill_serving(db: Session, node) -> str | None:
     now = datetime.now(UTC)
     rate = get_settings().credit_serving_hour_usd
     stopped = []
-    from .serving_switch import own_gpu
+    from .serving_switch import NODE, nodes_for_org
 
     for sw in db.scalars(select(ServingSwitch).where(ServingSwitch.desired.is_(True))):
         user = db.get(User, sw.started_by) if sw.started_by else None
-        if own_gpu(db, sw.org_id) is not None:  # served on its own rented GPU: included in the GPU's price
+        if NODE not in nodes_for_org(db, sw.org_id):  # all served on its own rented GPUs: included in their price
             sw.billed_at = None
             continue
         if not node.healthy or user is None or not charges(user) or rate <= 0:

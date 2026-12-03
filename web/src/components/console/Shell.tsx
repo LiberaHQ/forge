@@ -18,7 +18,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { label: "Chat", docs: "gateway", href: () => "/chat", icon: "chat", match: /^\/chat/ },
   ] },
   { group: "GPU", items: [
-    { label: "Your own GPU", docs: "rent-a-gpu", href: () => "/gpus", icon: "gpu", match: /^\/gpus/ },
+    { label: "Your GPUs", docs: "rent-a-gpu", href: () => "/gpus", icon: "gpu", match: /^\/gpus/ },
   ] },
   { group: "Runs", items: [
     { label: "Training", docs: "training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },

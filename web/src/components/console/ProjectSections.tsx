@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { GpuPicker } from "./gpupicker";
 import { useEffect, useState } from "react";
 import { ActionLink, Badge, Button, Card, Empty, ErrorNote, ago, duration, inputCls } from "@/components/ui";
 import { api, del, evalResult, getCreds, post, put, type Deployment, type Usage, type Dataset, type Run, type Secret } from "@/lib/api";
@@ -73,6 +74,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
   const [formError, setFormError] = useState<string | null>(null);
   const [est, setEst] = useState<Estimate | null>(null);
   const [grpoSpec, setGrpoSpec] = useState<Record<string, unknown> | null>(null);
+  const [gpu, setGpu] = useState("");
 
   useEffect(() => {
     if (!showNew) return;
@@ -100,7 +102,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
       }
     }
     try {
-      await post(`/v1/projects/${projectId}/runs`, { kind, spec: parsed });
+      await post(`/v1/projects/${projectId}/runs`, { kind, spec: gpu ? { ...(parsed as object), gpu } : parsed });
       setFormError(null);
       reload();
     } catch (err) {
@@ -186,6 +188,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
             <option value="grpo">GRPO (reinforcement learning: your grader&apos;s score is the reward)</option>
             <option value="distill">Distill (needs teacher: base_url, model, api_key_secret in the spec)</option>
           </select>
+          <GpuPicker value={gpu} onChange={setGpu} what="training run" />
           {kind === "grpo" ? <GrpoFields projectId={projectId} onSpec={setGrpoSpec} /> : (
           <textarea className={`${inputCls} h-64 font-mono text-xs`} value={spec}
             onChange={(e) => setSpec(e.target.value)} spellCheck={false} />)}
@@ -488,6 +491,7 @@ export function Deployments({ projectId }: { projectId: string }) {
             </span>
             <Link href={`/projects/${projectId}/conversations`} className="text-ember-500 hover:underline">Conversations →</Link>
           </div>
+          <ServedOn d={d} onChange={reload} />
           {d.checkpoint_id && <DeploymentVersions d={d} onChange={reload} />}
           <SamplingDefaults d={d} onSaved={reload} />
           <div className="relative">
@@ -501,6 +505,24 @@ export function Deployments({ projectId }: { projectId: string }) {
           <UsageTable id={d.id} />
         </Card>
       ))}
+    </div>
+  );
+}
+
+/** Which GPU serves this deployment; changing it loads it there. Hidden without GPUs of your own. */
+function ServedOn({ d, onChange }: { d: Deployment; onChange: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <div className="mb-3 space-y-1">
+      <GpuPicker value={d.gpu ?? ""} what="deployment" onChange={async (v) => {
+        setErr(null);
+        try { await post(`/v1/deployments/${d.id}/gpu`, { gpu: v || null }); onChange(); }
+        catch (x) { setErr(x instanceof Error ? x.message : String(x)); }
+      }} />
+      {d.served_on && d.gpu && d.gpu !== d.served_on && d.gpu !== "shared" && (
+        <p className="text-xs text-zinc-500">That GPU isn&apos;t ready yet, so it&apos;s served on your default GPU meanwhile.</p>
+      )}
+      <ErrorNote error={err} />
     </div>
   );
 }
@@ -567,6 +589,7 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
   });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gpu, setGpu] = useState("");
   const set = (k: keyof typeof f, v: string | string[]) => setF((x) => ({ ...x, [k]: v }));
 
   const v = versions && versions.length ? (f.version === "latest" ? versions[0] : versions.find((x) => String(x.version) === f.version)) : undefined;
@@ -598,6 +621,7 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
     };
     if (f.target === "run") spec.run_id = run; else spec.model = f.model.trim();
     if (f.limit) spec.limit = Number(f.limit);
+    if (gpu) spec.gpu = gpu;
     try { await post(`/v1/projects/${projectId}/runs`, { kind: "eval", spec }); onDone(); }
     catch (x) { setErr(x instanceof Error ? x.message : String(x)); }
     finally { setBusy(false); }
@@ -616,6 +640,7 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
     <Card title="New eval">
       <form onSubmit={submit} className="space-y-4">
         <p className="text-sm text-zinc-500">The model answers every task in the dataset; your grader scores each answer from 0 to 1.</p>
+        <GpuPicker value={gpu} onChange={setGpu} what="eval" />
         <div className="grid gap-4 md:grid-cols-2">
           <div className={label}>
             <span className="font-medium">What to test</span>

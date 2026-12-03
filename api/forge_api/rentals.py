@@ -48,6 +48,29 @@ def active(db: Session, org_id: uuid.UUID) -> GpuRental | None:
     )
 
 
+MAX_PER_WORKSPACE = 8
+
+
+def all_active(db: Session, org_id: uuid.UUID) -> list[GpuRental]:
+    return list(
+        db.scalars(
+            select(GpuRental)
+            .where(GpuRental.org_id == org_id, GpuRental.status.in_(ACTIVE))
+            .order_by(GpuRental.created_at)
+        )
+    )
+
+
+def set_default(db: Session, org_id: uuid.UUID, target: str | None) -> None:
+    """Make this rented GPU the workspace's default (None: the shared GPU). No commit."""
+    for r in all_active(db, org_id):
+        r.is_default = r.target_name == target and r.status != "stopping"
+    db.flush()
+    from .serving_switch import sync
+
+    sync(db)
+
+
 def private_targets(db: Session) -> dict[str, uuid.UUID]:
     """Compute target name -> workspace, for every rented GPU still in use."""
     return {r.target_name: r.org_id for r in db.scalars(select(GpuRental).where(GpuRental.status.in_(ACTIVE)))}
@@ -55,11 +78,6 @@ def private_targets(db: Session) -> dict[str, uuid.UUID]:
 
 def is_rental_target(db: Session, name: str | None) -> bool:
     return bool(name) and db.scalar(select(GpuRental.id).where(GpuRental.target_name == name)) is not None
-
-
-def ready_target(db: Session, org_id: uuid.UUID) -> str | None:
-    r = db.scalar(select(GpuRental).where(GpuRental.org_id == org_id, GpuRental.status == "ready").limit(1))
-    return r.target_name if r is not None else None
 
 
 def offers(
@@ -110,7 +128,6 @@ def rent(
     gpu: str | None = None,
     vram_gb: float | None = None,
     price: float | None = None,
-    replace: bool = False,
 ) -> GpuRental:
     """Rent this offer for the user's workspace. Raises RentalError.
 
@@ -120,13 +137,8 @@ def rent(
     s = get_settings()
     if not vast.enabled():
         raise RentalError(503, "no GPUs are free right now; try again in a little while")
-    old = active(db, user.org_id)
-    if old is not None and old.status == "stopping":
-        old = None  # on its way out already
-    if old is not None and not replace:
-        raise RentalError(409, f"your workspace already has a GPU ({old.gpu}, {old.status}); switch or stop it first")
-    if old is not None and old.user_id != user.id and user.role not in ("owner", "admin"):
-        raise RentalError(403, "only the person who rented your workspace's GPU or an admin can switch it")
+    if len(all_active(db, user.org_id)) >= MAX_PER_WORKSPACE:
+        raise RentalError(409, f"a workspace can have up to {MAX_PER_WORKSPACE} GPUs; give one back first")
     free = offers_raw_all()
     exact = next((o for o in free if o["id"] == int(offer_id)), None)
     if exact is not None:
@@ -184,8 +196,8 @@ def rent(
         target_name=target,
     )
     db.add(row)
-    if old is not None:  # the new one is rented: give the old one back
-        stop(db, old, f"switched to a {row.gpu}")
+    # the workspace's first GPU becomes its default (runs and deployments that name no GPU use it)
+    row.is_default = not any(r.is_default for r in all_active(db, user.org_id) if r is not row)
     db.commit()
     return row
 
@@ -205,6 +217,11 @@ def _end(db: Session, r: GpuRental, status: str, message: str) -> None:
     if r.status == "ready" or r.billed_at is not None:
         _bill_one(db, r, datetime.now(UTC))
     r.status, r.message, r.ended_at = status, message, datetime.now(UTC)
+    if r.is_default:  # the next of the workspace's GPUs becomes the default, else the shared GPU
+        r.is_default = False
+        nxt = next((x for x in all_active(db, r.org_id) if x.id != r.id and x.status != "stopping"), None)
+        if nxt is not None:
+            nxt.is_default = True
     c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == r.target_name))
     if c is not None:
         db.delete(c)
@@ -390,6 +407,7 @@ def out(db: Session, r: GpuRental) -> dict:
         "status": r.status,
         "message": r.message,
         "target": r.target_name,
+        "is_default": r.is_default,
         "busy": bool(ms and ms.busy_run_id),
         "created_at": r.created_at,
         "ready_at": r.ready_at,

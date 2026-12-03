@@ -125,11 +125,10 @@ def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
     assert r.status_code == 201, r.text
     rental = r.json()
     assert rental["status"] == "starting" and fake.rented == [11]
-    assert client.post("/v1/gpus/rent", json={"offer_id": 12}, headers=h).status_code == 409  # one per workspace
     assert client.post("/v1/gpus/rent", json={"offer_id": 99}, headers=other).status_code in (402, 404)
 
     _tick()  # Vast still loading
-    assert client.get("/v1/gpus/rentals", headers=h).json()["current"]["status"] == "starting"
+    assert client.get("/v1/gpus/rentals", headers=h).json()["active"][0]["status"] == "starting"
     fake.status = "running"
     _tick()  # running: joins the pool as a private machine
     name = rental["target"]
@@ -138,7 +137,7 @@ def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
         assert (c.ssh_host, c.ssh_port, c.hourly_usd) == ("10.0.0.5", 41022, 0.0)
     _healthy(name)  # its worker reached the GPU
     _tick()
-    cur = client.get("/v1/gpus/rentals", headers=h).json()["current"]
+    cur = client.get("/v1/gpus/rentals", headers=h).json()["active"][0]
     assert cur["status"] == "ready"
     assert client.get("/v1/serving", headers=h).json()["own_gpu"] is True
     assert client.get("/v1/serving", headers=other).json()["own_gpu"] is False
@@ -177,7 +176,7 @@ def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
     _tick()
     assert fake.destroyed == [911]
     body = client.get("/v1/gpus/rentals", headers=h).json()
-    assert body["current"] is None and body["past"][0]["status"] == "ended"
+    assert body["active"] == [] and body["past"][0]["status"] == "ended"
     with db.SessionLocal() as s:
         assert s.scalar(select(ComputeTarget).where(ComputeTarget.name == name)) is None
         assert s.get(MachineStatus, name) is None
@@ -263,15 +262,54 @@ def test_renting_moves_on_when_the_machine_is_taken_meanwhile(client, make_user,
     assert fake.rented == []
 
 
-def test_switch_to_another_gpu(client, make_user, fake):
+def test_several_gpus_a_default_and_picking_one(client, make_user, fake):
+    from forge_api import serving_switch
+    from forge_worker.runner import claim_next
+
     h = make_user("a@x.com")
     _grant("a@x.com", 5)
-    first = client.post("/v1/gpus/rent", json={"offer_id": 12}, headers=h).json()
-    r = client.post("/v1/gpus/rent", json={"offer_id": 11, "replace": True}, headers=h)
-    assert r.status_code == 201, r.text
-    body = client.get("/v1/gpus/rentals", headers=h).json()
-    assert body["current"]["gpu"] == "RTX 3090"
-    old = next(x for x in body["past"] if x["id"] == first["id"])
-    assert old["status"] == "stopping" and "switched" in old["message"]
+    a = client.post("/v1/gpus/rent", json={"offer_id": 12}, headers=h).json()
+    b = client.post("/v1/gpus/rent", json={"offer_id": 11}, headers=h).json()
+    assert a["is_default"] is True and b["is_default"] is False  # the first one is the default
+    fake.status = "running"
     _tick()
-    assert fake.destroyed == [912]
+    _healthy(a["target"])
+    _healthy(b["target"])
+    _tick()
+    body = client.get("/v1/gpus/rentals", headers=h).json()
+    assert [x["status"] for x in body["active"]] == ["ready", "ready"] and body["default"] == a["target"]
+    opts = client.get("/v1/gpus/choices", headers=h).json()["options"]
+    assert [o["id"] for o in opts] == ["", "shared", a["target"], b["target"]]
+
+    # runs: no GPU named -> the default; a GPU named -> that one; "shared" -> the shared GPU
+    pid = client.post("/v1/projects", json={"name": "p"}, headers=h).json()["id"]
+    ids = {}
+    for name, gpu in (("plain", None), ("on_b", b["target"]), ("shared", "shared")):
+        spec = {"model": "Qwen/Qwen3-0.6B", "dataset": "x", **({"gpu": gpu} if gpu else {})}
+        r = client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": spec}, headers=h)
+        assert r.status_code == 201, r.text
+        ids[name] = r.json()["id"]
+    assert str(claim_next(b["target"])) == ids["on_b"]
+    assert claim_next(b["target"]) is None  # not the default: takes only what names it
+    assert str(claim_next(None)) == ids["shared"]
+    assert str(claim_next(a["target"])) == ids["plain"]
+    bad = {"model": "m", "dataset": "x", "gpu": "gpu-nope"}
+    assert client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": bad}, headers=h).status_code == 422
+
+    # deployments: served on the GPU they name, else the default; the default can change, even to the shared GPU
+    d = client.post(f"/v1/projects/{pid}/deployments", json={"name": "base", "model": "Qwen/Qwen3-0.6B"}, headers=h)
+    assert d.status_code == 201, d.text
+    assert d.json()["served_on"] == a["target"]
+    moved = client.post(f"/v1/deployments/{d.json()['id']}/gpu", json={"gpu": b["target"]}, headers=h).json()
+    assert moved["gpu"] == b["target"] and moved["served_on"] == b["target"]
+    client.post("/v1/gpus/default", json={"target": None}, headers=h)
+    with db.SessionLocal() as s:
+        u = s.scalar(select(User).where(User.email == "a@x.com"))
+        assert serving_switch.node_id_for(s, u.org_id) == "default"
+        assert serving_switch.nodes_for_org(s, u.org_id) == {"default", b["target"]}
+
+    # giving back the GPU a deployment names: it falls back to the default
+    client.post(f"/v1/gpus/rentals/{b['id']}/stop", headers=h)
+    _tick()
+    dep = client.get(f"/v1/deployments/{d.json()['id']}", headers=h).json()
+    assert dep["served_on"] == "shared"

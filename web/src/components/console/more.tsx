@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
+import { GpuPicker } from "./gpupicker";
 import { ActionLink, Badge, Button, Card, Empty, ErrorNote, ago, inputCls } from "@/components/ui";
 import { api, del, getCreds, post, type Checkpoint, type Deployment, type Run, type Workflow } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
@@ -624,19 +625,21 @@ export function DeployBaseModel() {
   const pid = useParams<{ id: string }>().id;
   const [name, setName] = useState("");
   const [model, setModel] = useState("Qwen/Qwen3-0.6B");
+  const [gpu, setGpu] = useState("");
   const [note, setNote] = useState<string | null>(null);
   return (
     <Card title="Deploy a base model">
       <form className="flex flex-wrap items-center gap-2" onSubmit={async (e) => {
         e.preventDefault();
         try {
-          const d = await post<Deployment>(`/v1/projects/${pid}/deployments`, { name, model });
+          const d = await post<Deployment>(`/v1/projects/${pid}/deployments`, { name, model, gpu: gpu || null });
           setNote(`Deployed as ${d.model}. It turns ready when the serving machine runs ${model}; reload to see it below.`);
           setName("");
         } catch (x) { setNote(msg(x)); }
       }}>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="name, e.g. base" className={`${inputCls} w-48!`} />
         <input value={model} onChange={(e) => setModel(e.target.value)} className={`${inputCls} w-64! font-mono`} />
+        <GpuPicker value={gpu} onChange={setGpu} what="deployment" />
         <Button type="submit" disabled={!name || !model}>Deploy</Button>
         <span className="text-sm text-zinc-500">No training needed: useful as a baseline in routers and the Playground.</span>
       </form>
