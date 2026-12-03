@@ -778,11 +778,17 @@ def _machine(db: Session, name: str) -> dict:
 
 def _compute_out(c, db: Session | None = None) -> dict:
     alive = c.heartbeat_at is not None and (datetime.now(UTC) - c.heartbeat_at).total_seconds() < 120
+    m = _machine(db, c.name) if db is not None else {}
+    if m.get("problem") and c.name.startswith("gpu-") and c.hourly_usd == 0:
+        m["problem"] = "your GPU isn't answering right now"  # the raw error names where it's hosted
     return {
-        **(_machine(db, c.name) if db is not None else {}),
+        **m,
         "id": str(c.id),
         "name": c.name,
-        "ssh": f"{c.ssh_user}@{c.ssh_host}:{c.ssh_port}",
+        # a rented GPU's address says where it's hosted: people see it as their own Ancore GPU only
+        "ssh": "Ancore GPU"
+        if c.name.startswith("gpu-") and c.hourly_usd == 0
+        else f"{c.ssh_user}@{c.ssh_host}:{c.ssh_port}",
         "gpu": c.gpu,
         "hourly_usd": c.hourly_usd,
         "max_runtime_min": c.max_runtime_min,

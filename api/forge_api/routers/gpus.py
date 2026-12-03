@@ -1,4 +1,5 @@
-"""Rent a GPU of your own (Vast.ai), see it, give it back. While it's yours, your workspace's runs and serving use it
+"""Rent a GPU of your own (from Vast.ai, never named to people), see it, give it back.
+While it's yours, your workspace's runs and serving use it
 and nobody else's do. See forge_api/rentals.py."""
 
 from __future__ import annotations
@@ -33,12 +34,13 @@ def list_offers(
 ) -> dict:
     s = get_settings()
     if not vast.enabled():
-        return {"enabled": False, "offers": [], "why": "renting GPUs isn't switched on for this platform yet"}
+        return {"enabled": False, "offers": [], "why": "no GPUs are free right now"}
     _member(user)
     try:
         items = rentals.offers(gpu=gpu, min_vram_gb=min_vram_gb, max_price=max_price)
     except vast.VastError as e:
-        raise HTTPException(502, f"couldn't list GPUs right now: {e}") from e
+        print(f"listing GPUs: {e}", flush=True)
+        raise HTTPException(502, "couldn't list GPUs right now; try again in a minute") from e
     return {
         "enabled": True,
         "offers": items,

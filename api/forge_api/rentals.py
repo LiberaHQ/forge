@@ -11,7 +11,9 @@
 4. stop() (or credit running out, or Vast losing the machine): the machine is given back to Vast and its compute
    target removed; the workspace goes back to the shared GPU (runs queued for the rental go back to the shared queue).
 
-A GPU that isn't reachable within FORGE_RENTAL_START_TIMEOUT_MIN is given back and not charged."""
+A GPU that isn't reachable within FORGE_RENTAL_START_TIMEOUT_MIN is given back and not charged.
+
+Everything people see (messages, errors, notifications) speaks of Ancore GPUs and never names the provider."""
 
 from __future__ import annotations
 
@@ -82,7 +84,7 @@ def rent(db: Session, user: User, offer_id: int) -> GpuRental:
     """Rent this offer for the user's workspace. Raises RentalError."""
     s = get_settings()
     if not vast.enabled():
-        raise RentalError(503, "renting GPUs is off on this platform")
+        raise RentalError(503, "no GPUs are free right now; try again in a little while")
     if (r := active(db, user.org_id)) is not None:
         raise RentalError(409, f"your workspace already has a GPU ({r.gpu}, {r.status}); stop it first")
     found = next((o for o in offers(offer_id=int(offer_id)) if o["id"] == int(offer_id)), None)
@@ -102,7 +104,8 @@ def rent(db: Session, user: User, offer_id: int) -> GpuRental:
     try:
         iid = vast.client().rent(int(offer_id), f"ancore {target}")
     except vast.VastError as e:
-        raise RentalError(502, f"couldn't rent that GPU: {e}") from e
+        print(f"rent {offer_id} for {user.email}: {e}", flush=True)  # the detail stays in the server log
+        raise RentalError(502, "that GPU couldn't be set up for you (it may have just been taken); pick another") from e
     markup = s.credit_markup if s.credits_enabled else 1.0
     row = GpuRental(
         org_id=user.org_id,
@@ -115,7 +118,7 @@ def rent(db: Session, user: User, offer_id: int) -> GpuRental:
         cost_hourly_usd=round(price / markup, 4),
         price_hourly_usd=price,
         status="starting",
-        message="Vast is starting the machine",
+        message="setting up your GPU",
         target_name=target,
     )
     db.add(row)
@@ -177,13 +180,14 @@ def tick(db: Session) -> list[str]:
                 continue
             inst = vast.client().instance(r.instance_id) if r.instance_id else None
             if inst is None:
-                _end(db, r, "failed" if r.status == "starting" else "ended", "Vast no longer has this machine")
-                said.append(f"{r.target_name}: gone at Vast")
+                gone = "the GPU stopped answering and was released"
+                _end(db, r, "failed" if r.status == "starting" else "ended", gone)
+                said.append(f"{r.target_name}: gone at the provider")
                 _tell(
                     db,
                     r,
                     "Your rented GPU is gone",
-                    f"Vast no longer has your {r.gpu}, so it was removed. "
+                    f"Your {r.gpu} stopped answering, so it was released and you're no longer charged for it. "
                     "Your runs and serving are back on the shared GPU.",
                 )
                 db.commit()
@@ -191,7 +195,7 @@ def tick(db: Session) -> list[str]:
             if r.status == "starting":
                 said += _starting(db, r, inst, now, s.rental_start_timeout_min)
             elif r.status == "ready" and inst.get("actual_status") not in ("running", None):
-                r.message = f"Vast reports the machine {inst.get('actual_status')}"
+                r.message = "your GPU is restarting"
             db.commit()
         except vast.VastError as e:
             db.rollback()
@@ -213,7 +217,7 @@ def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min:
         return [f"{r.target_name}: start timed out"]
     st = inst.get("actual_status") or inst.get("cur_state") or "starting"
     if st != "running":
-        r.message = f"Vast is starting the machine ({st})"
+        r.message = "setting up your GPU" + (" (downloading the software)" if st == "loading" else "")
         return []
     addr = vast.ssh_address(inst)
     if addr is None:
@@ -235,7 +239,7 @@ def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min:
         )
         db.add(c)
         r.ssh_host, r.ssh_port = host, port
-        r.message = "connecting to the GPU"
+        r.message = "connecting to your GPU"
         return [f"{r.target_name}: running at {host}:{port}, added to the pool"]
     c.ssh_host, c.ssh_port = host, port
     r.ssh_host, r.ssh_port = host, port
@@ -257,7 +261,7 @@ def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min:
                 f"now run on it, billed at ${r.price_hourly_usd:.3f}/hour. Stop it on the GPUs page when you're done.",
             )
             return [f"{r.target_name}: ready"]
-    r.message = (ms.message if ms is not None and ms.message else "connecting to the GPU")[:300]
+    r.message = "connecting to your GPU"  # (SSH errors name the host: they stay in the worker log)
     return []
 
 

@@ -64,13 +64,7 @@ export function GpusPage() {
         <ErrorNote error={err ?? rErr} />
         {current && <CurrentGpu r={current} busy={busy} confirm={confirmStop} setConfirm={setConfirmStop} stop={stop} />}
 
-        {!current && rentals && !rentals.enabled && (
-          <Card><Empty title="Renting GPUs isn't available yet">
-            The platform admin hasn&apos;t switched it on. Your runs and serving use the shared GPU pool in the meantime.
-          </Empty></Card>
-        )}
-
-        {!current && rentals?.enabled && (
+        {!current && rentals && (
           <Card title="Available GPUs" actions={<span className="text-xs text-zinc-500">cheapest first · prices include everything</span>}>
             <div className="mb-4 grid gap-3 sm:grid-cols-3">
               <label className="space-y-1"><span className="text-xs text-zinc-500">At least this much GPU memory (GB)</span>
@@ -93,6 +87,7 @@ export function GpusPage() {
               can run serving with vLLM.
             </p>
             {!offers ? <Empty>Looking for GPUs…</Empty> : offers.offers.length === 0 ? (
+              !offers.enabled ? <Empty title="No GPUs free right now">Check back in a little while. Your runs and serving keep using the shared GPU meanwhile.</Empty> :
               <Empty title="Nothing matches right now">Try less memory or a higher price. What&apos;s on offer changes every few minutes.</Empty>
             ) : (
               <div className="overflow-x-auto">

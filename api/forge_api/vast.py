@@ -1,5 +1,6 @@
 """Vast.ai: find GPUs to rent, rent one, read how to reach it, give it back. The platform's Vast account pays Vast;
-people pay Ancore from their credit (see rentals.py).
+people pay Ancore from their credit (see rentals.py). People never see the provider: error texts here say nothing
+about it (they can reach the console through rentals.py and routers/gpus.py), and the console calls these Ancore GPUs.
 
 Tests replace `client()` with a fake that has the same four methods."""
 
@@ -43,6 +44,7 @@ if [ ! -x /venv/main/bin/python ]; then
   mkdir -p /venv/main/bin; ln -sf "$(command -v python3 || command -v python)" /venv/main/bin/python
 fi
 mkdir -p /workspace/forge
+: > /etc/motd 2>/dev/null; touch /root/.hushlogin /root/.no_auto_tmux  # no host banner in anything people see
 env >> /etc/environment
 """
 
@@ -58,7 +60,7 @@ class Vast:
                 msg = d.get("msg") or d.get("error") or d.get("detail") or r.text
             except ValueError:
                 msg = r.text
-            raise VastError(f"Vast said {r.status_code}: {str(msg)[:300]}")
+            raise VastError(f"GPU capacity answered {r.status_code}: {str(msg)[:300]}")
         return r.json()
 
     def offers(
@@ -92,7 +94,7 @@ class Vast:
         try:
             return self._json(self.http.post("/api/v0/bundles/", json=q)).get("offers") or []
         except httpx.HTTPError as e:
-            raise VastError(f"Vast didn't answer: {e}") from e
+            raise VastError(f"GPU capacity didn't answer: {e}") from e
 
     def rent(self, offer_id: int, label: str) -> int:
         s = get_settings()
@@ -110,10 +112,10 @@ class Vast:
         try:
             d = self._json(self.http.put(f"/api/v0/asks/{int(offer_id)}/", json=body))
         except httpx.HTTPError as e:
-            raise VastError(f"Vast didn't answer: {e}") from e
+            raise VastError(f"GPU capacity didn't answer: {e}") from e
         iid = d.get("new_contract")
         if not iid:
-            raise VastError(f"Vast didn't rent it: {str(d)[:300]}")
+            raise VastError(f"the GPU wasn't assigned: {str(d)[:300]}")
         return int(iid)
 
     def instance(self, iid: int) -> dict | None:
@@ -121,7 +123,7 @@ class Vast:
         try:
             r = self.http.get(f"/api/v0/instances/{int(iid)}/")
         except httpx.HTTPError as e:
-            raise VastError(f"Vast didn't answer: {e}") from e
+            raise VastError(f"GPU capacity didn't answer: {e}") from e
         if r.status_code == 404:
             return None
         inst = self._json(r).get("instances")
@@ -131,7 +133,7 @@ class Vast:
         try:
             r = self.http.delete(f"/api/v0/instances/{int(iid)}/")
         except httpx.HTTPError as e:
-            raise VastError(f"Vast didn't answer: {e}") from e
+            raise VastError(f"GPU capacity didn't answer: {e}") from e
         if r.status_code != 404:
             self._json(r)
 
@@ -143,7 +145,7 @@ def client() -> Vast:
     global _client
     if _client is None:
         if not enabled():
-            raise VastError("renting GPUs is off on this platform (no Vast API key)")
+            raise VastError("renting GPUs is off on this platform (FORGE_VAST_API_KEY is not set)")
         _client = Vast(get_settings().vast_api_key)
     return _client
 

@@ -17,19 +17,3 @@ It's billed per minute from the credit of the person who rented it, and it's giv
 | 7B to 8B | 40 GB or more |
 
 GPUs marked **bf16** (RTX 30 series and newer, A-series, L4, H100) train faster and can run serving with vLLM.
-
-## For platform admins
-Renting uses the platform's [Vast.ai](https://vast.ai) account. Set these in the API and worker `.env`:
-
-| Setting | What it does |
-| --- | --- |
-| `FORGE_VAST_API_KEY` | The Vast API key. Empty turns renting off. |
-| `FORGE_VAST_MAX_HOURLY_USD` | The most a GPU may cost per hour at Vast (default 2.0). |
-| `FORGE_VAST_MIN_VRAM_GB` | The least GPU memory offered (default 8). |
-| `FORGE_VAST_REGIONS` | Only offer GPUs in these countries, e.g. `US,CA,DE`. Empty is anywhere. |
-| `FORGE_VAST_IMAGE`, `FORGE_VAST_DISK_GB` | The image and disk each GPU starts with (default `vastai/pytorch`, 40 GB). |
-| `FORGE_SSH_PUBLIC_KEY` | The key the worker connects with. Empty reads `~/.ssh/id_*.pub`. |
-| `FORGE_RENTAL_PREPAY_HOURS` | Hours of credit needed to rent (default 1). |
-| `FORGE_RENTAL_START_TIMEOUT_MIN` | Minutes before a GPU that doesn't come up is given back (default 25). |
-
-People pay Vast's price times `FORGE_CREDIT_MARKUP`. The default worker checks rentals every 20 seconds, bills them every pass and gives back any that end; check your Vast account now and then for anything left running.
