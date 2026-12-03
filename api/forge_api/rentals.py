@@ -117,8 +117,9 @@ def catalog() -> list[dict]:
 # Vast limits how many offer rows a day an account may search, so everyone shares one search every few minutes
 # (renting tries the next machine of the same kind when one was taken meanwhile). When Vast refuses, the last list
 # found is shown.
-OFFERS_TTL = 300.0
-OFFERS_ROWS = 200
+# (the quota is 20,000 rows a day: 150 rows every 15 minutes is 14,400 at most)
+OFFERS_TTL = 900.0
+OFFERS_ROWS = 150
 _offers_cache: tuple[float, list[dict]] | None = None
 
 
@@ -134,7 +135,7 @@ def offers_raw_all(fresh: bool = False) -> list[dict]:
         raw = vast.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd, regions=regions, limit=OFFERS_ROWS)
     except vast.VastError:
         if _offers_cache is not None:  # e.g. the daily search quota: keep showing the last list
-            _offers_cache = (now - OFFERS_TTL + 60, _offers_cache[1])  # try again in a minute
+            _offers_cache = (now - OFFERS_TTL + 300, _offers_cache[1])  # try again in 5 minutes
             return _offers_cache[1]
         raise
     items = [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
