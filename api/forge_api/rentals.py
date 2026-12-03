@@ -103,19 +103,46 @@ def offers_raw_all() -> list[dict]:
     return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
 
 
-def rent(db: Session, user: User, offer_id: int) -> GpuRental:
-    """Rent this offer for the user's workspace. Raises RentalError."""
+def rent(
+    db: Session,
+    user: User,
+    offer_id: int,
+    gpu: str | None = None,
+    vram_gb: float | None = None,
+    price: float | None = None,
+) -> GpuRental:
+    """Rent this offer for the user's workspace. Raises RentalError.
+
+    The list people pick from is a minute old at most, and others rent too: when the exact offer is gone (or gets
+    taken while renting), the same GPU from another machine is rented instead, as long as it costs no more than 10%
+    above the price they saw."""
     s = get_settings()
     if not vast.enabled():
         raise RentalError(503, "no GPUs are free right now; try again in a little while")
     if (r := active(db, user.org_id)) is not None:
         raise RentalError(409, f"your workspace already has a GPU ({r.gpu}, {r.status}); stop it first")
-    found = next((o for o in offers(offer_id=int(offer_id)) if o["id"] == int(offer_id)), None)
-    if found is None:
-        raise RentalError(404, "that GPU was just taken or is no longer offered; pick another")
-    price = found["price_hourly_usd"]
+    free = offers_raw_all()
+    exact = next((o for o in free if o["id"] == int(offer_id)), None)
+    if exact is not None:
+        gpu, vram_gb, price = exact["gpu"], exact["vram_gb"], price or exact["price_hourly_usd"]
+    candidates = [exact] if exact is not None else []
+    if gpu and vram_gb and price:
+        candidates += sorted(
+            (
+                o
+                for o in free
+                if o["gpu"] == gpu
+                and round(o["vram_gb"]) == round(vram_gb)
+                and o["price_hourly_usd"] <= price * 1.1
+                and (exact is None or o["id"] != exact["id"])
+            ),
+            key=lambda o: o["price_hourly_usd"],
+        )
+    if not candidates:
+        raise RentalError(404, f"every {gpu or 'GPU of that kind'} was just taken; pick another from the list")
+    most = max(o["price_hourly_usd"] for o in candidates[:3])
     if charges(user):
-        need = math.ceil(price * s.rental_prepay_hours * 100)
+        need = math.ceil(most * s.rental_prepay_hours * 100)
         have = balance(db, user.id)
         if have < need:
             raise RentalError(
@@ -124,11 +151,17 @@ def rent(db: Session, user: User, offer_id: int) -> GpuRental:
                 f"and you have ${have / 100:.2f}; add credit first",
             )
     target = f"gpu-{secrets.token_hex(4)}"
-    try:
-        iid = vast.client().rent(int(offer_id), f"ancore {target}")
-    except vast.VastError as e:
-        print(f"rent {offer_id} for {user.email}: {e}", flush=True)  # the detail stays in the server log
-        raise RentalError(502, "that GPU couldn't be set up for you (it may have just been taken); pick another") from e
+    found, iid = None, None
+    for o in candidates[:3]:  # a machine can be taken between listing and renting: try the next one like it
+        try:
+            iid = vast.client().rent(int(o["id"]), f"ancore {target}")
+            found = o
+            break
+        except vast.VastError as e:
+            print(f"rent {o['id']} for {user.email}: {e}", flush=True)  # the detail stays in the server log
+    if found is None:
+        raise RentalError(502, f"every {gpu} was just taken; pick another from the list")
+    offer_id, price = found["id"], found["price_hourly_usd"]
     markup = s.credit_markup if s.credits_enabled else 1.0
     row = GpuRental(
         org_id=user.org_id,

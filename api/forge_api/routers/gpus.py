@@ -56,13 +56,17 @@ def list_offers(
 
 class RentIn(BaseModel):
     offer_id: int
+    # what the list showed: when that exact machine is gone, the same GPU from another one is rented instead
+    gpu: str | None = None
+    vram_gb: float | None = None
+    price_hourly_usd: float | None = None
 
 
 @router.post("/rent", status_code=201)
 def rent(body: RentIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     _member(user)
     try:
-        r = rentals.rent(db, user, body.offer_id)
+        r = rentals.rent(db, user, body.offer_id, body.gpu, body.vram_gb, body.price_hourly_usd)
     except rentals.RentalError as e:
         raise HTTPException(e.status, str(e)) from e
     return rentals.out(db, r)

@@ -87,12 +87,11 @@ class Vast:
         }
         if gpu:
             q["gpu_name"] = {"eq": gpu}
-        if offer_id is not None:
-            q["id"] = {"eq": int(offer_id)}
         if regions:
             q["geolocation"] = {"in": regions}
         try:
-            return self._json(self.http.post("/api/v0/bundles/", json=q)).get("offers") or []
+            rows = self._json(self.http.post("/api/v0/bundles/", json=q)).get("offers") or []
+            return [o for o in rows if offer_id is None or o.get("id") == int(offer_id)]
         except httpx.HTTPError as e:
             raise VastError(f"GPU capacity didn't answer: {e}") from e
 

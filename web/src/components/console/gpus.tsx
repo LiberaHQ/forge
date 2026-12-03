@@ -63,7 +63,7 @@ export function GpusPage() {
   const { data: rentals, error: rErr, reload } = useApi<Rentals>("/v1/gpus/rentals", 5000);
   const { data: credits } = useApi<Credits>("/v1/credits", 30000);
   const current = rentals?.current ?? null;
-  const { data: offers, error: oErr } = useApi<Offers>(current ? null : "/v1/gpus/offers", 60000);
+  const { data: offers, error: oErr, reload: reloadOffers } = useApi<Offers>(current ? null : "/v1/gpus/offers", 30000);
   const [pick, setPick] = useState<Offer | null>(null);
   const [info, setInfo] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,8 +74,8 @@ export function GpusPage() {
 
   async function rent(o: Offer) {
     setBusy(true); setErr(null);
-    try { await post("/v1/gpus/rent", { offer_id: o.id }); setPick(null); await reload(); }
-    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    try { await post("/v1/gpus/rent", { offer_id: o.id, gpu: o.gpu, vram_gb: o.vram_gb, price_hourly_usd: o.price_hourly_usd }); setPick(null); await reload(); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); setPick(null); reloadOffers(); }
     finally { setBusy(false); }
   }
   async function stop(r: Rental) {

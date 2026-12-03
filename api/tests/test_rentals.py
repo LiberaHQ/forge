@@ -227,3 +227,37 @@ def test_renting_is_off_without_a_key(client, make_user, monkeypatch):
     h = make_user("a@x.com")
     assert client.get("/v1/gpus/offers", headers=h).json()["enabled"] is False
     assert client.post("/v1/gpus/rent", json={"offer_id": 1}, headers=h).status_code == 503
+
+
+def test_a_taken_gpu_is_swapped_for_the_same_kind(client, make_user, fake):
+    h = make_user("a@x.com")
+    _grant("a@x.com", 5)
+    # the machine on the list (id 99) is gone: another RTX 3090 at the price shown is rented instead
+    body = {"offer_id": 99, "gpu": "RTX 3090", "vram_gb": 24, "price_hourly_usd": 0.21}
+    r = client.post("/v1/gpus/rent", json=body, headers=h)
+    assert r.status_code == 201, r.text
+    assert fake.rented == [11] and r.json()["gpu"] == "RTX 3090"
+    # nothing like it left at that price: a clear message, nothing rented
+    h2 = make_user("b@x.com")
+    _grant("b@x.com", 5)
+    body = {"offer_id": 98, "gpu": "RTX 4090", "vram_gb": 24, "price_hourly_usd": 0.5}
+    r = client.post("/v1/gpus/rent", json=body, headers=h2)
+    assert r.status_code == 404 and "taken" in r.json()["detail"]
+    assert fake.rented == [11]
+
+
+def test_renting_moves_on_when_the_machine_is_taken_meanwhile(client, make_user, fake):
+    h = make_user("a@x.com")
+    _grant("a@x.com", 5)
+    real = fake.rent
+    fake.taken = {12}
+
+    def rent(offer_id, label):
+        if offer_id in fake.taken:
+            raise vast.VastError("no longer available")
+        return real(offer_id, label)
+
+    fake.rent = rent
+    r = client.post("/v1/gpus/rent", json={"offer_id": 12}, headers=h)
+    assert r.status_code == 502 and "taken" in r.json()["detail"]  # no other RTX 2080 Ti: nothing rented
+    assert fake.rented == []
