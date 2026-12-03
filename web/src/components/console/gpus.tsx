@@ -11,7 +11,36 @@ import { PageHeader } from "./pages";
 
 interface Offer {
   id: number; gpu: string; vram_gb: number; price_hourly_usd: number; cpu_ram_gb: number; disk_gb: number;
-  location: string; reliability: number; download_mbps: number; bf16: boolean; available?: number;
+  location: string; reliability: number; download_mbps: number; bf16: boolean; available?: number; cpu_cores?: number;
+}
+
+/** What kind of card it is, from its name. */
+const FAMILIES: { test: RegExp; text: string }[] = [
+  { test: /H100|H200|B200/, text: "NVIDIA's top datacenter GPU. The fastest option for training and serving large models." },
+  { test: /A100/, text: "NVIDIA Ampere datacenter GPU. Built for training large models, with lots of fast memory." },
+  { test: /L40|L4\b/, text: "NVIDIA Ada datacenter GPU. Efficient and modern, good for both training and serving." },
+  { test: /RTX 50/, text: "NVIDIA's newest consumer generation (Blackwell, 2025). Fast bf16 training and serving." },
+  { test: /RTX 40/, text: "NVIDIA Ada Lovelace consumer card (2022). Modern and efficient, fast bf16 training." },
+  { test: /RTX 30/, text: "NVIDIA Ampere consumer card (2020). Trains in bf16 and runs serving with vLLM. Great value." },
+  { test: /A6000|A5000|A4000|A4500|RTX A/, text: "NVIDIA Ampere workstation card. bf16 training, reliable, often with more memory than gaming cards." },
+  { test: /RTX 6000 ADA|RTX 4000 ADA|RTX 5000 ADA/, text: "NVIDIA Ada workstation card. Modern, bf16, plenty of memory." },
+  { test: /T4/, text: "NVIDIA Turing datacenter card, low power. Fine for serving and small training jobs; no bf16." },
+  { test: /V100/, text: "NVIDIA Volta datacenter card (2017). Strong in fp16, but no bf16, so training is slower than newer cards." },
+  { test: /Q RTX|QUADRO RTX|RTX 20|2070|2080|2060|TITAN RTX/, text: "NVIDIA Turing card (2018). No bf16: trains in fp16 or fp32, slower. Fine for small models on a budget." },
+  { test: /GTX|P40|P100|P4000|P5000|P6000|TITAN X|TITAN XP/, text: "NVIDIA Pascal card (2016). An older generation without tensor cores: the cheapest way to try things, but slow to train." },
+];
+function describe(name: string): string {
+  const n = name.toUpperCase();
+  return FAMILIES.find((f) => f.test.test(n))?.text ?? "An NVIDIA GPU.";
+}
+
+/** Roughly the biggest model it trains (LoRA) and serves, by memory. */
+function fits(vram: number): { train: string; serve: string } {
+  if (vram < 10) return { train: "about 0.6B parameters", serve: "about 1.5B parameters" };
+  if (vram < 16) return { train: "about 1.5B parameters", serve: "about 3B parameters" };
+  if (vram < 32) return { train: "about 4B parameters", serve: "about 8B parameters" };
+  if (vram < 48) return { train: "about 8B parameters", serve: "about 14B parameters" };
+  return { train: "about 14B parameters or more", serve: "about 32B parameters" };
 }
 
 const GROUPS = [
@@ -36,6 +65,7 @@ export function GpusPage() {
   const current = rentals?.current ?? null;
   const { data: offers, error: oErr } = useApi<Offers>(current ? null : "/v1/gpus/offers", 60000);
   const [pick, setPick] = useState<Offer | null>(null);
+  const [info, setInfo] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -89,18 +119,18 @@ export function GpusPage() {
                         <table className="w-full text-sm">
                           <thead className="text-left text-xs uppercase text-zinc-500">
                             <tr><th className="py-2 pr-4">GPU</th><th className="pr-4">Memory</th><th className="pr-4">Per hour</th>
-                              <th className="pr-4">Per day</th><th className="pr-4">Free now</th><th /></tr>
+                              <th className="pr-4">Per day</th><th /></tr>
                           </thead>
                           <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                             {rows.map((o) => (
-                              <tr key={o.id} className={pick?.id === o.id ? "bg-ember-50 dark:bg-ember-500/10" : ""}>
+                              <tr key={o.id} onClick={() => setInfo(o)} title="More about this GPU"
+                                className={`cursor-pointer hover:bg-zinc-50 dark:hover:bg-white/5 ${pick?.id === o.id ? "bg-ember-50 dark:bg-ember-500/10" : ""}`}>
                                 <td className="py-2.5 pr-4 font-medium">{o.gpu}
                                   {o.bf16 && <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-[11px] font-medium text-green-800 dark:bg-green-500/15 dark:text-green-300">bf16</span>}</td>
                                 <td className="pr-4">{o.vram_gb} GB</td>
                                 <td className="pr-4 font-medium">{usd(o.price_hourly_usd)}</td>
                                 <td className="pr-4 text-zinc-500">{usd(o.price_hourly_usd * 24)}</td>
-                                <td className="pr-4 text-zinc-500">{o.available ?? 1}</td>
-                                <td className="py-2 text-right"><Button variant="ghost" onClick={() => setPick(o)}>Rent</Button></td>
+                                <td className="py-2 text-right" onClick={(e) => e.stopPropagation()}><Button variant="ghost" onClick={() => setPick(o)}>Rent</Button></td>
                               </tr>
                             ))}
                           </tbody>
@@ -130,6 +160,8 @@ export function GpusPage() {
           </Card>
         )}
 
+        {info && <GpuInfo o={info} close={() => setInfo(null)} rent={() => { setPick(info); setInfo(null); }} />}
+
         {rentals && rentals.past.length > 0 && (
           <Card title="Earlier GPUs">
             <ul className="divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
@@ -146,6 +178,55 @@ export function GpusPage() {
         )}
       </div>
     </>
+  );
+}
+
+function GpuInfo({ o, close, rent }: { o: Offer; close: () => void; rent: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [close]);
+  const f = fits(o.vram_gb);
+  const facts: [string, string][] = [
+    ["GPU memory", `${o.vram_gb} GB`],
+    ["Price", `${usd(o.price_hourly_usd)} an hour, about ${usd(o.price_hourly_usd * 24)} a day`],
+    ["Trains (LoRA) up to", f.train],
+    ["Serves up to", f.serve],
+    ["Precision", o.bf16 ? "bf16: fast training, vLLM serving" : "fp16 / fp32: slower training, no vLLM"],
+    ...(o.cpu_cores ? [["CPU", `${o.cpu_cores} cores`] as [string, string]] : []),
+    ...(o.cpu_ram_gb ? [["System memory", `${o.cpu_ram_gb} GB`] as [string, string]] : []),
+    ["Disk", "40 GB for your models and data"],
+    ...(o.location ? [["Location", o.location] as [string, string]] : []),
+    ["Uptime record", `${(o.reliability * 100).toFixed(1)}%`],
+    ...(o.download_mbps ? [["Download speed", `${o.download_mbps} Mbps`] as [string, string]] : []),
+  ];
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={close} role="dialog" aria-modal>
+      <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-xl dark:border-[#34373f] dark:bg-[#1c1d22]"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-lg font-semibold">{o.gpu}
+              {o.bf16 && <span className="rounded bg-green-100 px-1.5 py-0.5 text-[11px] font-medium text-green-800 dark:bg-green-500/15 dark:text-green-300">bf16</span>}</div>
+            <p className="mt-1 text-sm text-zinc-500">{describe(o.gpu)}</p>
+          </div>
+          <button aria-label="Close" className="text-zinc-400 hover:text-zinc-700" onClick={close}>✕</button>
+        </div>
+        <dl className="mt-4 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+          {facts.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4 py-1.5">
+              <dt className="text-zinc-500">{k}</dt><dd className="text-right font-medium">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-xs text-zinc-500">Model sizes are rough guides for fine-tuning with LoRA and serving in 16-bit.</p>
+        <div className="mt-4 flex gap-3">
+          <Button onClick={rent}>Rent for {usd(o.price_hourly_usd)}/hour</Button>
+          <Button variant="ghost" onClick={close}>Close</Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

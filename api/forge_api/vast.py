@@ -173,6 +173,7 @@ def offer_out(o: dict, markup: float) -> dict:
         "vram_mib": int(o.get("gpu_ram") or 0),
         "price_hourly_usd": round(float(o.get("dph_total") or 0) * markup, 4),
         "cpu_ram_gb": round((o.get("cpu_ram") or 0) / 1024),
+        "cpu_cores": int(o.get("cpu_cores_effective") or o.get("cpu_cores") or 0),
         "disk_gb": round(float(o.get("disk_space") or 0)),
         "location": o.get("geolocation") or "",
         "reliability": round(float(o.get("reliability2") or o.get("reliability") or 0), 4),
