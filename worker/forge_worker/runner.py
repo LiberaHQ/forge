@@ -76,9 +76,13 @@ def claim_next(compute: str | None = None, pinned_only: bool = False) -> uuid.UU
         from forge_api.models import GpuRental, Project
         from forge_api.rentals import private_targets
 
-        # a workspace with its own rented GPU runs everything there; that GPU runs only that workspace's runs
+        # a workspace with a default rented GPU runs there what names no GPU; a rented GPU runs only its workspace's
         private = private_targets(db)
-        rented = set(db.scalars(select(GpuRental.org_id).where(GpuRental.status == "ready")))
+        # workspace -> its default rented GPU (ready): runs that name no GPU go there
+        rented = {
+            r.org_id: r.target_name
+            for r in db.scalars(select(GpuRental).where(GpuRental.status == "ready", GpuRental.is_default.is_(True)))
+        }
         my_org = private.get(name)
         orgs: dict = {}
 
@@ -92,9 +96,10 @@ def claim_next(compute: str | None = None, pinned_only: bool = False) -> uuid.UU
             rc = run_compute(r)
             if rc is not None:
                 return rc == compute
-            if my_org is not None:  # this is a rented GPU
-                return org_of(r) == my_org
-            if org_of(r) in rented:  # that workspace's own GPU takes it
+            shared = bool((r.spec or {}).get("shared_gpu"))  # asked for the shared GPU
+            if my_org is not None:  # this is a rented GPU: its workspace's runs that name no GPU, if it's the default
+                return not shared and rented.get(org_of(r)) == name
+            if not shared and org_of(r) in rented:  # that workspace's default GPU takes it
                 return False
             return not pinned_only and name not in ((r.spec or {}).get("avoid") or [])
 

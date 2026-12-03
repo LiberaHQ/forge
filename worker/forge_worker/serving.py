@@ -94,16 +94,11 @@ class ServingManager:
         # server answers for: a workspace on its own rented GPU keeps its own state).
         with SessionLocal() as db:
             from forge_api.models import Project
-            from forge_api.serving_switch import node_id_for
+            from forge_api.serving_switch import node_id_for_deployment
 
-            mine: dict = {}
             for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
                 p = db.get(Project, d.project_id)
-                if p is None:
-                    continue
-                if p.org_id not in mine:
-                    mine[p.org_id] = node_id_for(db, p.org_id) == self.node_id
-                if mine[p.org_id]:
+                if p is not None and node_id_for_deployment(db, d, p.org_id) == self.node_id:
                     d.status = DeploymentStatus.provisioning
             db.commit()
 
@@ -168,6 +163,10 @@ class ServingManager:
                 .join(Project, Project.id == Deployment.project_id)
                 .where(Deployment.status != DeploymentStatus.failed, Project.org_id.in_(on) if on else False)
             ).all()
+            from forge_api.serving_switch import node_id_for_deployment
+
+            # each deployment is served on one GPU: the one it names, else its workspace's default
+            rows = [(d, ck) for d, ck in rows if node_id_for_deployment(db, d) == self.node_id]
             wanted: dict[str, str] = {}
             keep: set[str] = set()  # the live version keeps serving while a new one loads
             for d, ck in rows:
