@@ -90,7 +90,7 @@ interface ServingStatus {
   desired: boolean; base_model: string; healthy: boolean; heartbeat_seconds_ago: number | null; message: string | null;
   machine: string | null; changed_at: string | null; seconds_since_change: number | null; typical_start_seconds: number;
   stop_seconds: number; eta_seconds: number | null; busy_seconds_left: number | null; price_per_hour_usd: number | null;
-  shared?: boolean;
+  shared?: boolean; own_gpu?: boolean;
   gpu_busy_with: { id: string | null; kind: string } | null;
 }
 
@@ -206,7 +206,8 @@ export function ServingCard() {
 
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-zinc-500">
             <span>Base model <span className="font-mono text-zinc-700 dark:text-zinc-300">{st.base_model}</span></span>
-            {st.desired && st.machine && <span>on GPU <b className="font-medium text-zinc-700 dark:text-zinc-300">{st.machine}</b> of the pool</span>}
+            {st.own_gpu ? <Link href="/gpus" className="text-ember-500 hover:underline">on your own rented GPU</Link>
+              : st.desired && st.machine && <span>on GPU <b className="font-medium text-zinc-700 dark:text-zinc-300">{st.machine}</b> of the pool</span>}
             {st.gpu_busy_with && st.state !== "starting" && (st.gpu_busy_with.id
               ? <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>
               // a run in a project you can't see: the server leaves its id out

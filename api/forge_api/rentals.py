@@ -1,0 +1,329 @@
+"""Renting a GPU for one workspace.
+
+1. rent(): someone picks a Vast offer on the GPUs page. Needs credit for FORGE_RENTAL_PREPAY_HOURS of the price.
+   The platform's Vast account rents it; a GpuRental row (status "starting") tracks it.
+2. tick() (the default worker, every pass): once Vast reports the machine running with an SSH address, it becomes a
+   private compute target of that workspace (named target_name); the worker pool starts a worker for it, which
+   installs the trainer on first use. When that worker sees the GPU answer, the rental is "ready": from then on the
+   workspace's runs and its serving go there and nowhere else, and nobody else's do.
+3. bill_rentals(): per minute from the renter's credit at price_hourly_usd (Vast's price x FORGE_CREDIT_MARKUP),
+   from ready until it ends. Runs on it cost nothing extra, and serving on it has no serving charge.
+4. stop() (or credit running out, or Vast losing the machine): the machine is given back to Vast and its compute
+   target removed; the workspace goes back to the shared GPU (runs queued for the rental go back to the shared queue).
+
+A GPU that isn't reachable within FORGE_RENTAL_START_TIMEOUT_MIN is given back and not charged."""
+
+from __future__ import annotations
+
+import math
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import notify, vast
+from .credits import balance, charges, meter
+from .models import ComputeTarget, GpuRental, MachineStatus, Run, RunStatus, ServingNode, User
+from .settings import get_settings
+
+ACTIVE = ("starting", "ready", "stopping")
+STALE = timedelta(seconds=150)
+
+
+class RentalError(Exception):
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+
+
+def active(db: Session, org_id: uuid.UUID) -> GpuRental | None:
+    return db.scalar(
+        select(GpuRental)
+        .where(GpuRental.org_id == org_id, GpuRental.status.in_(ACTIVE))
+        .order_by(GpuRental.created_at.desc())
+    )
+
+
+def private_targets(db: Session) -> dict[str, uuid.UUID]:
+    """Compute target name -> workspace, for every rented GPU still in use."""
+    return {r.target_name: r.org_id for r in db.scalars(select(GpuRental).where(GpuRental.status.in_(ACTIVE)))}
+
+
+def is_rental_target(db: Session, name: str | None) -> bool:
+    return bool(name) and db.scalar(select(GpuRental.id).where(GpuRental.target_name == name)) is not None
+
+
+def ready_target(db: Session, org_id: uuid.UUID) -> str | None:
+    r = db.scalar(select(GpuRental).where(GpuRental.org_id == org_id, GpuRental.status == "ready").limit(1))
+    return r.target_name if r is not None else None
+
+
+def offers(
+    gpu: str | None = None,
+    min_vram_gb: float | None = None,
+    max_price: float | None = None,
+    offer_id: int | None = None,
+) -> list[dict]:
+    """Offers people can rent, at Ancore's price. Filters: GPU name, least VRAM, most per hour (Ancore's price)."""
+    s = get_settings()
+    markup = s.credit_markup if s.credits_enabled else 1.0
+    cap = s.vast_max_hourly_usd
+    if max_price is not None:
+        cap = min(cap, max_price / markup)
+    vram = max(float(s.vast_min_vram_gb), float(min_vram_gb or 0))
+    regions = [r.strip() for r in s.vast_regions.split(",") if r.strip()] or None
+    raw = vast.client().offers(vram, cap, gpu=gpu or None, regions=regions, limit=60, offer_id=offer_id)
+    return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
+
+
+def rent(db: Session, user: User, offer_id: int) -> GpuRental:
+    """Rent this offer for the user's workspace. Raises RentalError."""
+    s = get_settings()
+    if not vast.enabled():
+        raise RentalError(503, "renting GPUs is off on this platform")
+    if (r := active(db, user.org_id)) is not None:
+        raise RentalError(409, f"your workspace already has a GPU ({r.gpu}, {r.status}); stop it first")
+    found = next((o for o in offers(offer_id=int(offer_id)) if o["id"] == int(offer_id)), None)
+    if found is None:
+        raise RentalError(404, "that GPU was just taken or is no longer offered; pick another")
+    price = found["price_hourly_usd"]
+    if charges(user):
+        need = math.ceil(price * s.rental_prepay_hours * 100)
+        have = balance(db, user.id)
+        if have < need:
+            raise RentalError(
+                402,
+                f"not enough credit: renting this GPU needs ${need / 100:.2f} ({s.rental_prepay_hours:g} hour) "
+                f"and you have ${have / 100:.2f}; add credit first",
+            )
+    target = f"gpu-{secrets.token_hex(4)}"
+    try:
+        iid = vast.client().rent(int(offer_id), f"ancore {target}")
+    except vast.VastError as e:
+        raise RentalError(502, f"couldn't rent that GPU: {e}") from e
+    markup = s.credit_markup if s.credits_enabled else 1.0
+    row = GpuRental(
+        org_id=user.org_id,
+        user_id=user.id,
+        offer_id=int(offer_id),
+        instance_id=iid,
+        gpu=found["gpu"],
+        vram_mib=found["vram_mib"],
+        location=found["location"],
+        cost_hourly_usd=round(price / markup, 4),
+        price_hourly_usd=price,
+        status="starting",
+        message="Vast is starting the machine",
+        target_name=target,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def stop(db: Session, r: GpuRental, why: str = "stopped") -> None:
+    """Ask for the machine to be given back (tick() finishes it). No commit."""
+    if r.status in ("ended", "failed"):
+        return
+    r.status = "stopping"
+    r.message = why
+
+
+def _end(db: Session, r: GpuRental, status: str, message: str) -> None:
+    """Give the machine back to Vast (if it still has it) and take it out of the pool."""
+    if r.instance_id:
+        vast.client().destroy(r.instance_id)  # raises VastError: tried again next pass
+    if r.status == "ready" or r.billed_at is not None:
+        _bill_one(db, r, datetime.now(UTC))
+    r.status, r.message, r.ended_at = status, message, datetime.now(UTC)
+    c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == r.target_name))
+    if c is not None:
+        db.delete(c)
+    if (ms := db.get(MachineStatus, r.target_name)) is not None:
+        db.delete(ms)
+    if (n := db.get(ServingNode, r.target_name)) is not None:
+        db.delete(n)
+    # a job still on it can't finish there; runs waiting for it go back to the shared queue
+    from .services import transition
+
+    for run in db.scalars(select(Run).where(Run.status.in_((RunStatus.provisioning, RunStatus.running)))):
+        if (run.spec or {}).get("compute") == r.target_name:
+            transition(db, run, RunStatus.failed, f"your rented GPU was given back while this ran ({message})")
+    for run in db.scalars(select(Run).where(Run.status == RunStatus.queued)):
+        if (run.spec or {}).get("compute") == r.target_name:
+            spec = {k: v for k, v in run.spec.items() if k not in ("compute", "auto_compute")}
+            run.spec = spec
+    db.flush()
+    from .serving_switch import sync
+
+    sync(db)
+
+
+def tick(db: Session) -> list[str]:
+    """Move every rental along. Returns what happened, for the worker's log. Commits."""
+    if not vast.enabled():
+        return []
+    s = get_settings()
+    now = datetime.now(UTC)
+    said: list[str] = []
+    for r in list(db.scalars(select(GpuRental).where(GpuRental.status.in_(ACTIVE)))):
+        try:
+            if r.status == "stopping":
+                _end(db, r, "ended", r.message or "stopped")
+                said.append(f"{r.target_name}: given back")
+                db.commit()
+                continue
+            inst = vast.client().instance(r.instance_id) if r.instance_id else None
+            if inst is None:
+                _end(db, r, "failed" if r.status == "starting" else "ended", "Vast no longer has this machine")
+                said.append(f"{r.target_name}: gone at Vast")
+                _tell(
+                    db,
+                    r,
+                    "Your rented GPU is gone",
+                    f"Vast no longer has your {r.gpu}, so it was removed. "
+                    "Your runs and serving are back on the shared GPU.",
+                )
+                db.commit()
+                continue
+            if r.status == "starting":
+                said += _starting(db, r, inst, now, s.rental_start_timeout_min)
+            elif r.status == "ready" and inst.get("actual_status") not in ("running", None):
+                r.message = f"Vast reports the machine {inst.get('actual_status')}"
+            db.commit()
+        except vast.VastError as e:
+            db.rollback()
+            said.append(f"{r.target_name}: {e}")
+    return said
+
+
+def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min: int) -> list[str]:
+    created = r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=UTC)
+    if now - created > timedelta(minutes=timeout_min):
+        _end(db, r, "failed", f"the GPU didn't come up within {timeout_min} minutes; given back, not charged")
+        _tell(
+            db,
+            r,
+            "Your GPU didn't start",
+            f"The {r.gpu} you rented didn't come up within {timeout_min} minutes, "
+            "so it was given back. You were not charged. Try another one on the GPUs page.",
+        )
+        return [f"{r.target_name}: start timed out"]
+    st = inst.get("actual_status") or inst.get("cur_state") or "starting"
+    if st != "running":
+        r.message = f"Vast is starting the machine ({st})"
+        return []
+    addr = vast.ssh_address(inst)
+    if addr is None:
+        r.message = "running, waiting for its SSH address"
+        return []
+    host, port = addr
+    c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == r.target_name))
+    if c is None:
+        c = ComputeTarget(
+            org_id=r.org_id,
+            name=r.target_name,
+            ssh_host=host,
+            ssh_port=port,
+            ssh_user="root",
+            gpu=f"{r.gpu} {round(r.vram_mib / 1024)}GB",
+            hourly_usd=0.0,  # billed as a rental, not per run
+            max_runtime_min=24 * 60,
+            max_cost_usd=1000.0,
+        )
+        db.add(c)
+        r.ssh_host, r.ssh_port = host, port
+        r.message = "connecting to the GPU"
+        return [f"{r.target_name}: running at {host}:{port}, added to the pool"]
+    c.ssh_host, c.ssh_port = host, port
+    r.ssh_host, r.ssh_port = host, port
+    ms = db.get(MachineStatus, r.target_name)
+    if ms is not None and ms.healthy and ms.checked_at is not None:
+        checked = ms.checked_at if ms.checked_at.tzinfo else ms.checked_at.replace(tzinfo=UTC)
+        if now - checked < STALE:
+            r.status, r.ready_at, r.billed_at = "ready", now, now
+            r.message = "ready: your runs and serving use this GPU"
+            db.flush()
+            from .serving_switch import sync
+
+            sync(db)
+            _tell(
+                db,
+                r,
+                "Your GPU is ready",
+                f"Your {r.gpu} is ready. Your workspace's training, evals and serving "
+                f"now run on it, billed at ${r.price_hourly_usd:.3f}/hour. Stop it on the GPUs page when you're done.",
+            )
+            return [f"{r.target_name}: ready"]
+    r.message = (ms.message if ms is not None and ms.message else "connecting to the GPU")[:300]
+    return []
+
+
+def _tell(db: Session, r: GpuRental, subject: str, text: str) -> None:
+    user = db.get(User, r.user_id) if r.user_id else None
+    try:
+        notify.alert(user, "gpu_rental", f"Ancore: {subject.lower()}", text)
+    except Exception:  # noqa: BLE001 - a message that can't be sent never blocks the rental
+        pass
+
+
+def _bill_one(db: Session, r: GpuRental, now: datetime) -> None:
+    if r.billed_at is None:
+        r.billed_at = now
+        return
+    billed = r.billed_at if r.billed_at.tzinfo else r.billed_at.replace(tzinfo=UTC)
+    secs = int((now - billed).total_seconds())
+    r.billed_at = now
+    user = db.get(User, r.user_id) if r.user_id else None
+    if secs <= 0 or user is None or not charges(user):
+        return
+    rate = r.price_hourly_usd
+    meter(db, user.id, "gpu", f"gpu:{r.id}", f"{r.gpu} rented GPU", secs, lambda q: math.ceil(q / 3600 * rate * 100))
+
+
+def bill_rentals(db: Session) -> list[str]:
+    """Charge ready rentals up to now; stop the ones whose payer ran out of credit. Commits."""
+    now = datetime.now(UTC)
+    said = []
+    for r in db.scalars(select(GpuRental).where(GpuRental.status == "ready")):
+        _bill_one(db, r, now)
+        db.flush()
+        user = db.get(User, r.user_id) if r.user_id else None
+        if user is not None and charges(user) and balance(db, user.id) <= 0:
+            stop(db, r, "stopped: out of credit")
+            said.append(f"{r.target_name}: stopped, {user.email} is out of credit")
+            _tell(
+                db,
+                r,
+                "Your rented GPU was stopped",
+                f"Your {r.gpu} was given back because your credit ran out. "
+                "Your work is saved; runs and serving are back on the shared GPU. Add credit to rent again.",
+            )
+    db.commit()
+    return said
+
+
+def out(db: Session, r: GpuRental) -> dict:
+    now = datetime.now(UTC)
+    start = r.ready_at
+    end = r.ended_at or now
+    hours = (end - (start if start.tzinfo else start.replace(tzinfo=UTC))).total_seconds() / 3600 if start else 0.0
+    ms = db.get(MachineStatus, r.target_name)
+    return {
+        "id": str(r.id),
+        "gpu": r.gpu,
+        "vram_gb": round(r.vram_mib / 1024, 1),
+        "location": r.location,
+        "price_hourly_usd": r.price_hourly_usd,
+        "status": r.status,
+        "message": r.message,
+        "target": r.target_name,
+        "busy": bool(ms and ms.busy_run_id),
+        "created_at": r.created_at,
+        "ready_at": r.ready_at,
+        "ended_at": r.ended_at,
+        "hours": round(hours, 3),
+        "cost_usd": round(hours * r.price_hourly_usd, 2),
+    }

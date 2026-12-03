@@ -17,6 +17,7 @@ from .routers import (
     credits,
     deploy,
     evals,
+    gpus,
     harnesses,
     org,
     projects,
@@ -63,6 +64,7 @@ app.include_router(scim.router)
 app.include_router(access.router)
 app.include_router(credits.router)
 app.include_router(activity.router)
+app.include_router(gpus.router)
 
 
 @app.get("/health")

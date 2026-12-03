@@ -11,6 +11,7 @@ function I({ d, ...p }: { d: string | string[] } & Omit<SVGProps<SVGSVGElement>,
 }
 
 export const Icons = {
+  gpu: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M6 6h12v12H6z", "M9 9h6v6H9z", "M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"]} />,
   training: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M3 3v18h18", "M7 15l4-5 3 3 5-7"]} />,
   evals: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 12h.01"]} />,
   datasets: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z", "M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6", "M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"]} />,

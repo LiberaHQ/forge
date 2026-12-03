@@ -171,7 +171,7 @@ class DeploymentOut(BaseModel):
 def _out(db: Session, d: Deployment) -> DeploymentOut:
     p = db.get(Project, d.project_id)
     status = d.status
-    if status == DeploymentStatus.ready and (_node(db) is None or not serving_switch.is_on(db, p.org_id)):
+    if status == DeploymentStatus.ready and (_node(db, p.org_id) is None or not serving_switch.is_on(db, p.org_id)):
         # "ready" in the database means loaded the last time a server ran; nothing answers without one
         status = DeploymentStatus.offline
     return DeploymentOut(
@@ -320,8 +320,9 @@ async def _shadow(url: str, body: dict, dep_id: uuid.UUID) -> None:
         record_usage(dep_id, 0, 0, error=True)
 
 
-def _node(db: Session) -> ServingNode | None:
-    n = db.get(ServingNode, "default")
+def _node(db: Session, org_id=None) -> ServingNode | None:
+    """The model server that serves this workspace (its own rented GPU, or the shared one), if it answers."""
+    n = db.get(ServingNode, serving_switch.node_id_for(db, org_id) if org_id is not None else "default")
     if n is None or not n.healthy or not n.url or n.heartbeat_at is None:
         return None
     if (datetime.now(UTC) - n.heartbeat_at).total_seconds() > NODE_STALE_SECONDS:
@@ -368,9 +369,15 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
 def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """Everything you could chat with (the console's Chat page): your deployments with whether they answer right now,
     and your routers. status: ready, offline (no serving machine is up), provisioning or failed."""
-    up = _node(db) is not None
     on = serving_switch.orgs_on(db)
-    live = up and user.org_id in on  # your workspace's serving switch is on and the server answers
+    ups: dict = {}
+
+    def answers(org_id) -> bool:  # this workspace's serving is on and its model server answers
+        if org_id not in ups:
+            ups[org_id] = org_id in on and _node(db, org_id) is not None
+        return ups[org_id]
+
+    live = answers(user.org_id)
     rows = db.execute(
         select(Deployment, Project)
         .join(Project, Project.id == Deployment.project_id)
@@ -380,7 +387,7 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
     out = []
     for d, p in rows:
         status = d.status.value
-        if d.status == DeploymentStatus.ready and not (up and p.org_id in on):
+        if d.status == DeploymentStatus.ready and not answers(p.org_id):
             status = "offline"
         out.append(
             {
@@ -405,7 +412,7 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
                 "name": r.name,
                 "base_model": "",
                 "fine_tuned": True,
-                "status": "ready" if up and p.org_id in on else "offline",
+                "status": "ready" if answers(p.org_id) else "offline",
                 "defaults": {},
             }
         )
@@ -422,7 +429,7 @@ async def _decide(node_url: str, body: dict) -> dict:
 
 async def _decide_label(db: Session, dm: Deployment, messages: list[dict]) -> str | None:
     """The decision model's label for a chat request (routers with policy "decision")."""
-    node = _node(db)
+    node = _node(db, db.get(Project, dm.project_id).org_id)
     if node is None:
         return None
     try:
@@ -459,7 +466,7 @@ async def gateway_decide(request: Request, user: User = Depends(current_user), d
         return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}", 30)
-    node = _node(db)
+    node = _node(db, db.get(Project, row.project_id).org_id)
     if node is None:
         return oai_error(503, "no healthy serving machine right now", 30)
     public = body["model"]
@@ -556,7 +563,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
         return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:
         return oai_error(503, f"deployment is {row.status.value}" + (f": {row.error}" if row.error else ""), 30)
-    node = _node(db)
+    node = _node(db, db.get(Project, row.project_id).org_id)
     if node is None:
         return oai_error(503, "no healthy serving machine right now", 30)
     dep_id, upstream = row.id, f"{node.url}/v1/chat/completions"

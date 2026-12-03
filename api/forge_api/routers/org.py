@@ -771,7 +771,8 @@ def _machine(db: Session, name: str) -> dict:
         "detected_gpu": m.gpu if m else "",
         "problem": (m.message if m and not m.healthy else None) if fresh else "no worker has checked it recently",
         "busy_run_id": str(m.busy_run_id) if m and m.busy_run_id else None,
-        "serving": bool(node and node.desired and node.machine == name),
+        "serving": bool(node and node.desired and node.machine == name)
+        or bool((own := db.get(ServingNode, name)) and own.desired),
     }
 
 
@@ -788,6 +789,7 @@ def _compute_out(c, db: Session | None = None) -> dict:
         "max_cost_usd": c.max_cost_usd,
         "worker_online": alive,
         "start_worker": f"uv run python -m forge_worker --compute {c.name}",
+        "rented": bool(c.name.startswith("gpu-") and c.hourly_usd == 0),
     }
 
 
@@ -830,6 +832,10 @@ def delete_compute(name: str, user: User = Depends(require_admin), db: Session =
     c = db.scalar(select(ComputeTarget).where(ComputeTarget.org_id == user.org_id, ComputeTarget.name == name))
     if c is None:
         raise HTTPException(404, "compute target not found")
+    from ..rentals import is_rental_target
+
+    if is_rental_target(db, name):
+        raise HTTPException(409, "this is your rented GPU: stop it on the GPUs page instead")
     db.delete(c)
     db.commit()
     return Response(status_code=204)

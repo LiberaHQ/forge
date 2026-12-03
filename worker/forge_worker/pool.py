@@ -74,18 +74,28 @@ def set_busy(name: str, run_id: uuid.UUID | None) -> None:
         db.commit()
 
 
-def healthy_machines(db) -> dict[str, MachineStatus]:
+def private_machines(db) -> set[str]:
+    """Rented GPUs: each belongs to one workspace, never part of the shared pool."""
+    from forge_api.rentals import private_targets
+
+    return set(private_targets(db))
+
+
+def healthy_machines(db, shared_only: bool = True) -> dict[str, MachineStatus]:
     now = datetime.now(UTC)
+    private = private_machines(db) if shared_only else set()
     return {
         m.name: m
         for m in db.scalars(select(MachineStatus))
-        if m.healthy and m.checked_at is not None and now - m.checked_at < STALE
+        if m.healthy and m.checked_at is not None and now - m.checked_at < STALE and m.name not in private
     }
 
 
 def another_idle_machine(name: str) -> bool:
     """Is some other healthy machine free (not serving, no job)? Then the serving machine leaves jobs to it."""
     with SessionLocal() as db:
+        if name in private_machines(db):
+            return False  # a rented GPU only ever takes its own workspace's runs
         node = db.get(ServingNode, DEFAULT)
         serving_on = node.machine if node is not None and node.desired else None
         return any(n != name and m.busy_run_id is None and n != serving_on for n, m in healthy_machines(db).items())

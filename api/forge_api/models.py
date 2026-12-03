@@ -535,6 +535,35 @@ class MachineStatus(Base):
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last probe (worker alive)
 
 
+class GpuRental(Base):
+    """A GPU rented on Vast.ai for one workspace. Once it answers it becomes that workspace's private machine
+    (compute target `target_name`): its runs and its serving go there, nobody else's. Billed per minute while it's
+    theirs, from the credit of whoever rented it; given back when they stop it or their credit runs out."""
+
+    __tablename__ = "gpu_rentals"
+    id: Mapped[uuid.UUID] = _uuid()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who pays
+    provider: Mapped[str] = mapped_column(String(20), default="vast")
+    offer_id: Mapped[int] = mapped_column(BigInteger)
+    instance_id: Mapped[int | None] = mapped_column(BigInteger)  # Vast's contract id
+    gpu: Mapped[str] = mapped_column(String(100), default="")
+    vram_mib: Mapped[int] = mapped_column(Integer, default=0)
+    location: Mapped[str] = mapped_column(String(100), default="")
+    cost_hourly_usd: Mapped[float] = mapped_column(Float, default=0.0)  # what Vast charges the platform
+    price_hourly_usd: Mapped[float] = mapped_column(Float, default=0.0)  # what the person pays (with the fee)
+    # starting (Vast is setting it up), ready (connected), stopping (asked to stop), ended, failed
+    status: Mapped[str] = mapped_column(String(20), default="starting", index=True)
+    message: Mapped[str | None] = mapped_column(Text)
+    ssh_host: Mapped[str | None] = mapped_column(String(255))
+    ssh_port: Mapped[int | None] = mapped_column(Integer)
+    target_name: Mapped[str] = mapped_column(String(100), unique=True)  # the compute target it becomes
+    created_at: Mapped[datetime] = _created()
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AccessRequest(Base):
     """Someone asking for an API key. Admins of the default org approve or reject it; the requester then collects
     the key once with the claim code they were given when asking (no email needed)."""

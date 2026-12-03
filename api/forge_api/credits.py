@@ -60,10 +60,22 @@ def gpu_usd(db: Session | None, run: Run) -> float:
     return max(0.0, (end - run.started_at).total_seconds()) / 3600 * hourly(db, run.spec or {})
 
 
+def on_rented_gpu(db: Session | None, run: Run) -> bool:
+    """Ran on the workspace's own rented GPU: the rental is billed by the hour, so the run itself costs nothing."""
+    name = (run.spec or {}).get("compute")
+    if db is None or not name or not str(name).startswith("gpu-"):
+        return False
+    from .models import GpuRental
+
+    return db.scalar(select(GpuRental.id).where(GpuRental.target_name == name)) is not None
+
+
 def cost_cents(run: Run, db: Session | None = None) -> int:
     """What the run costs in credit so far: GPU cost x markup, rounded up to a cent, and at least
-    FORGE_CREDIT_MIN_RUN_USD once it has started on a GPU."""
+    FORGE_CREDIT_MIN_RUN_USD once it has started on a GPU. Nothing on a rented GPU (that's billed by the hour)."""
     s = get_settings()
+    if on_rented_gpu(db, run):
+        return 0
     cents = math.ceil(gpu_usd(db, run) * s.credit_markup * 100)
     if run.started_at is not None and run.kind.value in GPU_KINDS:
         cents = max(cents, math.ceil(s.credit_min_run_usd * 100))
@@ -239,8 +251,13 @@ def bill_serving(db: Session, node) -> str | None:
     now = datetime.now(UTC)
     rate = get_settings().credit_serving_hour_usd
     stopped = []
+    from .serving_switch import own_gpu
+
     for sw in db.scalars(select(ServingSwitch).where(ServingSwitch.desired.is_(True))):
         user = db.get(User, sw.started_by) if sw.started_by else None
+        if own_gpu(db, sw.org_id) is not None:  # served on its own rented GPU: included in the GPU's price
+            sw.billed_at = None
+            continue
         if not node.healthy or user is None or not charges(user) or rate <= 0:
             sw.billed_at = now if node.healthy else None
             continue

@@ -72,13 +72,32 @@ def claim_next(compute: str | None = None, pinned_only: bool = False) -> uuid.UU
     (one per GPU machine) share one queue."""
     name = compute or "default"
 
-    def mine(r: Run) -> bool:
-        rc = run_compute(r)
-        if rc is not None:
-            return rc == compute
-        return not pinned_only and name not in ((r.spec or {}).get("avoid") or [])
-
     with SessionLocal() as db:
+        from forge_api.models import GpuRental, Project
+        from forge_api.rentals import private_targets
+
+        # a workspace with its own rented GPU runs everything there; that GPU runs only that workspace's runs
+        private = private_targets(db)
+        rented = set(db.scalars(select(GpuRental.org_id).where(GpuRental.status == "ready")))
+        my_org = private.get(name)
+        orgs: dict = {}
+
+        def org_of(r: Run):
+            if r.project_id not in orgs:
+                p = db.get(Project, r.project_id)
+                orgs[r.project_id] = p.org_id if p is not None else None
+            return orgs[r.project_id]
+
+        def mine(r: Run) -> bool:
+            rc = run_compute(r)
+            if rc is not None:
+                return rc == compute
+            if my_org is not None:  # this is a rented GPU
+                return org_of(r) == my_org
+            if org_of(r) in rented:  # that workspace's own GPU takes it
+                return False
+            return not pinned_only and name not in ((r.spec or {}).get("avoid") or [])
+
         rows = db.scalars(
             select(Run)
             .where(Run.status == RunStatus.queued)

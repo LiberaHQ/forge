@@ -74,6 +74,18 @@ class Settings(BaseSettings):
     credit_block_factor: float = 0.75  # refuse a run when even this share of its cost estimate exceeds the balance
     gpu_hourly_usd: float = 0.0  # FORGE_GPU_HOURLY_USD, the worker's machine price, also used for estimates
 
+    # Renting GPUs on Vast.ai for people (forge_api/vast.py): the platform's Vast account pays Vast, people pay
+    # Ancore from their credit (Vast's price x credit_markup, per minute while the GPU is theirs).
+    vast_api_key: str = ""  # FORGE_VAST_API_KEY; empty = renting is off
+    vast_image: str = "vastai/pytorch"  # the image every rented GPU starts from
+    vast_disk_gb: int = 40
+    vast_min_vram_gb: int = 8
+    vast_max_hourly_usd: float = 2.0  # most a rented GPU may cost per hour (Vast's price)
+    vast_regions: str = ""  # e.g. "US,CA,DE": only offers there; empty = anywhere
+    ssh_public_key: str = ""  # FORGE_SSH_PUBLIC_KEY: the key the worker uses; empty = read ~/.ssh/id_*.pub
+    rental_prepay_hours: float = 1.0  # credit needed to rent: this many hours of the GPU's price
+    rental_start_timeout_min: int = 25  # a GPU that isn't reachable by then is given back (and not charged)
+
     # Alerts (low credit, runs or serving stopped for lack of credit): email when SMTP is set, and/or a webhook.
     smtp_host: str = ""
     smtp_port: int = 587

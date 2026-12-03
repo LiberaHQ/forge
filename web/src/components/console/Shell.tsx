@@ -38,6 +38,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Analysis", items: [
     { label: "Playground", docs: "gateway", href: () => "/playground", icon: "chat", match: /^\/playground/ },
     { label: "Compare", docs: "evals", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
+    { label: "Your own GPU", docs: "rent-a-gpu", href: () => "/gpus", icon: "gpu", match: /^\/gpus/ },
     { label: "Credits", docs: "credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
     { label: "Usage & billing", docs: "billing", href: () => "/billing", icon: "building", match: /^\/billing/ },
     { label: "Organization", docs: "teams", href: () => "/org", icon: "secrets", match: /^\/org$/ },

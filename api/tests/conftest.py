@@ -30,7 +30,7 @@ from forge_api.settings import get_settings  # noqa: E402
 from forge_api.storage import get_storage  # noqa: E402
 
 TABLES = (
-    "serving_switches, credit_entries, deposits, wallets, chain_cursors, machine_status, "
+    "gpu_rentals, serving_switches, credit_entries, deposits, wallets, chain_cursors, machine_status, "
     "access_requests, compute_targets, invites, hosted_harnesses, org_secrets, "
     "project_versions, collections, "
     "workflows, "
@@ -114,4 +114,4 @@ def _serving_on_for_every_workspace(request, monkeypatch):
 
     monkeypatch.setattr(serving_switch, "is_on", lambda db, org_id: True)
     monkeypatch.setattr(serving_switch, "deployment_on", lambda db, d: True)
-    monkeypatch.setattr(serving_switch, "orgs_on", lambda db: set(db.scalars(_select(Org.id))))
+    monkeypatch.setattr(serving_switch, "orgs_on", lambda db, node_id=None: set(db.scalars(_select(Org.id))))

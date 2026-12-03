@@ -23,10 +23,11 @@ class ServingIn(BaseModel):
     base_model: str | None = None
 
 
-def _node(db: Session) -> ServingNode:
-    from ..serving_switch import node
+def _node(db: Session, user: User | None = None) -> ServingNode:
+    """The model server this person's workspace uses: its own rented GPU's, or the shared one."""
+    from ..serving_switch import node, node_for_org
 
-    n = node(db)
+    n = node_for_org(db, user.org_id) if user is not None else node(db)
     db.commit()
     return n
 
@@ -108,7 +109,8 @@ def _status(db: Session, n: ServingNode, user: User) -> dict:
         "desired": on,
         "base_model": n.base_model,
         "healthy": live,
-        "shared": live and not on,  # the GPU is serving other workspaces right now
+        "shared": live and not on and n.id == "default",  # the GPU is serving other workspaces right now
+        "own_gpu": n.id != "default",  # served from this workspace's rented GPU
         "heartbeat_seconds_ago": round(age, 1) if age is not None else None,
         "message": n.message if on else None,
         "machine": n.machine if on else None,
@@ -118,7 +120,10 @@ def _status(db: Session, n: ServingNode, user: User) -> dict:
         "stop_seconds": STOP_SECONDS,
         "eta_seconds": eta,
         "busy_seconds_left": busy_left,
-        "price_per_hour_usd": get_settings().credit_serving_hour_usd if get_settings().credits_enabled else None,
+        # serving on your own rented GPU is included in the GPU's price
+        "price_per_hour_usd": get_settings().credit_serving_hour_usd
+        if get_settings().credits_enabled and n.id == "default"
+        else None,
         "gpu_busy_with": {"id": str(busy.id), "kind": busy.kind.value} if busy else None,
     }
 
@@ -129,7 +134,7 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
     from ..models import Project, Run
     from .deps import can_see
 
-    out = _status(db, _node(db), user)
+    out = _status(db, _node(db, user), user)
     busy = out.get("gpu_busy_with")
     if busy:  # whose job it is stays private unless you can see that project
         run = db.get(Run, uuid.UUID(busy["id"]))
@@ -148,9 +153,9 @@ def start(body: ServingIn | None = None, user: User = Depends(require_full_key),
     ok, why = credits.can_use(db, user)
     if not ok:
         raise HTTPException(402, why)
-    n = _node(db)
+    n = _node(db, user)
     if body and body.base_model and body.base_model != n.base_model:
-        if orgs_on(db) - {user.org_id}:
+        if orgs_on(db, n.id) - {user.org_id}:
             raise HTTPException(
                 409,
                 f"the GPU pool is serving {n.base_model} for other workspaces right now; deploy on that base model, "
@@ -167,7 +172,7 @@ def stop(user: User = Depends(require_full_key), db: Session = Depends(get_db)) 
     """Stop serving this workspace's deployments. The model server itself stops once no workspace needs it."""
     from ..serving_switch import set_on
 
-    n = _node(db)
+    n = _node(db, user)
     set_on(db, user.org_id, None, False)
     db.commit()
     return _status(db, n, user)

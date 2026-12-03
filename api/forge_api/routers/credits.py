@@ -32,7 +32,7 @@ ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 TX = re.compile(r"^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{60,100})$")  # EVM hash or Solana signature
 
 
-def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = False) -> dict:
+def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = False, gpus_live=()) -> dict:
     """status: the run's state for run charges; live: the amount is still growing (a run in progress, the serving
     machine up today, today's requests)."""
     today = date.today().isoformat()
@@ -41,6 +41,7 @@ def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = 
         ref.startswith("training:")
         or (ref.startswith("serving:") and ref.endswith(today) and serving_live)
         or (ref.startswith("inference:") and ref.endswith(today))
+        or ref in gpus_live
     )
     return {
         "id": e.id,
@@ -62,7 +63,10 @@ def _entries(db: Session, rows: list[CreditEntry]) -> list[dict]:
     statuses = {r.id: r.status.value for r in db.scalars(select(Run).where(Run.id.in_(ids)))} if ids else {}
     node = db.get(ServingNode, "default")
     serving = bool(node and node.desired and node.healthy)
-    return [_entry(e, statuses, serving) for e in rows]
+    from ..models import GpuRental
+
+    gpus = {f"gpu:{i}" for i in db.scalars(select(GpuRental.id).where(GpuRental.status.in_(("ready", "stopping"))))}
+    return [_entry(e, statuses, serving, gpus) for e in rows]
 
 
 def _dep(d: Deposit) -> dict:

@@ -146,7 +146,7 @@ def activity(user: User = Depends(current_user), db: Session = Depends(get_db)) 
 
     from .serving import _node, _status
 
-    st = _status(db, _node(db), user)
+    st = _status(db, _node(db, user), user)
     if st["state"] in ("starting", "stopping"):
         items.append(
             {

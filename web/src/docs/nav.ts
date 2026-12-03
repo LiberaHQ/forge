@@ -8,6 +8,6 @@ export const NAV: { group: string; pages: string[] }[] = [
   { group: "Evaluation", pages: ["evals", "graders", "judges", "harnesses", "tools-and-sandboxes", "custom-harnesses", "tracing"] },
   { group: "Serving", pages: ["deployments", "gateway", "routers", "online-evals", "metrics"] },
   { group: "Automation", pages: ["workflows"] },
-  { group: "Platform", pages: ["projects", "teams", "compute", "credits", "billing", "self-hosting"] },
+  { group: "Platform", pages: ["projects", "teams", "compute", "rent-a-gpu", "credits", "billing", "self-hosting"] },
   { group: "Reference", pages: ["cli", "python-sdk", "rest-api", "mcp", "forge-yaml"] },
 ];

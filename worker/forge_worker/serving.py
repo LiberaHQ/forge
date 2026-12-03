@@ -90,10 +90,21 @@ class ServingManager:
         self.p.close_tunnel(self.tunnel)
         self.tunnel, self.url = None, None
         self.loaded.clear()
-        # Always reset deployments so the UI never shows "ready" when no server is running.
+        # Always reset deployments so the UI never shows "ready" when no server is running (only the ones this
+        # server answers for: a workspace on its own rented GPU keeps its own state).
         with SessionLocal() as db:
+            from forge_api.models import Project
+            from forge_api.serving_switch import node_id_for
+
+            mine: dict = {}
             for d in db.scalars(select(Deployment).where(Deployment.status == DeploymentStatus.ready)):
-                d.status = DeploymentStatus.provisioning
+                p = db.get(Project, d.project_id)
+                if p is None:
+                    continue
+                if p.org_id not in mine:
+                    mine[p.org_id] = node_id_for(db, p.org_id) == self.node_id
+                if mine[p.org_id]:
+                    d.status = DeploymentStatus.provisioning
             db.commit()
 
     def _set_node(self, healthy: bool, message: str | None = None) -> None:
@@ -149,7 +160,8 @@ class ServingManager:
             from forge_api.models import Project
             from forge_api.serving_switch import orgs_on
 
-            on = orgs_on(db)  # only workspaces that switched serving on get their adapters loaded
+            # only workspaces that switched serving on (and that this server serves) get their adapters loaded
+            on = orgs_on(db, self.node_id)
             rows = db.execute(
                 select(Deployment, Checkpoint)
                 .outerjoin(Checkpoint, Checkpoint.id == Deployment.checkpoint_id)

@@ -1,6 +1,9 @@
-"""Serving is switched on and off per workspace (org). The GPU pool runs one model server, kept up while any
-workspace has serving on; only the deployments of workspaces that switched it on are loaded and answered, and each
-of those workspaces pays for its own serving time."""
+"""Serving is switched on and off per workspace (org). The GPU pool runs one model server ("default"), kept up while
+any workspace has serving on; only the deployments of workspaces that switched it on are loaded and answered, and each
+of those workspaces pays for its own serving time.
+
+A workspace that rented its own GPU (GpuRental, status ready) is served from that GPU instead: its own model server,
+node id = the rental's compute target name, only its deployments, no serving charge (the rental is billed)."""
 
 from __future__ import annotations
 
@@ -10,26 +13,46 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Deployment, Project, ServingNode, ServingSwitch
+from .models import Deployment, GpuRental, Project, ServingNode, ServingSwitch
 
 NODE = "default"
 
 
-def node(db: Session) -> ServingNode:
-    n = db.get(ServingNode, NODE)
+def node(db: Session, node_id: str = NODE) -> ServingNode:
+    n = db.get(ServingNode, node_id)
     if n is None:
-        n = ServingNode(id=NODE, base_model="Qwen/Qwen3-0.6B", healthy=False, desired=False)
+        n = ServingNode(id=node_id, base_model="Qwen/Qwen3-0.6B", healthy=False, desired=False)
+        if node_id != NODE:
+            n.machine = node_id  # a rented GPU serves on itself
         db.add(n)
         db.flush()
     return n
+
+
+def own_gpu(db: Session, org_id: uuid.UUID) -> GpuRental | None:
+    """The workspace's rented GPU, once it's connected."""
+    return db.scalar(select(GpuRental).where(GpuRental.org_id == org_id, GpuRental.status == "ready").limit(1))
+
+
+def node_id_for(db: Session, org_id: uuid.UUID) -> str:
+    r = own_gpu(db, org_id)
+    return r.target_name if r is not None else NODE
+
+
+def node_for_org(db: Session, org_id: uuid.UUID) -> ServingNode:
+    return node(db, node_id_for(db, org_id))
 
 
 def switch(db: Session, org_id: uuid.UUID) -> ServingSwitch | None:
     return db.get(ServingSwitch, org_id)
 
 
-def orgs_on(db: Session) -> set[uuid.UUID]:
-    return set(db.scalars(select(ServingSwitch.org_id).where(ServingSwitch.desired.is_(True))))
+def orgs_on(db: Session, node_id: str | None = None) -> set[uuid.UUID]:
+    """Workspaces with serving on; with node_id, only those that node serves."""
+    on = set(db.scalars(select(ServingSwitch.org_id).where(ServingSwitch.desired.is_(True))))
+    if node_id is None:
+        return on
+    return {o for o in on if node_id_for(db, o) == node_id}
 
 
 def is_on(db: Session, org_id: uuid.UUID) -> bool:
@@ -44,15 +67,18 @@ def deployment_on(db: Session, d: Deployment) -> bool:
 
 
 def sync(db: Session) -> ServingNode:
-    """The model server is wanted while any workspace has serving on. Remembers when that last changed (no
-    commit; the caller commits)."""
-    n = node(db)
-    want = bool(orgs_on(db))
-    if want != n.desired:
-        n.changed_at = datetime.now(UTC)
-        n.desired = want
-        n.message = "start requested" if want else "stop requested"
-    return n
+    """Each model server is wanted while a workspace it serves has serving on: the shared one for workspaces
+    without their own GPU, a rented GPU's for its workspace. Remembers when that last changed (no commit; the
+    caller commits). Returns the shared node."""
+    ids = {NODE} | set(db.scalars(select(GpuRental.target_name).where(GpuRental.status == "ready")))
+    for nid in ids:
+        n = node(db, nid)
+        want = bool(orgs_on(db, nid))
+        if want != n.desired:
+            n.changed_at = datetime.now(UTC)
+            n.desired = want
+            n.message = "start requested" if want else "stop requested"
+    return node(db)
 
 
 def set_on(db: Session, org_id: uuid.UUID, user_id: uuid.UUID | None, on: bool) -> ServingSwitch:

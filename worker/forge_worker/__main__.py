@@ -36,14 +36,23 @@ from .settings import get_worker_settings
 NODE = "default"
 
 
-def serving_switch() -> tuple[bool, str]:
+def serving_switch(node_id: str = NODE) -> tuple[bool, str]:
     with SessionLocal() as db:
-        n = db.get(ServingNode, NODE)
+        n = db.get(ServingNode, node_id)
         return (bool(n and n.desired), (n.base_model if n else None) or "Qwen/Qwen3-0.6B")
 
 
 _last_chain_scan = 0.0
 _last_serving_bill = 0.0
+_last_rental_tick = 0.0
+
+
+def rented_gpu(name: str) -> bool:
+    """Is this worker's machine a workspace's rented GPU? It then serves that workspace on itself."""
+    from forge_api.rentals import is_rental_target
+
+    with SessionLocal() as db:
+        return is_rental_target(db, name)
 
 
 def background_duties(harness_mgr: HarnessManager) -> None:
@@ -88,6 +97,18 @@ def background_duties(harness_mgr: HarnessManager) -> None:
     except Exception as e:  # noqa: BLE001 - billing must never stop jobs
         print(f"serving billing problem: {e}")
     try:
+        from forge_api.rentals import bill_rentals
+        from forge_api.rentals import tick as rentals_tick
+
+        global _last_rental_tick
+        if time.time() - _last_rental_tick > 20:
+            _last_rental_tick = time.time()
+            with SessionLocal() as db:
+                for line in rentals_tick(db) + bill_rentals(db):
+                    print(f"rented GPU {line}")
+    except Exception as e:  # noqa: BLE001 - a Vast hiccup must never stop jobs
+        print(f"rented GPU problem: {e}")
+    try:
         if n := score_conversations():
             print(f"online eval: scored {n} conversation(s)")
     except Exception as e:  # noqa: BLE001 - scoring must never stop jobs or serving
@@ -115,6 +136,8 @@ def main() -> None:
     else:
         s = get_worker_settings()
     name = compute or DEFAULT
+    private = bool(compute) and rented_gpu(compute)
+    node_id = compute if private else NODE  # a rented GPU runs its own model server for its workspace
     provider = SSHProvider(s)
     runner = Runner(provider, s, name=name)
     probe = Probe(provider, name)
@@ -153,16 +176,17 @@ def main() -> None:
             if pool is not None:
                 pool.tick()
             up = probe.healthy()
-            if not args.no_serving and (moved := choose_serving_machine()):
+            if not args.no_serving and not private and (moved := choose_serving_machine()):
                 print(f"serving: moving to machine {moved}")
             if not args.no_serving:
-                want, base = serving_switch()
-                want = want and up and serving_machine() == name  # serving lives on one machine of the pool
+                want, base = serving_switch(node_id)
+                # shared serving lives on one machine of the pool; a rented GPU serves its workspace itself
+                want = want and up and (private or serving_machine() == name)
                 if want:
                     if mgr is None or mgr.base != base:
                         if mgr is not None:
                             mgr.stop_server()
-                        mgr = ServingManager(provider, base)
+                        mgr = ServingManager(provider, base, node_id=node_id)
                         print(f"serving: starting {base}")
                     try:
                         mgr.tick()
@@ -180,7 +204,11 @@ def main() -> None:
 
             # a machine that doesn't answer takes no jobs; the serving machine leaves unpinned jobs to idle ones
             serving_here = mgr is not None and mgr.pid is not None
-            rid = claim_next(compute, pinned_only=serving_here and another_idle_machine(name)) if up else None
+            rid = (
+                claim_next(compute, pinned_only=serving_here and not private and another_idle_machine(name))
+                if up
+                else None
+            )
             if rid is None:
                 if args.once:
                     print("no queued runs")
