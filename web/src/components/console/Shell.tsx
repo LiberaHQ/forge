@@ -17,6 +17,9 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "", items: [  // no heading: Chat sits on top, above the sections
     { label: "Chat", docs: "gateway", href: () => "/chat", icon: "chat", match: /^\/chat/ },
   ] },
+  { group: "GPU", items: [
+    { label: "Your own GPU", docs: "rent-a-gpu", href: () => "/gpus", icon: "gpu", match: /^\/gpus/ },
+  ] },
   { group: "Runs", items: [
     { label: "Training", docs: "training", href: (p) => `/projects/${p}/training`, icon: "training", match: /\/training$|^\/runs\// },
     { label: "Evals", docs: "evals", href: (p) => `/projects/${p}/evals`, icon: "evals", match: /\/evals$/ },
@@ -38,7 +41,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Analysis", items: [
     { label: "Playground", docs: "gateway", href: () => "/playground", icon: "chat", match: /^\/playground/ },
     { label: "Compare", docs: "evals", href: (p) => `/compare?project=${p}`, icon: "compare", match: /^\/compare/ },
-    { label: "Your own GPU", docs: "rent-a-gpu", href: () => "/gpus", icon: "gpu", match: /^\/gpus/ },
     { label: "Credits", docs: "credits", href: () => "/credits", icon: "datasets", match: /^\/credits/ },
     { label: "Usage & billing", docs: "billing", href: () => "/billing", icon: "building", match: /^\/billing/ },
     { label: "Organization", docs: "teams", href: () => "/org", icon: "secrets", match: /^\/org$/ },
