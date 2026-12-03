@@ -3,16 +3,22 @@
 // Rent a GPU of your own: pick one from what's available, see it come up, and give it back. While it's yours, your
 // workspace's training, evals and serving run on it and nobody else's do; it's billed per minute from your credit.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { post } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-import { ActionLink, Badge, Button, Card, Empty, ErrorNote, inputCls } from "@/components/ui";
+import { ActionLink, Badge, Button, Card, Empty, ErrorNote } from "@/components/ui";
 import { PageHeader } from "./pages";
 
 interface Offer {
   id: number; gpu: string; vram_gb: number; price_hourly_usd: number; cpu_ram_gb: number; disk_gb: number;
-  location: string; reliability: number; download_mbps: number; bf16: boolean;
+  location: string; reliability: number; download_mbps: number; bf16: boolean; available?: number;
 }
+
+const GROUPS = [
+  { title: "Small models", body: "up to about 1.5B parameters · under 16 GB", min: 0, max: 16 },
+  { title: "Medium models", body: "3B to 4B parameters · 16 to 32 GB", min: 16, max: 33 },
+  { title: "Large models", body: "7B to 8B parameters and up · 40 GB and more", min: 33, max: 1e9 },
+];
 interface Offers { enabled: boolean; why?: string; offers: Offer[]; prepay_hours?: number; start_timeout_min?: number; disk_gb?: number }
 interface Rental {
   id: string; gpu: string; vram_gb: number; location: string; price_hourly_usd: number; status: string;
@@ -27,19 +33,14 @@ const usd = (x: number) => (x < 1 ? `$${x.toFixed(3)}` : `$${x.toFixed(2)}`);
 export function GpusPage() {
   const { data: rentals, error: rErr, reload } = useApi<Rentals>("/v1/gpus/rentals", 5000);
   const { data: credits } = useApi<Credits>("/v1/credits", 30000);
-  const [vram, setVram] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [gpu, setGpu] = useState("");
-  const q = new URLSearchParams();
-  if (vram) q.set("min_vram_gb", vram);
-  if (maxPrice) q.set("max_price", maxPrice);
-  if (gpu) q.set("gpu", gpu);
   const current = rentals?.current ?? null;
-  const { data: offers, error: oErr } = useApi<Offers>(current ? null : `/v1/gpus/offers?${q}`, 60000);
+  const { data: offers, error: oErr } = useApi<Offers>(current ? null : "/v1/gpus/offers", 60000);
   const [pick, setPick] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (pick) confirmRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [pick]);
 
   async function rent(o: Offer) {
     setBusy(true); setErr(null);
@@ -65,56 +66,53 @@ export function GpusPage() {
         {current && <CurrentGpu r={current} busy={busy} confirm={confirmStop} setConfirm={setConfirmStop} stop={stop} />}
 
         {!current && rentals && (
-          <Card title="Available GPUs" actions={<span className="text-xs text-zinc-500">cheapest first · prices include everything</span>}>
-            <div className="mb-4 grid gap-3 sm:grid-cols-3">
-              <label className="space-y-1"><span className="text-xs text-zinc-500">At least this much GPU memory (GB)</span>
-                <select className={inputCls} value={vram} onChange={(e) => setVram(e.target.value)}>
-                  <option value="">any (8 GB+)</option>
-                  {[12, 16, 24, 40, 48, 80].map((v) => <option key={v} value={v}>{v} GB+</option>)}
-                </select></label>
-              <label className="space-y-1"><span className="text-xs text-zinc-500">At most per hour (USD)</span>
-                <select className={inputCls} value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)}>
-                  <option value="">any</option>
-                  {[0.2, 0.4, 0.6, 1, 1.5, 2].map((v) => <option key={v} value={v}>${v.toFixed(2)}</option>)}
-                </select></label>
-              <label className="space-y-1"><span className="text-xs text-zinc-500">GPU model (exact, optional)</span>
-                <input className={inputCls} value={gpu} onChange={(e) => setGpu(e.target.value)} placeholder="e.g. RTX 4090" /></label>
-            </div>
+          <Card title="Available GPUs" actions={<span className="text-xs text-zinc-500">prices include everything</span>}>
             <ErrorNote error={oErr} />
-            <p className="mb-3 text-sm text-zinc-500">
-              How much memory do you need? Training and serving a model up to about 1.5B parameters fits in 12 GB; 3B to 4B
-              wants 24 GB; 7B to 8B wants 40 GB or more. GPUs marked <b>bf16</b> (RTX 30 series and newer) train faster and
-              can run serving with vLLM.
+            <p className="mb-4 text-sm text-zinc-500">
+              Every GPU free right now, cheapest first. GPUs marked <b>bf16</b> (RTX 30 series and newer) train faster
+              and can run serving with vLLM.
             </p>
             {!offers ? <Empty>Looking for GPUs…</Empty> : offers.offers.length === 0 ? (
-              !offers.enabled ? <Empty title="No GPUs free right now">Check back in a little while. Your runs and serving keep using the shared GPU meanwhile.</Empty> :
-              <Empty title="Nothing matches right now">Try less memory or a higher price. What&apos;s on offer changes every few minutes.</Empty>
+              <Empty title="No GPUs free right now">Check back in a little while. Your runs and serving keep using the shared GPU meanwhile.</Empty>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="text-left text-xs uppercase text-zinc-500">
-                    <tr><th className="py-2 pr-4">GPU</th><th className="pr-4">Memory</th><th className="pr-4">Per hour</th>
-                      <th className="pr-4">Where</th><th className="pr-4">Reliability</th><th className="pr-4">Download</th><th /></tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                    {offers.offers.map((o) => (
-                      <tr key={o.id} className={pick?.id === o.id ? "bg-ember-50 dark:bg-ember-500/10" : ""}>
-                        <td className="py-2.5 pr-4 font-medium">{o.gpu}
-                          {o.bf16 && <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-[11px] font-medium text-green-800 dark:bg-green-500/15 dark:text-green-300">bf16</span>}</td>
-                        <td className="pr-4">{o.vram_gb} GB</td>
-                        <td className="pr-4 font-medium">{usd(o.price_hourly_usd)}</td>
-                        <td className="pr-4">{o.location || "—"}</td>
-                        <td className="pr-4">{(o.reliability * 100).toFixed(1)}%</td>
-                        <td className="pr-4">{o.download_mbps ? `${o.download_mbps} Mbps` : "—"}</td>
-                        <td className="py-2 text-right"><Button variant="ghost" onClick={() => setPick(o)}>Rent</Button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="space-y-6">
+                {GROUPS.map((g) => {
+                  const rows = offers.offers.filter((o) => o.vram_gb >= g.min && o.vram_gb < g.max);
+                  if (!rows.length) return null;
+                  return (
+                    <div key={g.title}>
+                      <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
+                        <h3 className="text-[15px] font-semibold">{g.title}</h3>
+                        <span className="text-sm text-zinc-500">{g.body}</span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead className="text-left text-xs uppercase text-zinc-500">
+                            <tr><th className="py-2 pr-4">GPU</th><th className="pr-4">Memory</th><th className="pr-4">Per hour</th>
+                              <th className="pr-4">Per day</th><th className="pr-4">Free now</th><th /></tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                            {rows.map((o) => (
+                              <tr key={o.id} className={pick?.id === o.id ? "bg-ember-50 dark:bg-ember-500/10" : ""}>
+                                <td className="py-2.5 pr-4 font-medium">{o.gpu}
+                                  {o.bf16 && <span className="ml-2 rounded bg-green-100 px-1.5 py-0.5 text-[11px] font-medium text-green-800 dark:bg-green-500/15 dark:text-green-300">bf16</span>}</td>
+                                <td className="pr-4">{o.vram_gb} GB</td>
+                                <td className="pr-4 font-medium">{usd(o.price_hourly_usd)}</td>
+                                <td className="pr-4 text-zinc-500">{usd(o.price_hourly_usd * 24)}</td>
+                                <td className="pr-4 text-zinc-500">{o.available ?? 1}</td>
+                                <td className="py-2 text-right"><Button variant="ghost" onClick={() => setPick(o)}>Rent</Button></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
             {pick && (
-              <div className="mt-4 rounded-xl border border-ember-500/40 bg-ember-50 px-4 py-3 text-sm dark:bg-ember-500/10">
+              <div ref={confirmRef} className="mt-4 rounded-xl border border-ember-500/40 bg-ember-50 px-4 py-3 text-sm dark:bg-ember-500/10">
                 <div className="font-semibold">Rent a {pick.gpu} ({pick.vram_gb} GB) for {usd(pick.price_hourly_usd)} an hour?</div>
                 <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-zinc-700 dark:text-zinc-300">
                   <li>It takes about 5 to 15 minutes to come up. You&apos;re charged only from when it&apos;s ready; if it doesn&apos;t come up within {offers?.start_timeout_min ?? 25} minutes it&apos;s given back for free.</li>

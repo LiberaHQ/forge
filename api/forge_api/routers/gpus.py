@@ -37,7 +37,11 @@ def list_offers(
         return {"enabled": False, "offers": [], "why": "no GPUs are free right now"}
     _member(user)
     try:
-        items = rentals.offers(gpu=gpu, min_vram_gb=min_vram_gb, max_price=max_price)
+        items = (
+            rentals.offers(gpu=gpu, min_vram_gb=min_vram_gb, max_price=max_price)
+            if gpu or min_vram_gb or max_price
+            else rentals.catalog()  # the console's list: every kind of GPU free now, cheapest offer of each
+        )
     except vast.VastError as e:
         print(f"listing GPUs: {e}", flush=True)
         raise HTTPException(502, "couldn't list GPUs right now; try again in a minute") from e

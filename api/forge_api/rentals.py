@@ -80,6 +80,29 @@ def offers(
     return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
 
 
+def catalog() -> list[dict]:
+    """Every kind of GPU free right now, one row each: its cheapest offer (the one you get when you rent it) and how
+    many are free. Cheapest first."""
+    items = offers_raw_all()
+    best: dict[tuple, dict] = {}
+    for o in items:
+        key = (o["gpu"], round(o["vram_gb"]))
+        if key not in best:
+            best[key] = {**o, "available": 0}
+        best[key]["available"] += 1
+        if o["price_hourly_usd"] < best[key]["price_hourly_usd"]:
+            best[key] = {**o, "available": best[key]["available"]}
+    return sorted(best.values(), key=lambda o: (o["price_hourly_usd"], -o["vram_gb"]))
+
+
+def offers_raw_all() -> list[dict]:
+    s = get_settings()
+    markup = s.credit_markup if s.credits_enabled else 1.0
+    regions = [r.strip() for r in s.vast_regions.split(",") if r.strip()] or None
+    raw = vast.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd, regions=regions, limit=400)
+    return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
+
+
 def rent(db: Session, user: User, offer_id: int) -> GpuRental:
     """Rent this offer for the user's workspace. Raises RentalError."""
     s = get_settings()

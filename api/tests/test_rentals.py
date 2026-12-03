@@ -28,6 +28,7 @@ class FakeVast:
 
     def offers(self, min_vram_gb, max_hourly, gpu=None, regions=None, limit=40, offer_id=None):
         rows = [
+            {"id": 13, "gpu_name": "RTX 3090", "gpu_ram": 24576, "dph_total": 0.30, "geolocation": "CA"},
             {
                 "id": 11,
                 "gpu_name": "RTX 3090",
@@ -112,9 +113,10 @@ def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
     other = make_user("b@x.com")
     offers = client.get("/v1/gpus/offers", headers=h).json()
     assert offers["enabled"] is True
-    assert [o["id"] for o in offers["offers"]] == [11, 12]
-    assert offers["offers"][0]["price_hourly_usd"] == pytest.approx(0.21)  # Vast's price + the fee
-    assert offers["offers"][0]["bf16"] is True and offers["offers"][1]["bf16"] is False
+    # the console's list: one row per kind of GPU, cheapest first, with how many are free
+    assert [(o["id"], o["available"]) for o in offers["offers"]] == [(12, 1), (11, 2)]
+    assert offers["offers"][1]["price_hourly_usd"] == pytest.approx(0.21)  # Vast's price + the fee
+    assert offers["offers"][1]["bf16"] is True and offers["offers"][0]["bf16"] is False
 
     r = client.post("/v1/gpus/rent", json={"offer_id": 11}, headers=h)
     assert r.status_code == 402 and "add credit" in r.json()["detail"]
