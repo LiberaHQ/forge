@@ -163,6 +163,15 @@ def ssh_address(inst: dict) -> tuple[str, int] | None:
     return None
 
 
+def hourly_cost(o: dict) -> float:
+    """What the machine really costs per hour once rented: the GPU plus the disk we ask for (Vast's search price
+    assumes a smaller disk; storage_cost is $ per GB per month). Network transfer is billed per GB and is small."""
+    base, per_gb_month = o.get("dph_base"), o.get("storage_cost")
+    if base is None or per_gb_month is None:
+        return float(o.get("dph_total") or 0)
+    return float(base) + float(per_gb_month) * get_settings().vast_disk_gb / (30 * 24)
+
+
 def offer_out(o: dict, markup: float) -> dict:
     """An offer as the console shows it: Ancore's price per hour (Vast's plus the platform fee)."""
     return {
@@ -170,7 +179,7 @@ def offer_out(o: dict, markup: float) -> dict:
         "gpu": o.get("gpu_name") or "GPU",
         "vram_gb": round((o.get("gpu_ram") or 0) / 1024, 1),
         "vram_mib": int(o.get("gpu_ram") or 0),
-        "price_hourly_usd": round(float(o.get("dph_total") or 0) * markup, 4),
+        "price_hourly_usd": round(hourly_cost(o) * markup, 4),
         "cpu_ram_gb": round((o.get("cpu_ram") or 0) / 1024),
         "cpu_cores": int(o.get("cpu_cores_effective") or o.get("cpu_cores") or 0),
         "disk_gb": round(float(o.get("disk_space") or 0)),

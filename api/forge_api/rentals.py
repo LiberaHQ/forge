@@ -271,9 +271,11 @@ def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min:
             "so it was given back. You were not charged. Try another one on the GPUs page.",
         )
         return [f"{r.target_name}: start timed out"]
+    if inst.get("dph_total"):
+        r.cost_hourly_usd = round(float(inst["dph_total"]), 4)  # what the machine really costs us
     st = inst.get("actual_status") or inst.get("cur_state") or "starting"
     if st != "running":
-        r.message = "setting up your GPU" + (" (downloading the software)" if st == "loading" else "")
+        r.message = "downloading the software" if st == "loading" else "setting up the machine"
         return []
     addr = vast.ssh_address(inst)
     if addr is None:
