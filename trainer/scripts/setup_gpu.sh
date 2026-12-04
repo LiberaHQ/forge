@@ -25,12 +25,12 @@ export HF_HOME="${HF_HOME:-$PWD/../hf_cache}"
 grep -q "HF_HOME" ~/.bashrc 2>/dev/null || echo "export HF_HOME=\"$HF_HOME\"" >> ~/.bashrc
 echo "HF_HOME=$HF_HOME"
 
-"$PYTHON" -m forge_trainer.gpu_setup
+"$PYTHON" -m ancore_trainer.gpu_setup
 
 # Pin the validated torch so pip can't pull a second multi-GB CUDA build.
 TORCH_VER=$("$PYTHON" -c "import torch; print(torch.__version__.split('+')[0])")
-echo "torch==${TORCH_VER}" > /tmp/forge-constraints.txt
+echo "torch==${TORCH_VER}" > /tmp/ancore-constraints.txt
 echo "Keeping torch ${TORCH_VER}"
 
-"$PYTHON" -m pip install --no-cache-dir -c /tmp/forge-constraints.txt -r requirements-gpu.txt
-"$PYTHON" -m forge_trainer.check_env
+"$PYTHON" -m pip install --no-cache-dir -c /tmp/ancore-constraints.txt -r requirements-gpu.txt
+"$PYTHON" -m ancore_trainer.check_env

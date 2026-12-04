@@ -23,7 +23,7 @@ async function callModel(model: string, messages: Msg[], opts: { temperature: nu
     body: JSON.stringify({ model, messages, temperature: opts.temperature, max_tokens: opts.maxTokens, stream: opts.stream,
       repetition_penalty: opts.repetitionPenalty }),
   });
-  const base = { routedTo: res.headers.get("x-forge-routed-to"), traceId: res.headers.get("x-forge-trace-id") };
+  const base = { routedTo: res.headers.get("x-ancore-routed-to"), traceId: res.headers.get("x-ancore-trace-id") };
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const retry = res.headers.get("retry-after");
@@ -167,7 +167,7 @@ export default function PlaygroundView() {
         </div>}>
         <CodeBlock text={codeTab === "python" ? pythonSnippet(sideA.model, lastMsgs, temperature, maxTokens, repetition)
           : curlSnippet(sideA.model, lastMsgs, temperature, maxTokens, repetition)} />
-        <p className="mt-2 text-xs text-zinc-500">Uses <code>$FORGE_API_KEY</code> from your environment; the key itself is never put in the snippet.</p>
+        <p className="mt-2 text-xs text-zinc-500">Uses <code>$ANCORE_API_KEY</code> from your environment; the key itself is never put in the snippet.</p>
       </Card>
     </div>
   );
@@ -177,7 +177,7 @@ function ModelSelect({ value, list, onChange }: { value: string; list: { id: str
   return (
     <select className={inputCls} value={value} onChange={(e) => onChange(e.target.value)}>
       {!list.length && <option value="">No models</option>}
-      {list.map((m) => <option key={m.id} value={m.id}>{m.id}{m.owned_by === "forge-router" ? " (router)" : ""}</option>)}
+      {list.map((m) => <option key={m.id} value={m.id}>{m.id}{m.owned_by === "ancore-router" ? " (router)" : ""}</option>)}
     </select>
   );
 }
@@ -202,7 +202,7 @@ function Conversation({ side, label }: { side: Side; label: string | null }) {
           {s.tokensIn != null && <span>{s.tokensIn} tokens in</span>}
           <span>{s.tokensOut} {s.tokensIn == null ? "chunks" : "tokens"} out</span>
           {s.routedTo && <span>routed to {s.routedTo}</span>}
-          {s.traceId && <span title="X-Forge-Trace-Id">trace {s.traceId.slice(0, 12)}</span>}
+          {s.traceId && <span title="X-Ancore-Trace-Id">trace {s.traceId.slice(0, 12)}</span>}
         </div>
       )}
     </Card>
@@ -237,7 +237,7 @@ function pythonSnippet(model: string, messages: Msg[], temperature: number, maxT
   return `import os
 from openai import OpenAI
 
-client = OpenAI(base_url="${getCreds().url}/v1", api_key=os.environ["FORGE_API_KEY"])
+client = OpenAI(base_url="${getCreds().url}/v1", api_key=os.environ["ANCORE_API_KEY"])
 reply = client.chat.completions.create(
     model=${JSON.stringify(model)},
     messages=${JSON.stringify(msgs, null, 4).replace(/\n/g, "\n    ")},
@@ -252,7 +252,7 @@ function curlSnippet(model: string, messages: Msg[], temperature: number, maxTok
   const msgs = messages.length ? messages : [{ role: "user", content: "Hello" }];
   const body = JSON.stringify({ model, messages: msgs, temperature, max_tokens: maxTokens, repetition_penalty: rep }).replace(/'/g, "'\\''");
   return `curl ${getCreds().url}/v1/chat/completions \\
-  -H "Authorization: Bearer $FORGE_API_KEY" \\
+  -H "Authorization: Bearer $ANCORE_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '${body}'`;
 }

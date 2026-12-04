@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: ancore-trainer
+Version: 0.1.0
+Summary: ancore GPU-side jobs: LoRA SFT, before/after compare, OpenAI-style serving
+Requires-Python: >=3.10
+Requires-Dist: transformers<5,>=4.56
+Requires-Dist: trl<0.22,>=0.21
+Requires-Dist: peft>=0.17
+Requires-Dist: datasets>=3.0
+Requires-Dist: accelerate>=1.4
+Requires-Dist: bitsandbytes>=0.45
+Requires-Dist: huggingface_hub>=0.34
+Requires-Dist: fastapi>=0.110
+Requires-Dist: uvicorn>=0.29

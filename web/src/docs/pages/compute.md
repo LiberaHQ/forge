@@ -1,13 +1,13 @@
 # GPU machines
 Where training, evals and serving run.
 
-The default machine is the one in `.env` (`FORGE_GPU_SSH_HOST`). Add more:
+The default machine is the one in `.env` (`ANCORE_GPU_SSH_HOST`). Add more:
 
 ```bash
 ancore compute add big --ssh root@203.0.113.7:2222 --gpu "RTX 4090 24GB" --hourly-usd 0.40
 ```
 
-That's all: the main worker (`uv run python -m forge_worker`) starts a worker for every machine you add within a minute, restarts it if it stops, and stops it when you remove the machine. Run with `--no-pool` to start compute workers yourself (`--compute big`).
+That's all: the main worker (`uv run python -m ancore_worker`) starts a worker for every machine you add within a minute, restarts it if it stops, and stops it when you remove the machine. Run with `--no-pool` to start compute workers yourself (`--compute big`).
 
 ## Auto switching
 
@@ -29,7 +29,7 @@ The **Organization** page shows each machine: up or down, the GPU it found, and 
 - Copies the trainer code and installs what's missing (never reinstalls PyTorch).
 - Starts each job as a background process, follows its logs and metrics, and stores checkpoints.
 - Stops a job's process when you cancel it, even if the worker restarted in between.
-- Enforces `FORGE_GPU_MAX_RUNTIME_MIN` and `FORGE_GPU_MAX_COST_USD` per run.
+- Enforces `ANCORE_GPU_MAX_RUNTIME_MIN` and `ANCORE_GPU_MAX_COST_USD` per run.
 
 Hosted harnesses, live-traffic scoring, workflows and the USDC deposit watcher run in the main worker only.
 

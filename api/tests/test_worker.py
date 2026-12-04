@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from forge_api import db
-from forge_api.models import ComputeTarget, Run, RunStatus, User
-from forge_api.storage import get_storage
-from forge_worker import pool
-from forge_worker.provider import SSHProvider
-from forge_worker.runner import Runner, build_spec, claim_next
-from forge_worker.settings import WorkerSettings
+from ancore_api import db
+from ancore_api.models import ComputeTarget, Run, RunStatus, User
+from ancore_api.storage import get_storage
+from ancore_worker import pool
+from ancore_worker.provider import SSHProvider
+from ancore_worker.runner import Runner, build_spec, claim_next
+from ancore_worker.settings import WorkerSettings
 
 CHAT = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
 
@@ -42,8 +42,8 @@ def test_ssh_provider_reinstalls_when_gpu_requirements_change(tmp_path, monkeypa
     setup_script.write_text("echo setup\n")
     setup_files = [
         setup_script,
-        tmp_path / "forge_trainer" / "gpu_setup.py",
-        tmp_path / "forge_trainer" / "check_env.py",
+        tmp_path / "ancore_trainer" / "gpu_setup.py",
+        tmp_path / "ancore_trainer" / "check_env.py",
     ]
     for path in setup_files[1:]:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -284,7 +284,7 @@ def test_cost_limit_stops_the_run(client, queued_run, tmp_path, monkeypatch):
     run, h = queued_run
     rid = claim_next()
     clock = iter(range(0, 10**7, 3600))  # every look at the clock is one more hour
-    monkeypatch.setattr("forge_worker.runner.time.monotonic", lambda: next(clock))
+    monkeypatch.setattr("ancore_worker.runner.time.monotonic", lambda: next(clock))
     s = WorkerSettings(ssh_host="fake", poll_seconds=0, hourly_usd=1.0, max_cost_usd=1.5, max_runtime_min=10**6)
     gpu = FakeGPU(tmp_path, polls=50)
     assert Runner(gpu, s, sleep=lambda s: None).execute(rid) == RunStatus.failed
@@ -303,7 +303,7 @@ def test_missing_dataset_fails_fast(client, make_user, tmp_path):
 
 
 def test_grpo_run_ships_code_and_reports_reward(client, make_user, tmp_path):
-    from forge_common.bundle import make_bundle
+    from ancore_common.bundle import make_bundle
 
     math = Path(__file__).resolve().parents[2] / "examples" / "math"
     h = make_user()
@@ -327,7 +327,7 @@ def test_grpo_run_ships_code_and_reports_reward(client, make_user, tmp_path):
         "env": "math",
         "grader": "math",
         "bundle": b["key"],
-        "project_file": "forge.yaml",
+        "project_file": "ancore.yaml",
         "num_generations": 4,
     }
     client.post(f"/v1/projects/{pid}/runs", json={"kind": "grpo", "spec": spec}, headers=h)
@@ -349,16 +349,16 @@ def test_grpo_run_ships_code_and_reports_reward(client, make_user, tmp_path):
     rid = claim_next()
     gpu = GRPOGPU(tmp_path)
     assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(rid) == RunStatus.succeeded
-    assert gpu.module == "forge_trainer.grpo"
+    assert gpu.module == "ancore_trainer.grpo"
     assert gpu.spec["project_dir"] == f"runs/{rid}/code" and gpu.spec["grader"] == "math"
-    assert (tmp_path / f"runs/{rid}/code/forge.yaml").exists() and (tmp_path / "forge_sdk/runner.py").exists()
+    assert (tmp_path / f"runs/{rid}/code/ancore.yaml").exists() and (tmp_path / "ancore_sdk/runner.py").exists()
     msgs = events(client, h, rid)
     assert any("reward 0.100" in m for m in msgs), msgs
 
 
 def test_ssh_hiccup_does_not_end_the_run(client, queued_run, tmp_path):
     """A dropped connection while watching must not be mistaken for the process exiting."""
-    from forge_worker.provider import ProviderError
+    from ancore_worker.provider import ProviderError
 
     run, h = queued_run
     rid = claim_next()
@@ -400,7 +400,7 @@ def test_success_clears_gpu_pid(client, queued_run, tmp_path):
 
 def test_stop_from_console_reaches_the_gpu_even_without_a_watcher(client, queued_run, tmp_path):
     """The console's Stop only changes the status; the reaper kills the GPU process (checked by run id)."""
-    from forge_worker.runner import reap
+    from ancore_worker.runner import reap
 
     run, h = queued_run
     with db.SessionLocal() as s:
@@ -418,7 +418,7 @@ def test_stop_from_console_reaches_the_gpu_even_without_a_watcher(client, queued
 
 
 def test_restarted_worker_reattaches_to_running_training(client, queued_run, tmp_path):
-    from forge_worker.runner import orphaned_runs
+    from ancore_worker.runner import orphaned_runs
 
     run, h = queued_run
     rid = claim_next()
@@ -426,7 +426,7 @@ def test_restarted_worker_reattaches_to_running_training(client, queued_run, tmp
     spec = {"output_dir": f"outputs/run-{rid}"}
     (tmp_path / f"runs/{rid}").mkdir(parents=True)
     (tmp_path / f"runs/{rid}/spec.json").write_text(json.dumps(spec))
-    pid = gpu.start("forge_trainer.sft", ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
+    pid = gpu.start("ancore_trainer.sft", ["--config", f"runs/{rid}/spec.json"], f"runs/{rid}/train.log")
     with db.SessionLocal() as s:
         r = s.get(Run, rid)
         r.status, r.gpu_pid = RunStatus.running, pid

@@ -10,11 +10,11 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from test_worker import CHAT, SETTINGS, FakeGPU  # noqa: F401
 
-from forge_api import chains, db
-from forge_api.models import Run
-from forge_api.routers import access
-from forge_api.settings import get_settings
-from forge_worker.runner import Runner, claim_next
+from ancore_api import chains, db
+from ancore_api.models import Run
+from ancore_api.routers import access
+from ancore_api.settings import get_settings
+from ancore_worker.runner import Runner, claim_next
 
 US = "0x" + "ab" * 20
 USDC = chains.CHAINS["mainnet"]["base"]["token"]
@@ -207,7 +207,7 @@ def test_training_needs_credit_and_is_charged(client, make_user, chain, tmp_path
     assert "(succeeded)" in charge["note"]
     assert not any(e["kind"] == "training" and e["run_id"] == run["id"] for e in c["entries"])
     with db.SessionLocal() as s:
-        from forge_api.credits import meter_training
+        from ancore_api.credits import meter_training
 
         meter_training(s, s.get(Run, run["id"]))
         s.commit()
@@ -232,8 +232,8 @@ def test_training_needs_credit_and_is_charged(client, make_user, chain, tmp_path
 
 
 def test_estimate_block_refund_and_alerts(client, make_user, chain, tmp_path, monkeypatch):
-    from forge_api import credits, notify
-    from forge_worker.provider import ProviderError
+    from ancore_api import credits, notify
+    from ancore_worker.provider import ProviderError
 
     sent = []
     monkeypatch.setattr(notify, "channels", lambda: ["webhook"])
@@ -298,7 +298,7 @@ def test_inference_history_is_live_only_while_deployment_can_serve(client, make_
     import uuid
     from datetime import UTC, date, datetime
 
-    from forge_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, ServingSwitch, User
+    from ancore_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, ServingSwitch, User
 
     h = make_user()
     project_id = client.post("/v1/projects", json={"name": "inference-history"}, headers=h).json()["id"]
@@ -368,9 +368,9 @@ def test_inference_history_is_live_only_while_deployment_can_serve(client, make_
 def test_every_gpu_run_is_charged_and_history_is_live(client, make_user, chain, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
-    from forge_api import credits
-    from forge_api.models import RunKind, RunStatus
-    from forge_api.services import transition
+    from ancore_api import credits
+    from ancore_api.models import RunKind, RunStatus
+    from ancore_api.services import transition
 
     s = get_settings()
     monkeypatch.setattr(s, "credit_min_run_usd", 0.05)
@@ -545,8 +545,8 @@ def test_four_chains_robinhood_first_and_solana(client, make_user, chain, monkey
     # Solana: link by an ed25519 signature, then the watcher finds the finalized transfer
     my_sol = b58(sol_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
     ch = client.post("/v1/credits/wallets/challenge", json={"address": my_sol, "kind": "solana"}, headers=h).json()
-    forged = Ed25519PrivateKey.generate().sign(ch["message"].encode()).hex()
-    assert client.post("/v1/credits/wallets", json={**ch, "signature": forged}, headers=h).status_code == 422
+    ancored = Ed25519PrivateKey.generate().sign(ch["message"].encode()).hex()
+    assert client.post("/v1/credits/wallets", json={**ch, "signature": ancored}, headers=h).status_code == 422
     good = b58(sol_key.sign(ch["message"].encode()))
     linked = client.post("/v1/credits/wallets", json={**ch, "signature": good}, headers=h)
     assert linked.status_code == 201 and linked.json()["kind"] == "solana"

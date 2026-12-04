@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from forge_api import db, rentals, runpod, vast
-from forge_api.models import (
+from ancore_api import db, rentals, runpod, vast
+from ancore_api.models import (
     ComputeTarget,
     CreditEntry,
     GpuRental,
@@ -17,7 +17,7 @@ from forge_api.models import (
     RunKind,
     User,
 )
-from forge_api.settings import get_settings
+from ancore_api.settings import get_settings
 
 
 class FakeVast:
@@ -172,7 +172,7 @@ def test_runpod_reports_proxy_while_waiting_for_direct_ssh():
 
 
 def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
-    from forge_worker.runner import claim_next
+    from ancore_worker.runner import claim_next
 
     h = make_user("a@x.com")
     other = make_user("b@x.com")
@@ -222,7 +222,7 @@ def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
     assert claim_next(name) == ra_id
     with db.SessionLocal() as s:
         run = s.get(Run, ra_id)
-        from forge_api.credits import cost_cents
+        from ancore_api.credits import cost_cents
 
         run.started_at = datetime.now(UTC) - timedelta(minutes=30)
         assert cost_cents(run, s) == 0  # the rental is billed instead
@@ -330,8 +330,8 @@ def test_renting_moves_on_when_the_machine_is_taken_meanwhile(client, make_user,
 
 
 def test_several_gpus_a_default_and_picking_one(client, make_user, fake):
-    from forge_api import serving_switch
-    from forge_worker.runner import claim_next
+    from ancore_api import serving_switch
+    from ancore_worker.runner import claim_next
 
     h = make_user("a@x.com")
     _grant("a@x.com", 5)

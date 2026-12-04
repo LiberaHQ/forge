@@ -3,10 +3,10 @@
 from test_deploy import ServeGPU, _two_ready_deployments, upstream  # noqa: F401
 from test_worker import queued_run  # noqa: F401
 
-from forge_api import db
-from forge_api.models import Conversation, Deployment
-from forge_common.jsonl import BadLine, validate_lines
-from forge_worker.serving import ServingManager
+from ancore_api import db
+from ancore_api.models import Conversation, Deployment
+from ancore_common.jsonl import BadLine, validate_lines
+from ancore_worker.serving import ServingManager
 
 
 def test_decide_and_decision_router(client, queued_run, tmp_path, upstream):  # noqa: F811
@@ -48,7 +48,7 @@ def test_decide_and_decision_router(client, queued_run, tmp_path, upstream):  # 
         json={"model": "p/smart", "messages": [{"role": "user", "content": "hard math"}]},
         headers=h,
     )
-    assert easy.headers["x-forge-routed-to"] == "v1" and hard.headers["x-forge-routed-to"] == "v2"
+    assert easy.headers["x-ancore-routed-to"] == "v1" and hard.headers["x-ancore-routed-to"] == "v2"
     assert state["decided"][-2:] == ["easy", "hard"]
     assert dm["name"] == "router-brain"
 

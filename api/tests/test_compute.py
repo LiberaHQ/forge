@@ -2,7 +2,7 @@
 
 from test_worker import CHAT, SETTINGS, FakeGPU  # noqa: F401
 
-from forge_worker.runner import Runner, claim_next, orphaned_runs
+from ancore_worker.runner import Runner, claim_next, orphaned_runs
 
 
 def test_compute_targets_and_project_settings(client, make_user, tmp_path):
@@ -49,10 +49,10 @@ def test_compute_targets_and_project_settings(client, make_user, tmp_path):
 def test_pool_shares_runs_moves_failures_and_serving(client, make_user, tmp_path):
     from datetime import UTC, datetime
 
-    from forge_api import db
-    from forge_api.models import MachineStatus, Run, ServingNode
-    from forge_worker.pool import another_idle_machine, choose_serving_machine
-    from forge_worker.provider import ProviderError
+    from ancore_api import db
+    from ancore_api.models import MachineStatus, Run, ServingNode
+    from ancore_worker.pool import another_idle_machine, choose_serving_machine
+    from ancore_worker.provider import ProviderError
 
     h = make_user()
     pid = client.post("/v1/projects", json={"name": "pool"}, headers=h).json()["id"]
@@ -110,9 +110,9 @@ def test_serving_moves_off_a_machine_busy_with_a_job(client, make_user):
     import uuid
     from datetime import UTC, datetime, timedelta
 
-    from forge_api import db
-    from forge_api.models import MachineStatus, ServingNode
-    from forge_worker.pool import choose_serving_machine
+    from ancore_api import db
+    from ancore_api.models import MachineStatus, ServingNode
+    from ancore_worker.pool import choose_serving_machine
 
     now = datetime.now(UTC)
     with db.SessionLocal() as s:
@@ -143,9 +143,9 @@ def test_serving_stays_while_its_machine_is_busy_loading_models(client, make_use
     """The serving machine's worker probes late while it copies adapters; serving's heartbeat keeps it in place."""
     from datetime import UTC, datetime, timedelta
 
-    from forge_api import db
-    from forge_api.models import MachineStatus, ServingNode
-    from forge_worker.pool import choose_serving_machine
+    from ancore_api import db
+    from ancore_api.models import MachineStatus, ServingNode
+    from ancore_worker.pool import choose_serving_machine
 
     now = datetime.now(UTC)
     with db.SessionLocal() as s:

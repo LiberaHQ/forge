@@ -80,8 +80,8 @@ function useSteps(pid: string): Step[] | null {
 
 export function GettingStarted({ pid, compact = false }: { pid: string; compact?: boolean }) {
   const steps = useSteps(pid);
-  const hidden = useLocal(`forge.guide.${pid}`) === "hidden";
-  const barHidden = useLocal(`forge.guidebar.${pid}`) === "hidden";
+  const hidden = useLocal(`ancore.guide.${pid}`) === "hidden";
+  const barHidden = useLocal(`ancore.guidebar.${pid}`) === "hidden";
   if (!steps || (compact && barHidden)) return null;
   const done = steps.filter((s) => s.done).length;
   const next = steps.find((s) => !s.done);
@@ -94,16 +94,16 @@ export function GettingStarted({ pid, compact = false }: { pid: string; compact?
         <span className="ml-auto flex items-center gap-3">
           <ActionLink href={next.href}>{next.cta}</ActionLink>
           {compact ? <Link href={`/projects/${pid}`} className="text-zinc-500 hover:text-zinc-800">All steps</Link>
-            : <button className="text-zinc-500 hover:text-zinc-800" onClick={() => setLocal(`forge.guide.${pid}`, "shown")}>Show all steps</button>}
+            : <button className="text-zinc-500 hover:text-zinc-800" onClick={() => setLocal(`ancore.guide.${pid}`, "shown")}>Show all steps</button>}
           {compact && <button aria-label="Hide the getting-started bar" title="Hide (it stays on the project's Overview)"
-            className="text-zinc-400 hover:text-zinc-700" onClick={() => setLocal(`forge.guidebar.${pid}`, "hidden")}>✕</button>}
+            className="text-zinc-400 hover:text-zinc-700" onClick={() => setLocal(`ancore.guidebar.${pid}`, "hidden")}>✕</button>}
         </span>
       </div>
     );
   }
   return (
     <Card title={<span className="flex items-center gap-3">Getting started <Progress done={done} total={steps.length} /></span>}
-      actions={<button className="text-sm text-zinc-500 hover:text-zinc-800" onClick={() => setLocal(`forge.guide.${pid}`, "hidden")}>Hide</button>}>
+      actions={<button className="text-sm text-zinc-500 hover:text-zinc-800" onClick={() => setLocal(`ancore.guide.${pid}`, "hidden")}>Hide</button>}>
       <ol className="space-y-1">
         {steps.map((s, i) => {
           const isNext = s === next;

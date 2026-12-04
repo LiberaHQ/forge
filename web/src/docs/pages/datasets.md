@@ -25,7 +25,7 @@ ancore datasets preview wp
 From Python:
 
 ```python
-from forge_sdk import Client
+from ancore_sdk import Client
 
 fc = Client()
 ds = fc.datasets.create("stories", "math", kind="eval")

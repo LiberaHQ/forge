@@ -5,12 +5,12 @@ import json
 from test_eval_runs import EvalGPU, _eval_setup, fake_model_server  # noqa: F401
 from test_worker import SETTINGS, queued_run  # noqa: F401
 
-from forge_common.bundle import make_bundle
-from forge_sdk import Agent, Environment, Grade, Grader, run_eval, tracing
-from forge_worker.runner import Runner, claim_next
+from ancore_common.bundle import make_bundle
+from ancore_sdk import Agent, Environment, Grade, Grader, run_eval, tracing
+from ancore_worker.runner import Runner, claim_next
 
 JUDGE = """
-from forge_sdk import Judge
+from ancore_sdk import Judge
 
 class Length(Judge):
     def annotate(self, trace, params):
@@ -28,7 +28,7 @@ def test_judge_annotates_saved_traces(client, queued_run, tmp_path, fake_model_s
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "judges_mod.py").write_text(JUDGE)
-    (proj / "forge.yaml").write_text("judges:\n  length: judges_mod:Length\n")
+    (proj / "ancore.yaml").write_text("judges:\n  length: judges_mod:Length\n")
     blob, sha, _ = make_bundle(proj)
     pid = ev["project_id"]
     b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()

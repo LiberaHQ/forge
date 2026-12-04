@@ -1,7 +1,7 @@
 # Data pipelines
 Python that writes a dataset, run by the platform.
 
-Register a function in `forge.yaml`; it receives a context and yields rows.
+Register a function in `ancore.yaml`; it receives a context and yields rows.
 
 ```yaml
 pipelines:

@@ -4,7 +4,7 @@ From an empty project to a fine-tuned model behind an API, in about ten commands
 ## Before you start
 
 - The Ancore API, worker and console are running (see [self-hosting](/docs/self-hosting)).
-- A GPU machine is set in `.env` (`FORGE_GPU_SSH_HOST`, `FORGE_GPU_SSH_PORT`) and reachable with your SSH key.
+- A GPU machine is set in `.env` (`ANCORE_GPU_SSH_HOST`, `ANCORE_GPU_SSH_PORT`) and reachable with your SSH key.
 
 ## 1. Install the CLI and sign in
 
@@ -36,7 +36,7 @@ The worker copies your data to the GPU machine, trains a LoRA adapter, saves che
 
 ## 4. Evaluate
 
-Evals are Python classes registered in a `forge.yaml` (see [evals](/docs/evals)). From that folder:
+Evals are Python classes registered in a `ancore.yaml` (see [evals](/docs/evals)). From that folder:
 
 ```bash
 ancore datasets upload tasks.jsonl --name story-prompts --kind eval

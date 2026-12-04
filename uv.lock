@@ -10,12 +10,12 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "forge",
-    "forge-api",
-    "forge-cli",
-    "forge-common",
-    "forge-sdk",
-    "forge-worker",
+    "ancore",
+    "ancore-api",
+    "ancore-cli",
+    "ancore-common",
+    "ancore-sdk",
+    "ancore-worker",
 ]
 
 [[package]]
@@ -31,6 +31,140 @@ sdist = { url = "https://files.pythonhosted.org/packages/93/1c/00909e0fbebad2121
 wheels = [
     { url = "https://files.pythonhosted.org/packages/11/3c/8740f5b4e1bd57333e4f84265b9b6363da4f7cf70f5622dd1e2fde7a0bd5/alembic-1.20.1-py3-none-any.whl", hash = "sha256:9970712cfb81ea26c8658d378aaa5b8f6ff9146e5bb111d70497c164016cf598", size = 270355, upload-time = "2026-10-22T03:24:37.667Z" },
 ]
+
+[[package]]
+name = "ancore"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "ancore-api" },
+    { name = "ancore-cli" },
+    { name = "ancore-common" },
+    { name = "ancore-sdk" },
+    { name = "ancore-worker" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "moto", extra = ["s3"] },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ancore-api", editable = "api" },
+    { name = "ancore-cli", editable = "cli" },
+    { name = "ancore-common", editable = "common" },
+    { name = "ancore-sdk", editable = "sdk" },
+    { name = "ancore-worker", editable = "worker" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "moto", extras = ["s3"], specifier = ">=5.0" },
+    { name = "pytest", specifier = ">=8.3" },
+    { name = "ruff", specifier = ">=0.8" },
+]
+
+[[package]]
+name = "ancore-api"
+version = "0.1.0"
+source = { editable = "api" }
+dependencies = [
+    { name = "alembic" },
+    { name = "ancore-common" },
+    { name = "boto3" },
+    { name = "cryptography" },
+    { name = "eth-account" },
+    { name = "fastapi" },
+    { name = "google-auth" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic-settings" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "pyyaml" },
+    { name = "redis" },
+    { name = "requests" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.13" },
+    { name = "ancore-common", editable = "common" },
+    { name = "boto3", specifier = ">=1.35" },
+    { name = "cryptography", specifier = ">=43" },
+    { name = "eth-account", specifier = ">=0.13" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "google-auth", specifier = ">=2.30" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "pydantic-settings", specifier = ">=2.4" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "redis", specifier = ">=5.0" },
+    { name = "requests", specifier = ">=2.31" },
+    { name = "sqlalchemy", specifier = ">=2.0.30" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
+]
+
+[[package]]
+name = "ancore-cli"
+version = "0.1.0"
+source = { editable = "cli" }
+dependencies = [
+    { name = "ancore-common" },
+    { name = "ancore-sdk" },
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "rich" },
+    { name = "typer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ancore-common", editable = "common" },
+    { name = "ancore-sdk", editable = "sdk" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "mcp", specifier = ">=1.2" },
+    { name = "rich", specifier = ">=13" },
+    { name = "typer", specifier = ">=0.12" },
+]
+
+[[package]]
+name = "ancore-common"
+version = "0.1.0"
+source = { editable = "common" }
+
+[[package]]
+name = "ancore-sdk"
+version = "0.1.0"
+source = { editable = "sdk" }
+dependencies = [
+    { name = "ancore-common" },
+    { name = "httpx" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ancore-common", editable = "common" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "pyyaml", specifier = ">=6" },
+]
+
+[[package]]
+name = "ancore-worker"
+version = "0.1.0"
+source = { editable = "worker" }
+dependencies = [
+    { name = "ancore-api" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ancore-api", editable = "api" }]
 
 [[package]]
 name = "annotated-doc"
@@ -933,140 +1067,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/27/f9/e7820ef181026fea1
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c4/c1/3b74c030262a1b38b1fee180f80b4007bbc11c9ac12028cb18c7bcecaec9/fastapi-0.165.0-py3-none-any.whl", hash = "sha256:896f48462042bb4f162147eb8fac7e858753dc1f486765709baf105d70e4fc5b", size = 159475, upload-time = "2026-11-18T19:15:35.345Z" },
 ]
-
-[[package]]
-name = "forge"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "forge-api" },
-    { name = "forge-cli" },
-    { name = "forge-common" },
-    { name = "forge-sdk" },
-    { name = "forge-worker" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "httpx" },
-    { name = "moto", extra = ["s3"] },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "forge-api", editable = "api" },
-    { name = "forge-cli", editable = "cli" },
-    { name = "forge-common", editable = "common" },
-    { name = "forge-sdk", editable = "sdk" },
-    { name = "forge-worker", editable = "worker" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "moto", extras = ["s3"], specifier = ">=5.0" },
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "ruff", specifier = ">=0.8" },
-]
-
-[[package]]
-name = "forge-api"
-version = "0.1.0"
-source = { editable = "api" }
-dependencies = [
-    { name = "alembic" },
-    { name = "boto3" },
-    { name = "cryptography" },
-    { name = "eth-account" },
-    { name = "fastapi" },
-    { name = "forge-common" },
-    { name = "google-auth" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pydantic-settings" },
-    { name = "pyjwt", extra = ["crypto"] },
-    { name = "pyyaml" },
-    { name = "redis" },
-    { name = "requests" },
-    { name = "sqlalchemy" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "alembic", specifier = ">=1.13" },
-    { name = "boto3", specifier = ">=1.35" },
-    { name = "cryptography", specifier = ">=43" },
-    { name = "eth-account", specifier = ">=0.13" },
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "forge-common", editable = "common" },
-    { name = "google-auth", specifier = ">=2.30" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
-    { name = "pydantic-settings", specifier = ">=2.4" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
-    { name = "pyyaml", specifier = ">=6" },
-    { name = "redis", specifier = ">=5.0" },
-    { name = "requests", specifier = ">=2.31" },
-    { name = "sqlalchemy", specifier = ">=2.0.30" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
-]
-
-[[package]]
-name = "forge-cli"
-version = "0.1.0"
-source = { editable = "cli" }
-dependencies = [
-    { name = "forge-common" },
-    { name = "forge-sdk" },
-    { name = "httpx" },
-    { name = "mcp" },
-    { name = "rich" },
-    { name = "typer" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "forge-common", editable = "common" },
-    { name = "forge-sdk", editable = "sdk" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "mcp", specifier = ">=1.2" },
-    { name = "rich", specifier = ">=13" },
-    { name = "typer", specifier = ">=0.12" },
-]
-
-[[package]]
-name = "forge-common"
-version = "0.1.0"
-source = { editable = "common" }
-
-[[package]]
-name = "forge-sdk"
-version = "0.1.0"
-source = { editable = "sdk" }
-dependencies = [
-    { name = "forge-common" },
-    { name = "httpx" },
-    { name = "pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "forge-common", editable = "common" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "pyyaml", specifier = ">=6" },
-]
-
-[[package]]
-name = "forge-worker"
-version = "0.1.0"
-source = { editable = "worker" }
-dependencies = [
-    { name = "forge-api" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "forge-api", editable = "api" }]
 
 [[package]]
 name = "google-auth"

@@ -181,7 +181,7 @@ export function Runs({ projectId, kinds, title }: { projectId: string; kinds: Ru
       {showNew && canTrain && <Card title="New training run">
         <form onSubmit={create} className="space-y-3">
           <p className="text-sm text-zinc-500">
-            The run is queued; the worker (uv run python -m forge_worker) starts it on your GPU machine.
+            The run is queued; the worker (uv run python -m ancore_worker) starts it on your GPU machine.
           </p>
           <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value as Run["kind"])}>
             <option value="sft">SFT (supervised fine-tuning)</option>
@@ -447,7 +447,7 @@ export function Deployments({ projectId }: { projectId: string }) {
   const url = getCreds().url;
 
   function curl(d: Deployment) {
-    return `curl ${url}/v1/chat/completions \\\n  -H "Authorization: Bearer $FORGE_API_KEY" -H "Content-Type: application/json" \\\n` +
+    return `curl ${url}/v1/chat/completions \\\n  -H "Authorization: Bearer $ANCORE_API_KEY" -H "Content-Type: application/json" \\\n` +
       `  -d '{"model": "${d.model}", "messages": [{"role": "user", "content": "Hello"}]}'`;
   }
 
@@ -606,7 +606,7 @@ function NewEval({ projectId, runs, onDone }: { projectId: string; runs: Run[]; 
       <Card title="New eval">
         <p className="text-sm text-zinc-600">
           Evals score answers with your own code (an agent, an environment and a grader). Push it first from the folder
-          with forge.yaml: <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs dark:bg-zinc-800">ancore project push -m &quot;first version&quot;</code>,
+          with ancore.yaml: <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-xs dark:bg-zinc-800">ancore project push -m &quot;first version&quot;</code>,
           then come back here. See the <Link href="/docs/evals" className="text-ember-500 hover:underline">evals docs</Link>.
         </p>
       </Card>

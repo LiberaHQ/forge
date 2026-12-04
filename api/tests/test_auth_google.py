@@ -4,8 +4,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from forge_api.routers import auth
-from forge_api.settings import get_settings
+from ancore_api.routers import auth
+from ancore_api.settings import get_settings
 
 
 @pytest.fixture

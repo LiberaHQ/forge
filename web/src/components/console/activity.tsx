@@ -129,7 +129,7 @@ export function Toasts() {
     return () => clearTimeout(t);
   }, [toasts]);
   if (!toasts.length) return null;
-  const remembered = typeof window !== "undefined" ? localStorage.getItem("forge.project") : null;
+  const remembered = typeof window !== "undefined" ? localStorage.getItem("ancore.project") : null;
   return (
     <div className="fixed bottom-5 right-5 z-50 flex w-80 flex-col gap-2" role="status" aria-live="polite">
       {toasts.map((t) => (
@@ -162,7 +162,7 @@ const DOT: Record<string, string> = {
 };
 
 export function ActivityRow({ item, onClick }: { item: ActivityItem; onClick?: () => void }) {
-  const remembered = useLocal("forge.project");
+  const remembered = useLocal("ancore.project");
   const href = item.href === "inference" ? (remembered ? `/projects/${remembered}/inference` : "/projects") : item.href;
   return (
     <li>

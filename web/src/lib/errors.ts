@@ -79,7 +79,7 @@ const RULES: Rule[] = [
     hint: "Add it on the Secrets page under the exact name the spec uses.",
     action: { label: "Open Secrets", href: inProject(pid, "secrets") },
   })],
-  [/no code|bundle|version:latest|forge\.yaml|no project version/i, (_m, pid) => ({
+  [/no code|bundle|version:latest|ancore\.yaml|no project version/i, (_m, pid) => ({
     title: "This needs your project's code (agent, environment, grader).",
     hint: "Upload a zip of your project or push it with the CLI.",
     action: { label: "Open Code", href: inProject(pid, "code") },

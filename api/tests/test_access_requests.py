@@ -1,7 +1,7 @@
 """API keys on request: ask, get approved (own workspace or join), collect the key once; Google/SSO off by default."""
 
-from forge_api.routers import access
-from forge_api.settings import get_settings
+from ancore_api.routers import access
+from ancore_api.settings import get_settings
 
 
 def test_request_approve_claim_and_isolation(client, make_user, monkeypatch):
@@ -63,7 +63,7 @@ def test_admin_key_management(client, make_user, monkeypatch):
     r = client.post(
         f"/v1/org/access-requests/{req['id']}/approve", json={"workspace": "own", "issue_key": True}, headers=admin
     ).json()
-    assert r["key"].startswith("forge_") and r["claimed"] is True
+    assert r["key"].startswith("ancore_") and r["claimed"] is True
     assert (
         client.post(f"/v1/access-requests/{req['id']}/claim", json={"claim_code": req["claim_code"]}).status_code == 409
     )

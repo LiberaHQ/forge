@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from forge_api import db
-from forge_api.models import EvalScore, MachineStatus, ProjectVersion, Run, RunKind, RunStatus
+from ancore_api import db
+from ancore_api.models import EvalScore, MachineStatus, ProjectVersion, Run, RunKind, RunStatus
 
 
 def _project(client, h, name="cf"):
@@ -41,17 +41,17 @@ def test_push_code_as_zip(client, make_user):
     up = lambda data, msg="": client.post(  # noqa: E731
         f"/v1/projects/{pid}/versions/upload?message={msg}", content=data, headers=h
     )
-    v = up(_zip({"mycode/forge.yaml": YAML, "mycode/code.py": "x = 1\n", "__MACOSX/._junk": "?"}), "first")
+    v = up(_zip({"mycode/ancore.yaml": YAML, "mycode/code.py": "x = 1\n", "__MACOSX/._junk": "?"}), "first")
     assert v.status_code == 201, v.text
     v = v.json()
     assert v["version"] == 1 and v["message"] == "first"
     assert v["components"] == {"agents": ["a"], "environments": ["e"], "graders": ["g"]}
-    again = up(_zip({"mycode/forge.yaml": YAML, "mycode/code.py": "x = 1\n"})).json()
+    again = up(_zip({"mycode/ancore.yaml": YAML, "mycode/code.py": "x = 1\n"})).json()
     assert again["version"] == 1  # the same files are the same version
-    assert up(_zip({"code.py": "x = 1\n"})).json()["detail"].startswith("no forge.yaml")
-    assert "unsafe path" in up(_zip({"../evil.py": "x", "forge.yaml": YAML})).json()["detail"]
+    assert up(_zip({"code.py": "x = 1\n"})).json()["detail"].startswith("no ancore.yaml")
+    assert "unsafe path" in up(_zip({"../evil.py": "x", "ancore.yaml": YAML})).json()["detail"]
     assert "zip or .tar.gz" in up(b"not an archive").json()["detail"]
-    assert up(_zip({"forge.yaml": "- a list"})).json()["detail"].startswith("forge.yaml must be a mapping")
+    assert up(_zip({"ancore.yaml": "- a list"})).json()["detail"].startswith("ancore.yaml must be a mapping")
 
 
 def test_grpo_and_workflow_from_pushed_code(client, make_user):
@@ -166,7 +166,7 @@ def test_queue_position_and_wait(client, make_user):
 
 
 def test_chat_models_lists_deployments_with_status(client, make_user):
-    from forge_api.models import Deployment, DeploymentStatus, ServingNode
+    from ancore_api.models import Deployment, DeploymentStatus, ServingNode
 
     h = make_user()
     pid = _project(client, h, "chatp")
@@ -204,14 +204,14 @@ def test_chat_models_lists_deployments_with_status(client, make_user):
 
 
 def test_serving_says_how_long_start_and_stop_take(client, make_user):
-    from forge_api.models import ServingNode
+    from ancore_api.models import ServingNode
 
     h = make_user()
     off = client.get("/v1/serving", headers=h).json()
     assert off["state"] == "off" and off["typical_start_seconds"] == 120 and off["eta_seconds"] is None
     st = client.post("/v1/serving/start", headers=h).json()
     assert st["state"] == "starting" and st["phase"] == "requested" and 100 <= st["eta_seconds"] <= 120
-    from forge_api.models import ServingSwitch
+    from ancore_api.models import ServingSwitch
 
     with db.SessionLocal() as s:
         n = s.get(ServingNode, "default")
@@ -226,7 +226,7 @@ def test_serving_says_how_long_start_and_stop_take(client, make_user):
         n = s.get(ServingNode, "default")
         n.changed_at = datetime.now(UTC) - timedelta(seconds=90)
         s.commit()
-    from forge_worker.serving import ServingManager
+    from ancore_worker.serving import ServingManager
 
     mgr = ServingManager.__new__(ServingManager)
     mgr.node_id, mgr.base, mgr.url = "default", "Qwen/Qwen3-0.6B", "http://127.0.0.1:9"
@@ -241,7 +241,7 @@ def test_serving_says_how_long_start_and_stop_take(client, make_user):
 def test_serving_switches_and_models_are_independent_per_gpu(client, make_user):
     import uuid
 
-    from forge_api.models import (
+    from ancore_api.models import (
         Checkpoint,
         Deployment,
         DeploymentStatus,
@@ -365,29 +365,32 @@ def test_serving_switches_and_models_are_independent_per_gpu(client, make_user):
         assert s.get(ServingNode, first_node).desired is False
         assert s.get(ServingNode, second_node).desired is True
 
-    assert client.post(f"/v1/deployments/{model_b_id}/serving", json={"enabled": False}, headers=h).json()[
-        "enabled"
-    ] is False
+    assert (
+        client.post(f"/v1/deployments/{model_b_id}/serving", json={"enabled": False}, headers=h).json()["enabled"]
+        is False
+    )
     with db.SessionLocal() as s:
         assert s.get(ServingSwitch, (org_id, second_node)).desired is True  # model-c is still enabled
-    assert client.post(f"/v1/deployments/{model_c_id}/serving", json={"enabled": False}, headers=h).json()[
-        "enabled"
-    ] is False
+    assert (
+        client.post(f"/v1/deployments/{model_c_id}/serving", json={"enabled": False}, headers=h).json()["enabled"]
+        is False
+    )
     with db.SessionLocal() as s:
         assert s.get(ServingSwitch, (org_id, second_node)).desired is False  # last model stops its workspace GPU
         assert s.get(ServingNode, second_node).desired is False
-    assert client.post(f"/v1/deployments/{model_b_id}/serving", json={"enabled": True}, headers=h).json()[
-        "enabled"
-    ] is True
+    assert (
+        client.post(f"/v1/deployments/{model_b_id}/serving", json={"enabled": True}, headers=h).json()["enabled"]
+        is True
+    )
     with db.SessionLocal() as s:
         assert s.get(ServingSwitch, (org_id, second_node)).desired is True
 
 
 @pytest.mark.real_serving_switch
 def test_serving_is_switched_per_workspace(client, make_user, monkeypatch):
-    from forge_api import credits
-    from forge_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, User
-    from forge_api.settings import get_settings
+    from ancore_api import credits
+    from ancore_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, User
+    from ancore_api.settings import get_settings
 
     a, b = make_user("a@x.com", org="team-a"), make_user("b@y.com", org="team-b")
     pa, pb = _project(client, a, "pa"), _project(client, b, "pb")
@@ -431,7 +434,7 @@ def test_serving_is_switched_per_workspace(client, make_user, monkeypatch):
         s.commit()
         node = s.get(ServingNode, "default")
         credits.bill_serving(s, node)  # starts the clock
-        from forge_api.models import ServingSwitch
+        from ancore_api.models import ServingSwitch
 
         for sw in s.scalars(select(ServingSwitch)):
             if sw.billed_at:
@@ -450,7 +453,7 @@ def test_serving_is_switched_per_workspace(client, make_user, monkeypatch):
 @pytest.mark.real_serving_switch
 def test_new_model_in_one_workspace_leaves_others_serving(client, make_user):
     """A deploy in one workspace must not make another workspace's serving look like it's restarting."""
-    from forge_api.models import Deployment, DeploymentStatus, ServingNode
+    from ancore_api.models import Deployment, DeploymentStatus, ServingNode
 
     a, b = make_user("a@x.com", org="team-a"), make_user("b@y.com", org="team-b")
     pa, pb = _project(client, a, "pa"), _project(client, b, "pb")
@@ -475,7 +478,7 @@ def test_new_model_in_one_workspace_leaves_others_serving(client, make_user):
 
 
 def test_activity_lists_whats_in_progress_and_just_finished(client, make_user):
-    from forge_api.models import Run, RunKind, RunStatus
+    from ancore_api.models import Run, RunKind, RunStatus
 
     a, b = make_user("a@x.com", org="team-a"), make_user("b@y.com", org="team-b")
     pa, pb = _project(client, a, "pa"), _project(client, b, "pb")
@@ -506,8 +509,8 @@ def test_activity_lists_whats_in_progress_and_just_finished(client, make_user):
 def test_serving_follows_deployments_when_their_gpu_changes(client, make_user):
     """A model being served keeps being served when it lands on another GPU: moved by hand, its workspace's GPU
     becoming the default, or that GPU given back."""
-    from forge_api import rentals, serving_switch
-    from forge_api.models import Deployment, DeploymentStatus, GpuRental, User
+    from ancore_api import rentals, serving_switch
+    from ancore_api.models import Deployment, DeploymentStatus, GpuRental, User
 
     h = make_user("follow@x.com")
     pid = _project(client, h, "p")
@@ -520,8 +523,15 @@ def test_serving_follows_deployments_when_their_gpu_changes(client, make_user):
     with db.SessionLocal() as s:
         assert serving_switch.is_on(s, org, "default")
         r = GpuRental(
-            org_id=org, user_id=user.id, provider="vast", offer_id=1, gpu="RTX 3090", vram_mib=24576,
-            status="ready", target_name="gpu-follow", price_hourly_usd=0.2,
+            org_id=org,
+            user_id=user.id,
+            provider="vast",
+            offer_id=1,
+            gpu="RTX 3090",
+            vram_mib=24576,
+            status="ready",
+            target_name="gpu-follow",
+            price_hourly_usd=0.2,
         )
         s.add(r)
         s.flush()

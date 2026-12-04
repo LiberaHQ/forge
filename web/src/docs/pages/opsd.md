@@ -16,11 +16,11 @@ ancore train run --method opsd --model Qwen/Qwen3-0.6B --train-dataset math-hint
 
 ## Hints
 
-Each row's `hint` field, or a **hinter** from `forge.yaml` that computes it from the task:
+Each row's `hint` field, or a **hinter** from `ancore.yaml` that computes it from the task:
 
 ```yaml
 hinters:
-  reference: {class: forge_sdk.hinters:FieldHinter, config: {field: answer, template: "The answer is {value}."}}
+  reference: {class: ancore_sdk.hinters:FieldHinter, config: {field: answer, template: "The answer is {value}."}}
 ```
 
 `ancore hints materialize --hinter reference --dataset math --name math-hints` writes a hinter's hints into a dataset. To measure what a hint is worth, run an eval with `--hinter reference`: the tasks run once without and once with the hint.

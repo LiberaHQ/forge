@@ -2,9 +2,9 @@
 
 from test_worker import SETTINGS, FakeGPU  # noqa: F401
 
-from forge_api import db
-from forge_api.models import ProjectVersion, Run
-from forge_worker.runner import Runner, claim_next
+from ancore_api import db
+from ancore_api.models import ProjectVersion, Run
+from ancore_worker.runner import Runner, claim_next
 
 
 def test_eval_from_pushed_code_and_training_run(client, make_user, tmp_path):
@@ -43,7 +43,7 @@ def test_eval_from_pushed_code_and_training_run(client, make_user, tmp_path):
     )
     assert out.status_code == 201, out.text
     s = out.json()["spec"]
-    assert s["bundle"] == "bundles/v2.tgz" and s["code_version"] == 2 and s["project_file"] == "forge.yaml"
+    assert s["bundle"] == "bundles/v2.tgz" and s["code_version"] == 2 and s["project_file"] == "ancore.yaml"
     assert s["model"] == "m" and s["checkpoint_id"]
     with db.SessionLocal() as ses:
         assert ses.get(Run, train["id"]).status.value == "succeeded"

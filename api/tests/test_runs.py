@@ -1,7 +1,7 @@
 from sqlalchemy import select
 
-from forge_api import db
-from forge_api.models import Secret
+from ancore_api import db
+from ancore_api.models import Secret
 
 SPEC = {"model": "Qwen/Qwen3-0.6B", "dataset": "wp", "lora_r": 16, "epochs": 1}
 

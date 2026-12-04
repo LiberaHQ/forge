@@ -1,5 +1,5 @@
 # Train a story model, check it beats the base model, ask a person, then ship it.
-#   cd examples/stories && forge workflow run workflow.yaml -f
+#   cd examples/stories && ancore workflow run workflow.yaml -f
 name: story-release
 steps:
   - name: train

@@ -3,13 +3,13 @@
 from test_deploy import _two_ready_deployments, upstream  # noqa: F401
 from test_worker import queued_run  # noqa: F401
 
-from forge_api import db
-from forge_api.models import Conversation
-from forge_common.bundle import make_bundle
-from forge_worker.online import sampled, score_conversations
+from ancore_api import db
+from ancore_api.models import Conversation
+from ancore_common.bundle import make_bundle
+from ancore_worker.online import sampled, score_conversations
 
 GRADER = """
-from forge_sdk import Grade, Grader
+from ancore_sdk import Grade, Grader
 
 class Polite(Grader):
     def grade(self, trace, params):
@@ -26,7 +26,7 @@ def _bundle(client, h, pid, tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "graders.py").write_text(GRADER)
-    (proj / "forge.yaml").write_text("graders:\n  polite: graders:Polite\n  broken: graders:Broken\n")
+    (proj / "ancore.yaml").write_text("graders:\n  polite: graders:Polite\n  broken: graders:Broken\n")
     blob, sha, _ = make_bundle(proj)
     b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()
     client.put(b["upload_url"], content=blob)

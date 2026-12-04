@@ -5,7 +5,7 @@ import json
 from test_deploy import ServeGPU, _two_ready_deployments, upstream  # noqa: F401
 from test_worker import queued_run  # noqa: F401
 
-from forge_api.anthropic_compat import from_openai, sse, to_openai
+from ancore_api.anthropic_compat import from_openai, sse, to_openai
 
 
 def test_messages_endpoint(client, queued_run, tmp_path, upstream):  # noqa: F811
@@ -21,7 +21,7 @@ def test_messages_endpoint(client, queued_run, tmp_path, upstream):  # noqa: F81
         and m["content"] == [{"type": "text", "text": "Hello!"}]
         and m["stop_reason"] == "end_turn"
     )
-    assert m["usage"]["input_tokens"] == 7 and r.headers["x-forge-trace-id"]
+    assert m["usage"]["input_tokens"] == 7 and r.headers["x-ancore-trace-id"]
     sent = state["bodies"][-1]
     assert sent["messages"][0] == {"role": "system", "content": "Be brief."} and sent["max_tokens"] == 50
     s = client.post("/v1/messages", json={**body, "stream": True}, headers={"x-api-key": key})

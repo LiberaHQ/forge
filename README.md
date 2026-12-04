@@ -4,18 +4,18 @@ My own model customization platform (train, eval, serve open models on rented GP
 Phase 1 (prove the loop by hand) is done. Phase 2 (train from the CLI) is in progress: 2.1 and 2.2 are built.
 
 ```
-api/                          control plane: FastAPI + Postgres (forge_api)
-  forge_api/models.py         Org, User, ApiKey, Project, Secret, Dataset, Run, Checkpoint, RunEvent
-  forge_api/routers/          REST endpoints, all behind API-key auth and scoped to your org
+api/                          control plane: FastAPI + Postgres (ancore_api)
+  ancore_api/models.py         Org, User, ApiKey, Project, Secret, Dataset, Run, Checkpoint, RunEvent
+  ancore_api/routers/          REST endpoints, all behind API-key auth and scoped to your org
   migrations/                 Alembic migrations
   tests/                      pytest against a real Postgres (forge_test)
 worker/                       job runner: trains queued runs on your GPU machine over SSH
 cli/                          the `ancore` command: login, project, secrets, datasets, train
-sdk/                          forge_sdk: Agent, Environment, Grader, SimulatedUser, Trace for evals
-examples/math/                worked eval example (forge.yaml, classes, 30 tasks)
+sdk/                          ancore_sdk: Agent, Environment, Grader, SimulatedUser, Trace for evals
+examples/math/                worked eval example (ancore.yaml, classes, 30 tasks)
 web/                          Next.js console: projects, runs (live logs), datasets, secrets
 trainer/                      GPU-side code (installed on the GPU box, not in the laptop env)
-  forge_trainer/
+  ancore_trainer/
     spec.py                   JSON run spec (the platform will store this on each Run)
     data.py                   dataset loading; same held-out split for train and eval
     models.py                 model loading for old GPUs (fp16, optional 4-bit)
@@ -45,7 +45,7 @@ createdb Ancore && createdb forge_test
 cp .env.example .env
 ```
 
-Put a master key in `.env` (`FORGE_MASTER_KEY=`) from:
+Put a master key in `.env` (`ANCORE_MASTER_KEY=`) from:
 
 ```bash
 uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -56,13 +56,13 @@ uv run alembic -c api/alembic.ini upgrade head
 ```
 
 ```bash
-uv run python -m forge_api.seed --email you@example.com --org personal
+uv run python -m ancore_api.seed --email you@example.com --org personal
 ```
 
-Copy the printed key into `.env` as `FORGE_API_KEY=`, then start the API (port 8800, because Vast's ssh line uses 8080):
+Copy the printed key into `.env` as `ANCORE_API_KEY=`, then start the API (port 8800, because Vast's ssh line uses 8080):
 
 ```bash
-uv run uvicorn forge_api.main:app --port 8800 --reload
+uv run uvicorn ancore_api.main:app --port 8800 --reload
 ```
 
 In another terminal:
@@ -72,7 +72,7 @@ set -a; . ./.env; set +a; uv run ancore health && uv run ancore whoami
 ```
 
 ```bash
-curl -s -X POST localhost:8800/v1/projects -H "Authorization: Bearer $FORGE_API_KEY" -H 'Content-Type: application/json' -d '{"name":"writing"}'
+curl -s -X POST localhost:8800/v1/projects -H "Authorization: Bearer $ANCORE_API_KEY" -H 'Content-Type: application/json' -d '{"name":"writing"}'
 ```
 
 Use the CLI (activate the env once per terminal with `source .venv/bin/activate`, or prefix with `uv run`):
@@ -104,11 +104,11 @@ ancore train logs <run> -f
 Uploads are checked line by line on your laptop and again on the server, which marks the dataset ready with its row count (or failed with the first bad line). `ancore datasets preview wp` shows the first rows.  `ancore secrets put --key HF_TOKEN` asks for the value hidden.
 Run ids can be shortened to the 8 characters the tables show. Repeat `--set` for each field (`--set max_steps=20 --set save_steps=10`).
 
-**Training on the GPU (worker).** Put the machine's SSH details in `.env` (`FORGE_GPU_SSH_HOST`, `FORGE_GPU_SSH_PORT`,
+**Training on the GPU (worker).** Put the machine's SSH details in `.env` (`ANCORE_GPU_SSH_HOST`, `ANCORE_GPU_SSH_PORT`,
 price and limits; see `.env.example`), then leave the worker running in its own terminal:
 
 ```bash
-uv run python -m forge_worker
+uv run python -m ancore_worker
 ```
 
 It takes queued runs one at a time: copies the trainer code and the dataset to the machine (installing libraries on a
@@ -117,18 +117,18 @@ fresh box), starts training, streams loss and checkpoints into the run's logs, s
 (`runs/<run-id>/adapter/`) and marks the run succeeded or failed. It never rents or destroys machines: start and
 stop the Vast instance yourself. `--once` handles a single run and exits.
 
-**Evals (Phase 3.1).** Subclass `Agent`, `Environment` and `Grader` from `forge_sdk`, register them in a `forge.yaml`,
+**Evals (Phase 3.1).** Subclass `Agent`, `Environment` and `Grader` from `ancore_sdk`, register them in a `ancore.yaml`,
 and run them against any OpenAI-compatible endpoint (the trainer's `serve.py` through the SSH tunnel, vLLM, OpenAI):
 
 ```bash
-uv run ancore eval local --project examples/math/forge.yaml --agent math --env math --grader math --dataset examples/math/tasks.jsonl --base-url http://localhost:8000/v1 --model Qwen/Qwen3-0.6B
+uv run ancore eval local --project examples/math/ancore.yaml --agent math --env math --grader math --dataset examples/math/tasks.jsonl --base-url http://localhost:8000/v1 --model Qwen/Qwen3-0.6B
 ```
 
 It prints the mean score, pass rate and the tasks that failed with the grader's reason, and writes one trace per task
 (every message, model call, score and error) to `traces.jsonl`. A grader that crashes scores 0 with its error in the
 trace; the eval keeps going.
 
-**Evals on the platform (Phase 3.3).** From the folder with your `forge.yaml`:
+**Evals on the platform (Phase 3.3).** From the folder with your `ancore.yaml`:
 
 ```bash
 ancore datasets upload tasks.jsonl --name math --kind eval
@@ -144,7 +144,7 @@ ancore eval run --agent math --env math --grader math --dataset math --run <trai
 
 The CLI packs the folder (code only, no `.env*`, files over 20 MB skipped) into a tarball named by its hash and uploads
 it once. The worker serves the model (or the run's final checkpoint) on the GPU, then runs your classes in a separate
-process on your laptop that gets no `FORGE_*` settings or other secrets, with a time limit per task. Scores land in
+process on your laptop that gets no `ANCORE_*` settings or other secrets, with a time limit per task. Scores land in
 Postgres, traces in storage: `ancore eval list`, `ancore eval scores <id> --failed`, `ancore eval trace <id> <task>`, or
 the run page and Compare page in the console. `ancore train run ... --eval-dataset math --agent math --env math
 --grader math` queues an eval of the final checkpoint automatically.
@@ -168,7 +168,7 @@ Then switch serving on from the console (**Inference → Start serving**) or wit
 then keeps one model server on the GPU, loads each deployment's adapter, unloads deleted ones and restarts the server
 if it dies. Because one small GPU can't train and serve at once, serving pauses by itself while a training, eval or
 promote job runs and resumes when it ends (deployments answer 503 with `Retry-After` meanwhile). `ancore serving stop`
-or **Stop serving** turns it off. (`uv run python -m forge_worker.serving` still runs the manager on its own, for
+or **Stop serving** turns it off. (`uv run python -m ancore_worker.serving` still runs the manager on its own, for
 machines where a separate process makes sense; don't run both.)
 
 Call it like any OpenAI model, with your Ancore API key, as `<project>/<deployment>`:
@@ -176,7 +176,7 @@ Call it like any OpenAI model, with your Ancore API key, as `<project>/<deployme
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:8800/v1", api_key="<FORGE_API_KEY>")
+client = OpenAI(base_url="http://localhost:8800/v1", api_key="<ANCORE_API_KEY>")
 print(
     client.chat.completions.create(model="writing/story-model", messages=[{"role": "user", "content": "Hello"}])
     .choices[0]
@@ -186,14 +186,14 @@ print(
 
 Requests before a deployment is ready get HTTP 503 with `Retry-After`. Usage (requests, tokens in and out, errors) is
 counted per deployment per day (`ancore inference get story-model`, or the console's Deployments tab). Every response
-carries an `X-Forge-Trace-Id` header. The gateway is part of the Ancore API instead of LiteLLM: one less service to run.
+carries an `X-Ancore-Trace-Id` header. The gateway is part of the Ancore API instead of LiteLLM: one less service to run.
 On this GPU the server is the trainer's `serve.py` (one request at a time); on a newer GPU vLLM exposes the same
 `/v1/load_lora_adapter` endpoints the manager uses.
 
-**Sign in with Google.** Set `FORGE_GOOGLE_CLIENT_ID` / `FORGE_GOOGLE_CLIENT_SECRET` (an OAuth client of type "Web
+**Sign in with Google.** Set `ANCORE_GOOGLE_CLIENT_ID` / `ANCORE_GOOGLE_CLIENT_SECRET` (an OAuth client of type "Web
 application" with redirect URI `http://localhost:8800/v1/auth/google/callback`) and list who may sign in in
-`FORGE_ALLOWED_EMAILS`. The console's login page then shows **Continue with Google**; new accounts join
-`FORGE_DEFAULT_ORG`, sessions last 7 days and **Log out** ends them. API keys still work for the CLI, scripts and the
+`ANCORE_ALLOWED_EMAILS`. The console's login page then shows **Continue with Google**; new accounts join
+`ANCORE_DEFAULT_ORG`, sessions last 7 days and **Log out** ends them. API keys still work for the CLI, scripts and the
 "Use an API key instead" link.
 
 **Coding agents.** Point Claude Code or Cursor at `http://localhost:3000/agents.md` ("Fetch
@@ -215,7 +215,7 @@ ancore inference chat story-model "Write a two-line poem about rain."
 ancore routers create --name chat --target story-v1=90 --target story-v2=10 --rate-limit 60
 ```
 
-Clients call `<project>/chat`; each request goes to a ready deployment by weight (the `X-Forge-Routed-To` header says
+Clients call `<project>/chat`; each request goes to a ready deployment by weight (the `X-Ancore-Routed-To` header says
 which). `ancore routers update chat --target story-v1=50 --target story-v2=50` shifts traffic for a gradual rollout.
 `--shadow story-v2 --shadow-fraction 0.1` copies 10% of requests to a deployment and throws its answers away (to test
 it on real traffic). `--rate-limit` caps requests per minute per API key in Redis; over the cap the gateway answers 429
@@ -246,9 +246,9 @@ answer as if it had a hint (online reverse-KL self-distillation, or offline hint
 
 **More evals.** `--num-samples` (pass@k), retries, `--on-error raise`, several eval sets in one job, `--hinter` to
 measure what a hint is worth, structured judges (`ancore judge run`) that label traces, trace download, and spans and
-annotations from your own code (`forge_sdk.tracing`). Harnesses bundle agent + environment + grader by name; tool-using
+annotations from your own code (`ancore_sdk.tracing`). Harnesses bundle agent + environment + grader by name; tool-using
 agents (`@tool`, `ToolAgent`), sandboxes, task files (`blob:<sha256>`), subagents and orchestrators are in
-`examples/agentic`. `forge_sdk.remote` runs an environment and grader on your own servers (bring your own harness).
+`examples/agentic`. `ancore_sdk.remote` runs an environment and grader on your own servers (bring your own harness).
 
 **Serving extras.** Deployment versions swap a checkpoint without downtime (`ancore inference update <n> --run <run>`,
 `--rollback 1`); decision routers send each request to a deployment chosen by a decision model (train it on your traffic
@@ -256,32 +256,32 @@ with `ancore datasets from-conversations --as-decision`); `/v1/messages` serves 
 
 **Organizing and cost.** Data pipelines (`ancore pipelines run`), collections, run tags, code versions (`ancore project
 push/pull/versions`), org-wide secrets, and `ancore billing` (GPU cost estimates and inference usage).
-`FORGE_MONTHLY_BUDGET_USD` stops new GPU runs once the month's estimate reaches it.
+`ANCORE_MONTHLY_BUDGET_USD` stops new GPU runs once the month's estimate reaches it.
 
 **Signing in.** An API key is required. New people use **Request an API key** on the sign-in page; an admin approves
 them (their own workspace, or your org with a role) and they collect their key once. Google/SSO buttons only show with
-`FORGE_LOGIN_SSO=true`.
+`ANCORE_LOGIN_SSO=true`.
 
 **Teams and where things run.** Roles (owner, admin, member, viewer: viewers can call models but change nothing),
 invites (`ancore org invite a@b.com --role viewer`), personal API keys (`ancore org new-key laptop`), single sign-on with
-any OpenID Connect provider (`FORGE_OIDC_ISSUER`, `FORGE_OIDC_CLIENT_ID`, `FORGE_OIDC_CLIENT_SECRET`, callback
-`<api>/v1/auth/oidc/callback`), SCIM user provisioning at `<api>/scim/v2` (`FORGE_SCIM_TOKEN`), and an org-wide zero
+any OpenID Connect provider (`ANCORE_OIDC_ISSUER`, `ANCORE_OIDC_CLIENT_ID`, `ANCORE_OIDC_CLIENT_SECRET`, callback
+`<api>/v1/auth/oidc/callback`), SCIM user provisioning at `<api>/scim/v2` (`ANCORE_SCIM_TOKEN`), and an org-wide zero
 data retention default (`ancore org zdr-default --on`). More GPU machines: `ancore compute add big --ssh root@host:port`,
-start `uv run python -m forge_worker --compute big`, and send a project there with `ancore project settings --compute
+start `uv run python -m ancore_worker --compute big`, and send a project there with `ancore project settings --compute
 big`. Hosted harnesses: `ancore harnesses create mine --env E --grader G` runs your environment and grader as a service
-at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `forge_sdk.remote` and your Ancore key). Base models deploy
+at `<api>/v1/harnesses/<id>/h` (use it from anywhere with `ancore_sdk.remote` and your Ancore key). Base models deploy
 without training: `ancore inference deploy --name base --model Qwen/Qwen3-0.6B`. Monthly statements:
-`ancore billing statement 2026-11 --csv nov.csv` (token prices: `FORGE_PRICE_INPUT_PER_MTOK_USD`,
-`FORGE_PRICE_OUTPUT_PER_MTOK_USD`). Workflow `check` steps poll your own function (`checks:` in forge.yaml) and gates
+`ancore billing statement 2026-11 --csv nov.csv` (token prices: `ANCORE_PRICE_INPUT_PER_MTOK_USD`,
+`ANCORE_PRICE_OUTPUT_PER_MTOK_USD`). Workflow `check` steps poll your own function (`checks:` in ancore.yaml) and gates
 can check any step output (`gate: {field: result.rows, min: 500}`). GRPO adds `entropy_bonus`,
 `top_entropy_quantile`, `generation_batch_size`, `steps_per_generation`; OPSD adds `one_step` and `eval` modes;
 `ancore train tensorboard <run> -f` follows a run live. Gateway trace ids also come from `traceparent` or `X-Trace-Id`.
 
 **Storage.** Datasets live in `./.forge-data/` (git-ignored) by default. Clients never get storage credentials, only
-one-hour signed links. To move to Cloudflare R2, set `FORGE_STORAGE_BACKEND=s3` and the `FORGE_S3_*` values in `.env`
+one-hour signed links. To move to Cloudflare R2, set `ANCORE_STORAGE_BACKEND=s3` and the `ANCORE_S3_*` values in `.env`
 (see `.env.example`); for browser uploads also add a CORS rule on the bucket allowing PUT from your console's origin.
 
-Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 (homepage; the console is at /projects) and log in with your `FORGE_API_KEY`.
+Web console (another terminal): `cd web && npm install && npm run dev`, then open http://localhost:3000 (homepage; the console is at /projects) and log in with your `ANCORE_API_KEY`.
 
 Interactive API docs: http://localhost:8800/docs. Tests and lint:
 
@@ -311,11 +311,11 @@ GRPO (prompt 1.4) is left for the 24 GB machine: on 6 GB it would mostly prove p
 3. In your laptop terminal set the two values from that line:
 
 ```bash
-export FORGE_GPU_HOST=<ip> FORGE_GPU_PORT=<port>
+export ANCORE_GPU_HOST=<ip> ANCORE_GPU_PORT=<port>
 ```
 
 ```bash
-ssh -p $FORGE_GPU_PORT root@$FORGE_GPU_HOST nvidia-smi
+ssh -p $ANCORE_GPU_PORT root@$ANCORE_GPU_HOST nvidia-smi
 ```
 
 No SSH? Use Jupyter instead: on the laptop run `tar czf trainer.tgz trainer`, upload it in the
@@ -328,7 +328,7 @@ below then runs in that Jupyter terminal, and you download `outputs/` through th
 bash trainer/scripts/sync_to_gpu.sh
 ```
 
-Then on the GPU box (`ssh -p $FORGE_GPU_PORT root@$FORGE_GPU_HOST`):
+Then on the GPU box (`ssh -p $ANCORE_GPU_PORT root@$ANCORE_GPU_HOST`):
 
 ```bash
 cd /workspace/forge/trainer && bash scripts/setup_gpu.sh
@@ -336,16 +336,16 @@ cd /workspace/forge/trainer && bash scripts/setup_gpu.sh
 
 Expect `GPU: NVIDIA GeForce GTX 1660 SUPER | 6.2 GB | compute 7.5`, `bf16 supported: False`,
 `fp16 matmul OK | bitsandbytes 4-bit OK` and finally `ALL GOOD`.
-If `/workspace` doesn't exist on your image, set `export FORGE_REMOTE_DIR=/root/forge` before syncing.
+If `/workspace` doesn't exist on your image, set `export ANCORE_REMOTE_DIR=/root/forge` before syncing.
 
 ### 2. Fine-tune (smoke test first, then the real run)
 
 ```bash
-python -m forge_trainer.sft --config configs/sft_qwen3_0.6b.json --set max_steps=10 logging_steps=2
+python -m ancore_trainer.sft --config configs/sft_qwen3_0.6b.json --set max_steps=10 logging_steps=2
 ```
 
 ```bash
-nohup python -m forge_trainer.sft --config configs/sft_qwen3_0.6b.json > sft.log 2>&1 &
+nohup python -m ancore_trainer.sft --config configs/sft_qwen3_0.6b.json > sft.log 2>&1 &
 tail -f sft.log
 ```
 
@@ -360,7 +360,7 @@ If you see out-of-memory, add `--set max_seq_length=512`. If loss shows `nan`, a
 ### 3. Before-and-after test (about 5 to 10 minutes)
 
 ```bash
-python -m forge_trainer.compare --config configs/sft_qwen3_0.6b.json
+python -m ancore_trainer.compare --config configs/sft_qwen3_0.6b.json
 ```
 
 Check: `outputs/sft-qwen3-0.6b/compare.jsonl` has 30 rows with `base` and `tuned` answers.
@@ -373,7 +373,7 @@ don't expect a 0.6B model to get smart.
 On the GPU box:
 
 ```bash
-python -m forge_trainer.serve --base Qwen/Qwen3-0.6B --adapter outputs/sft-qwen3-0.6b/adapter --name my-first-model
+python -m ancore_trainer.serve --base Qwen/Qwen3-0.6B --adapter outputs/sft-qwen3-0.6b/adapter --name my-first-model
 ```
 
 On your laptop, in a second terminal:
@@ -410,7 +410,7 @@ hf auth login
 ```
 
 ```bash
-python -m forge_trainer.upload_hf outputs/sft-qwen3-0.6b/adapter <your-hf-username>/my-first-model
+python -m ancore_trainer.upload_hf outputs/sft-qwen3-0.6b/adapter <your-hf-username>/my-first-model
 ```
 
 **Then stop the instance in the Vast console.** Stopped instances still bill a little for disk;

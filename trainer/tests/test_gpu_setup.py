@@ -1,7 +1,7 @@
 import pytest
 
-from forge_trainer import gpu_setup
-from forge_trainer.gpu_setup import (
+from ancore_trainer import gpu_setup
+from ancore_trainer.gpu_setup import (
     CUDA_124_STACK,
     CUDA_128_STACK,
     parse_gpu_capabilities,

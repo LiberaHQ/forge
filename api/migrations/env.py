@@ -5,9 +5,9 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine
 
-from forge_api import models  # noqa: F401  (registers tables)
-from forge_api.db import Base
-from forge_api.settings import get_settings
+from ancore_api import models  # noqa: F401  (registers tables)
+from ancore_api.db import Base
+from ancore_api.settings import get_settings
 
 config = context.config
 if config.config_file_name is not None:

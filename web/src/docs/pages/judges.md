@@ -6,7 +6,7 @@ A judge fills in a form about each trace: "hallucinated: no", "tone: friendly", 
 ```yaml
 judges:
   review:
-    class: forge_sdk.judges:LLMAnnotator
+    class: ancore_sdk.judges:LLMAnnotator
     config:
       base_url: https://openrouter.ai/api/v1
       model: anthropic/claude-haiku-5.5

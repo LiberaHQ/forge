@@ -16,7 +16,7 @@ steps:
   - {name: promote, type: promote, checkpoint_id: "{{steps.train.checkpoint_id}}"}
   - {name: deploy, type: deploy, deployment: story-model, checkpoint_id: "{{steps.train.checkpoint_id}}"}
 hooks:
-  on_success: [{webhook: https://example.com/hooks/forge}]
+  on_success: [{webhook: https://example.com/hooks/ancore}]
 ```
 
 ```bash

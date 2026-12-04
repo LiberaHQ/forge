@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from forge_api import db
-from forge_api.models import CreditEntry, Run, RunKind, RunStatus, User
+from ancore_api import db
+from ancore_api.models import CreditEntry, Run, RunKind, RunStatus, User
 
 
 class FakeGPU:
@@ -22,7 +22,7 @@ def _project(client, h):
 
 
 def test_jobs_share_the_gpu_when_they_fit(client, make_user):
-    from forge_worker.gpumem import fits_next_to_serving, need_mib, record_peak
+    from ancore_worker.gpumem import fits_next_to_serving, need_mib, record_peak
 
     h = make_user("a@x.com")
     pid = _project(client, h)
@@ -46,7 +46,7 @@ def test_jobs_share_the_gpu_when_they_fit(client, make_user):
 
 
 def test_out_of_memory_next_to_serving_is_refunded_and_retried_alone(client, make_user):
-    from forge_worker.gpumem import retry_alone
+    from ancore_worker.gpumem import retry_alone
 
     h = make_user("a@x.com")
     pid = _project(client, h)

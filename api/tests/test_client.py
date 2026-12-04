@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from forge_api.main import app
-from forge_sdk import Client, ForgeError
+from ancore_api.main import app
+from ancore_sdk import AncoreError, Client
 
 MATH = Path(__file__).resolve().parents[2] / "examples" / "math"
 
@@ -37,7 +37,7 @@ def test_client_end_to_end(fc):
         grader="math",
         dataset="math-eval",
         model="Qwen/Qwen3-0.6B",
-        project_file=MATH / "forge.yaml",
+        project_file=MATH / "ancore.yaml",
         limit=2,
     )
     assert run["kind"] == "eval" and run["spec"]["bundle"].startswith("bundles/")
@@ -50,9 +50,9 @@ def test_client_end_to_end(fc):
 
 
 def test_client_errors_are_clear(fc):
-    with pytest.raises(ForgeError, match="project 'nope' not found"):
+    with pytest.raises(AncoreError, match="project 'nope' not found"):
         fc.datasets.list("nope")
     fc.projects.create("p")
     bad = fc.datasets.create("p", "bad", kind="train")
-    with pytest.raises(ForgeError, match="dataset rejected"):
+    with pytest.raises(AncoreError, match="dataset rejected"):
         fc.datasets.add_tasks(bad, [{"prompt": "no answer"}])

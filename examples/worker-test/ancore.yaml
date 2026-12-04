@@ -1,0 +1,48 @@
+# worker-test: the story and math code together (copied from examples/stories and examples/math), so one
+# pushed version has every agent, environment and grader this project's runs use.
+#   cd examples/worker-test && ancore project push -m "..."
+name: worker-test
+agents:
+  story:
+    class: stories:StoryAgent
+    config: {}
+  story-rp:
+    class: stories:StoryAgent
+    config:
+      repetition_penalty: 1.3
+  math: math_example:MathAgent
+environments:
+  story: stories:StoryEnvironment
+  math: math_example:MathEnvironment
+graders:
+  repetition:
+    class: ancore_sdk.judges:RepetitionGrader
+    config:
+      n: 4
+      min_words: 20
+  judge:
+    class: ancore_sdk.judges:LLMJudge
+    config:
+      base_url: https://openrouter.ai/api/v1
+      model: anthropic/claude-haiku-5.5
+      api_key_env: JUDGE_API_KEY
+      rubric: Is this a coherent, vivid short story that fits the writing prompt, with no repeated sentences?
+  story-quality:
+    class: ancore_sdk.judges:MeanGrader
+    config:
+      graders:
+      - class: ancore_sdk.judges:RepetitionGrader
+        config:
+          n: 4
+          min_words: 20
+      - class: ancore_sdk.judges:LLMJudge
+        config:
+          base_url: https://openrouter.ai/api/v1
+          model: anthropic/claude-haiku-5.5
+          api_key_env: JUDGE_API_KEY
+  math:
+    class: math_example:MathGrader
+    config:
+      tolerance: 1.0e-06
+      format_weight: 0.0
+users: {}

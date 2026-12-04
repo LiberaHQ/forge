@@ -6,8 +6,8 @@ Agents that call functions and run code.
 Mark environment methods with `@tool`; type hints become the JSON schema. `ToolAgent` offers them to the model and loops until it answers without a tool call.
 
 ```python
-from forge_sdk import Environment
-from forge_sdk.tools import ToolAgent, tool
+from ancore_sdk import Environment
+from ancore_sdk.tools import ToolAgent, tool
 
 
 class Shop(Environment):
@@ -26,7 +26,7 @@ class Shop(Environment):
 
 ```yaml
 agents:
-  shopper: {class: forge_sdk.tools:ToolAgent, config: {system_prompt: "Use the tools.", max_tool_calls: 6}}
+  shopper: {class: ancore_sdk.tools:ToolAgent, config: {system_prompt: "Use the tools.", max_tool_calls: 6}}
 ```
 
 Tool calls and results are saved on the trace. The model server and the gateway speak OpenAI tool calling (`tools`, `tool_calls`, `role: tool`), and `/v1/messages` speaks Anthropic's `tool_use` blocks.
@@ -34,7 +34,7 @@ Tool calls and results are saved on the trace. The model server and the gateway 
 ## Sandboxes
 
 ```python
-from forge_sdk.sandbox import Sandbox
+from ancore_sdk.sandbox import Sandbox
 
 box = Sandbox()  # docker (no network) if available, else a process sandbox
 box.write_file("main.py", code)

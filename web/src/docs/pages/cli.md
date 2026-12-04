@@ -27,4 +27,4 @@ Every `ancore` command group. Add `--help` to any command for its options.
 | `billing` | (summary), `statement` |
 | `mcp` | (serve), `install` |
 
-`FORGE_API_KEY`, `FORGE_API_URL` and `FORGE_PROJECT` override the saved login and project; `-p <project>` works on every project command.
+`ANCORE_API_KEY`, `ANCORE_API_URL` and `ANCORE_PROJECT` override the saved login and project; `-p <project>` works on every project command.

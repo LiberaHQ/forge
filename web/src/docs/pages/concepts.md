@@ -25,7 +25,7 @@ Training saves **checkpoints** (LoRA adapters). A checkpoint must be **promoted*
 
 ## Your code
 
-Evals, rewards, judges, hints, checks and pipelines are Python classes and functions in your own folder, registered by name in a [forge.yaml](/docs/forge-yaml). The platform packs that folder into a **code bundle** (stored once per unique content) and runs it in a separate process that only sees the secrets you name.
+Evals, rewards, judges, hints, checks and pipelines are Python classes and functions in your own folder, registered by name in a [ancore.yaml](/docs/ancore-yaml). The platform packs that folder into a **code bundle** (stored once per unique content) and runs it in a separate process that only sees the secrets you name.
 
 ## Traces
 

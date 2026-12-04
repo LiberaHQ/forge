@@ -63,9 +63,9 @@ export interface Deployment {
 export interface Usage { day: string; requests: number; prompt_tokens: number; completion_tokens: number; errors: number }
 export interface RunEvent { id: number; time: string; level: string; message: string }
 
-const KEY = "forge.apiKey";
-const URL_KEY = "forge.apiUrl";
-export const DEFAULT_API_URL = process.env.NEXT_PUBLIC_FORGE_API_URL ?? "http://localhost:8800";
+const KEY = "ancore.apiKey";
+const URL_KEY = "ancore.apiUrl";
+export const DEFAULT_API_URL = process.env.NEXT_PUBLIC_ANCORE_API_URL ?? "http://localhost:8800";
 
 export function getCreds(): { key: string | null; url: string } {
   if (typeof window === "undefined") return { key: null, url: DEFAULT_API_URL };

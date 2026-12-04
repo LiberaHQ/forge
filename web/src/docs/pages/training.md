@@ -36,4 +36,4 @@ Runs wait for a free GPU machine. A queued run shows its place and an estimated 
 
 ## Limits
 
-Each run stops if it passes `FORGE_GPU_MAX_RUNTIME_MIN` or its cost estimate passes `FORGE_GPU_MAX_COST_USD`. A [monthly budget](/docs/billing) stops new runs once reached. Checkpoints are saved every 25 steps, so a stopped GPU resumes where it left off.
+Each run stops if it passes `ANCORE_GPU_MAX_RUNTIME_MIN` or its cost estimate passes `ANCORE_GPU_MAX_COST_USD`. A [monthly budget](/docs/billing) stops new runs once reached. Checkpoints are saved every 25 steps, so a stopped GPU resumes where it left off.

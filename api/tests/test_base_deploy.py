@@ -2,7 +2,7 @@
 
 from test_deploy import ServeGPU, upstream  # noqa: F401
 
-from forge_worker.serving import ServingManager
+from ancore_worker.serving import ServingManager
 
 
 def test_base_model_deployment_trace_headers_and_zdr_default(client, make_user, tmp_path, upstream):  # noqa: F811
@@ -29,7 +29,7 @@ def test_base_model_deployment_trace_headers_and_zdr_default(client, make_user, 
     r = client.post("/v1/chat/completions", json=ask, headers={**h, "traceparent": tp})
     assert r.status_code == 200, r.text
     assert state["bodies"][-1]["model"] == "Qwen/Qwen3-0.6B"
-    assert r.headers["x-forge-trace-id"] == "4bf92f3577b34da6a3ce929d0e0e4736" == r.headers["x-trace-id"]
+    assert r.headers["x-ancore-trace-id"] == "4bf92f3577b34da6a3ce929d0e0e4736" == r.headers["x-trace-id"]
     r = client.post("/v1/chat/completions", json=ask, headers={**h, "X-Trace-Id": "abc123"})
     assert r.headers["x-trace-id"] == "abc123"
     conv = client.get(f"/v1/projects/{pid}/conversations", headers=h).json()["items"]

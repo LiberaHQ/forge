@@ -1,7 +1,7 @@
 # Evals
 Score a model on your tasks with your own code.
 
-An eval runs every task through three pieces you write, registered in [forge.yaml](/docs/forge-yaml):
+An eval runs every task through three pieces you write, registered in [ancore.yaml](/docs/ancore-yaml):
 
 - **Environment**: `reset(task)` gives the first observation; `step(action, trace)` returns the next one and whether it's done.
 - **Agent**: `act(observation, trace)` usually makes one model call.
@@ -10,7 +10,7 @@ An eval runs every task through three pieces you write, registered in [forge.yam
 Optionally a **simulated user** (multi-turn tasks) and an **orchestrator** (custom control flow). A **[harness](/docs/harnesses)** bundles them under one name.
 
 ```python
-from forge_sdk import Agent, Environment, Grade, Grader
+from ancore_sdk import Agent, Environment, Grade, Grader
 
 
 class Math(Environment):
@@ -39,7 +39,7 @@ class Exact(Grader):
 
 **From the console:**
 
-Push your code once (`ancore project push` in the folder with forge.yaml), then on the **Evals** page click **New eval**: pick a trained model (its final checkpoint) or a base model, the dataset of tasks, the code version, and the grader, environment and agent by name. Tick any secrets your code reads (an AI judge's key). The form sends `bundle: "version:latest"` (or `version:3`) and `run_id`; the API swaps in that version's code and the run's final checkpoint, and refuses names the version doesn't have.
+Push your code once (`ancore project push` in the folder with ancore.yaml), then on the **Evals** page click **New eval**: pick a trained model (its final checkpoint) or a base model, the dataset of tasks, the code version, and the grader, environment and agent by name. Tick any secrets your code reads (an AI judge's key). The form sends `bundle: "version:latest"` (or `version:3`) and `run_id`; the API swaps in that version's code and the run's final checkpoint, and refuses names the version doesn't have.
 
 **From the CLI:**
 

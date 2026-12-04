@@ -1,7 +1,7 @@
 # Graders
 Turn a trace into a score between 0 and 1.
 
-Write your own (subclass `Grader`) or use a ready-made one from `forge_sdk.judges`:
+Write your own (subclass `Grader`) or use a ready-made one from `ancore_sdk.judges`:
 
 | Grader | Scores |
 |---|---|
@@ -15,7 +15,7 @@ Write your own (subclass `Grader`) or use a ready-made one from `forge_sdk.judge
 ```yaml
 graders:
   judge:
-    class: forge_sdk.judges:LLMJudge
+    class: ancore_sdk.judges:LLMJudge
     config:
       base_url: https://openrouter.ai/api/v1
       model: anthropic/claude-haiku-5.5
@@ -34,7 +34,7 @@ Define `grade_group(traces, params, grades)` to score several answers to the sam
 ```yaml
 graders:
   helpful:
-    class: forge_sdk.judges:DecisionGrader
-    config: {base_url: http://localhost:8800/v1, model: stories/grader-model, api_key_env: FORGE_API_KEY,
+    class: ancore_sdk.judges:DecisionGrader
+    config: {base_url: http://localhost:8800/v1, model: stories/grader-model, api_key_env: ANCORE_API_KEY,
              questions: ["Did the assistant answer the question?"]}
 ```

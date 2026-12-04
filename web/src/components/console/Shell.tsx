@@ -58,7 +58,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [needProject, setNeedProject] = useState<string | null>(null);
   const remembered = useLastProject();
-  const collapsed = useLocal("forge.sidebar") === "collapsed";
+  const collapsed = useLocal("ancore.sidebar") === "collapsed";
   const isLogin = pathname === "/login";
 
   useEffect(() => {
@@ -86,21 +86,21 @@ export default function Shell({ children }: { children: ReactNode }) {
   ];
   function g(it: NavItem) { return NAV.find((x) => x.items.includes(it))?.group || "Chat"; }
 
-  if (isLogin) return <main className="forge-shell flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16 text-zinc-900">{children}</main>;
+  if (isLogin) return <main className="ancore-shell flex flex-1 items-start justify-center bg-zinc-50 px-6 py-16 text-zinc-900">{children}</main>;
   // Nothing of the console (or its pages' requests) until the key is checked: signed-out visitors go
   // straight to /login instead of seeing the dashboard flash first.
   if (!me) return (
-    <div className="forge-shell min-h-screen flex-1 bg-zinc-50" aria-busy="true">
+    <div className="ancore-shell min-h-screen flex-1 bg-zinc-50" aria-busy="true">
       <div className="hidden" aria-hidden="true">{children}</div>
     </div>
   );
 
   function toggle() {
-    setLocal("forge.sidebar", collapsed ? "open" : "collapsed");
+    setLocal("ancore.sidebar", collapsed ? "open" : "collapsed");
   }
 
   return (
-    <div className="forge-shell flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
+    <div className="ancore-shell flex min-h-screen flex-1 bg-zinc-50 text-zinc-900">
       <aside className={`sticky top-0 flex h-screen shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-[#25272d] dark:bg-[#16171b] transition-[width] ${collapsed ? "w-[68px]" : "w-60"}`}>
         <div className="flex h-16 items-center justify-between border-b border-zinc-200 px-4">
           <Link href="/" aria-label="Ancore home" className="flex items-center gap-2">
@@ -259,13 +259,13 @@ function CreditBanner() {
 }
 
 function ThemeToggle() {
-  const dark = useLocal("forge.theme") === "dark";
+  const dark = useLocal("ancore.theme") === "dark";
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
   function flip() {
     const next = dark ? "light" : "dark";
-    setLocal("forge.theme", next);
+    setLocal("ancore.theme", next);
     document.documentElement.classList.toggle("dark", next === "dark");
   }
   return (

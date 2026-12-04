@@ -7,9 +7,9 @@ from pathlib import Path
 
 import httpx
 
-from forge_sdk import ChatModel, ForgeProject, run_eval
-from forge_sdk.sandbox import Sandbox
-from forge_sdk.tools import tool_schemas
+from ancore_sdk import AncoreProject, ChatModel, run_eval
+from ancore_sdk.sandbox import Sandbox
+from ancore_sdk.tools import tool_schemas
 
 EX = Path(__file__).resolve().parents[2] / "examples" / "agentic"
 sys.path.insert(0, str(EX))
@@ -62,8 +62,8 @@ def test_tool_agent_with_blob_sandbox_subagent_and_harness(tmp_path, monkeypatch
     data = (EX / "sales.csv").read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     (tmp_path / sha).write_bytes(data)
-    monkeypatch.setenv("FORGE_BLOB_DIR", str(tmp_path))
-    proj = ForgeProject(EX / "forge.yaml")
+    monkeypatch.setenv("ANCORE_BLOB_DIR", str(tmp_path))
+    proj = AncoreProject(EX / "ancore.yaml")
     h = proj.harness("analyst")
     assert h == {"agent": "analyst", "env": "analyst", "grader": "number"}
 
@@ -97,8 +97,8 @@ def test_orchestrator_gives_a_second_try(tmp_path, monkeypatch):
     data = (EX / "sales.csv").read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     (tmp_path / sha).write_bytes(data)
-    monkeypatch.setenv("FORGE_BLOB_DIR", str(tmp_path))
-    proj = ForgeProject(EX / "forge.yaml")
+    monkeypatch.setenv("ANCORE_BLOB_DIR", str(tmp_path))
+    proj = AncoreProject(EX / "ancore.yaml")
     h = proj.harness("analyst-retry")
     model, _ = scripted_model(["I am not sure", "350"])
     task = {"id": "q2", "question": "Units sold in February?", "file": f"blob:{sha}", "answer": 230}
@@ -115,8 +115,8 @@ def test_orchestrator_gives_a_second_try(tmp_path, monkeypatch):
 
 
 def test_tool_schema_from_type_hints():
-    from forge_sdk import Environment
-    from forge_sdk.tools import tool
+    from ancore_sdk import Environment
+    from ancore_sdk.tools import tool
 
     class E(Environment):
         def reset(self, task):
@@ -139,18 +139,18 @@ def test_tool_schema_from_type_hints():
 
 
 def test_byoh_over_http(tmp_path, monkeypatch):
-    """examples/agentic hosted with forge_sdk.remote, used through HttpEnvironment/HttpGrader."""
+    """examples/agentic hosted with ancore_sdk.remote, used through HttpEnvironment/HttpGrader."""
     import threading
     from http.server import ThreadingHTTPServer
 
-    from forge_sdk.remote import HttpEnvironment, HttpGrader, make_handler
+    from ancore_sdk.remote import HttpEnvironment, HttpGrader, make_handler
 
     data = (EX / "sales.csv").read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     (tmp_path / sha).write_bytes(data)
-    monkeypatch.setenv("FORGE_BLOB_DIR", str(tmp_path))
+    monkeypatch.setenv("ANCORE_BLOB_DIR", str(tmp_path))
     monkeypatch.setenv("HARNESS_KEY", "s3cret")
-    proj = ForgeProject(EX / "forge.yaml")
+    proj = AncoreProject(EX / "ancore.yaml")
     env_e, grader_e = proj.get("environments", "analyst"), proj.get("graders", "number")
     srv = ThreadingHTTPServer(
         ("127.0.0.1", 0), make_handler(lambda: env_e.make(backend="process"), grader_e.make, "s3cret")
@@ -160,7 +160,7 @@ def test_byoh_over_http(tmp_path, monkeypatch):
     try:
         code = "print(80+150)"
         model, seen = scripted_model([{"call": "python", "args": {"code": code}}, "February: 230"])
-        from forge_sdk.tools import ToolAgent
+        from ancore_sdk.tools import ToolAgent
 
         r = run_eval(
             [{"id": "q", "question": "Units in Feb?", "file": f"blob:{sha}", "answer": 230}],

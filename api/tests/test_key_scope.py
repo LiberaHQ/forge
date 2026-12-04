@@ -1,7 +1,7 @@
 """Keys scoped to their own projects: a new key sees only what it created."""
 
-from forge_api import db
-from forge_api.models import ApiKey
+from ancore_api import db
+from ancore_api.models import ApiKey
 
 
 def test_own_scoped_keys(client, make_user):
@@ -32,7 +32,7 @@ def test_own_scoped_keys(client, make_user):
 
 
 def test_limited_keys_get_nothing_org_wide(client, make_user, monkeypatch):
-    from forge_api.routers import access
+    from ancore_api.routers import access
 
     monkeypatch.setattr(access, "_limited", lambda request, per_hour=5: False)
     main = make_user("boss@example.com", org="personal")

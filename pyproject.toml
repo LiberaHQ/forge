@@ -1,16 +1,16 @@
 [project]
-name = "forge"
+name = "ancore"
 version = "0.1.0"
-description = "forge: my own model customization platform (train, eval, serve open models on rented GPUs)"
+description = "ancore: my own model customization platform (train, eval, serve open models on rented GPUs)"
 requires-python = ">=3.11"
-dependencies = ["forge-api", "forge-worker", "forge-cli", "forge-common", "forge-sdk"]
+dependencies = ["ancore-api", "ancore-worker", "ancore-cli", "ancore-common", "ancore-sdk"]
 
 [tool.uv.sources]
-forge-api = { workspace = true }
-forge-worker = { workspace = true }
-forge-cli = { workspace = true }
-forge-common = { workspace = true }
-forge-sdk = { workspace = true }
+ancore-api = { workspace = true }
+ancore-worker = { workspace = true }
+ancore-cli = { workspace = true }
+ancore-common = { workspace = true }
+ancore-sdk = { workspace = true }
 
 [tool.uv.workspace]
 # trainer/ is not a member: it runs on the GPU image (torch, CUDA) and is
@@ -33,4 +33,4 @@ ignore = ["B008"]  # FastAPI's Depends() in defaults is idiomatic
 testpaths = ["api/tests", "cli/tests", "sdk/tests"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["forge_api", "forge_worker", "forge_cli", "forge_common", "forge_sdk", "forge_trainer"]
+known-first-party = ["ancore_api", "ancore_worker", "ancore_cli", "ancore_common", "ancore_sdk", "ancore_trainer"]

@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 
-from forge_api import db
-from forge_api.models import ApiKey
+from ancore_api import db
+from ancore_api.models import ApiKey
 
 
 def test_health_needs_no_key(client):
@@ -17,7 +17,7 @@ def test_missing_key_is_401(client):
 
 def test_wrong_key_is_401(client, make_user):
     make_user()
-    r = client.get("/v1/projects", headers={"Authorization": "Bearer forge_not-a-real-key"})
+    r = client.get("/v1/projects", headers={"Authorization": "Bearer ancore_not-a-real-key"})
     assert r.status_code == 401
 
 

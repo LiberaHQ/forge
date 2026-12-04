@@ -7,7 +7,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from forge_sdk import ChatModel, ForgeProject, Grade, Grader, ProjectError, run_eval
+from ancore_sdk import AncoreProject, ChatModel, Grade, Grader, ProjectError, run_eval
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "math"
 sys.path.insert(0, str(EXAMPLE))
@@ -99,7 +99,7 @@ def test_format_weight_partial_credit():
 
 
 def test_project_registry():
-    p = ForgeProject(EXAMPLE / "forge.yaml")
+    p = AncoreProject(EXAMPLE / "ancore.yaml")
     g = p.get("graders", "math").make()
     assert isinstance(g, MathGrader) and g.config["tolerance"] == 1e-6
     with pytest.raises(ProjectError, match="no agent named 'nope'"):
@@ -107,15 +107,15 @@ def test_project_registry():
 
 
 def test_bad_project_file(tmp_path):
-    f = tmp_path / "forge.yaml"
+    f = tmp_path / "ancore.yaml"
     f.write_text("graders:\n  x: not_a_ref\n")
     with pytest.raises(ProjectError, match="module:Class"):
-        ForgeProject(f)
+        AncoreProject(f)
 
 
 def test_cli_eval_local(tmp_path, monkeypatch):
-    import forge_cli.evals as ev
-    from forge_cli.main import app
+    import ancore_cli.evals as ev
+    from ancore_cli.main import app
 
     real = ev.ChatModel
     monkeypatch.setattr(
@@ -132,7 +132,7 @@ def test_cli_eval_local(tmp_path, monkeypatch):
             "eval",
             "local",
             "--project",
-            str(EXAMPLE / "forge.yaml"),
+            str(EXAMPLE / "ancore.yaml"),
             "--agent",
             "math",
             "--env",

@@ -15,7 +15,7 @@ Put the ref in a task, and read it in your environment or grader:
 ```
 
 ```python
-from forge_sdk.blobs import blob_path
+from ancore_sdk.blobs import blob_path
 
 
 class Analyst(Environment):

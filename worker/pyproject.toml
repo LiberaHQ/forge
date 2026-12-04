@@ -1,16 +1,16 @@
 [project]
-name = "forge-worker"
+name = "ancore-worker"
 version = "0.1.0"
-description = "forge job runner: launches GPU jobs for queued runs (Phase 2.4)"
+description = "ancore job runner: launches GPU jobs for queued runs (Phase 2.4)"
 requires-python = ">=3.11"
-dependencies = ["forge-api"]
+dependencies = ["ancore-api"]
 
 [tool.uv.sources]
-forge-api = { workspace = true }
+ancore-api = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["forge_worker"]
+packages = ["ancore_worker"]

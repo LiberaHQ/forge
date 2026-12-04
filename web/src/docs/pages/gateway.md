@@ -4,7 +4,7 @@ One endpoint for every deployment and router, in OpenAI and Anthropic formats.
 ## OpenAI format
 
 ```bash
-curl http://localhost:8800/v1/chat/completions -H "Authorization: Bearer $FORGE_API_KEY" \
+curl http://localhost:8800/v1/chat/completions -H "Authorization: Bearer $ANCORE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "stories/story-model", "messages": [{"role": "user", "content": "Hello"}], "stream": true}'
 ```
@@ -32,4 +32,4 @@ msg = client.messages.create(
 | 429 + `Retry-After` | A router's per-key rate limit |
 | 404 | No deployment or router by that name |
 
-Every response carries `X-Forge-Trace-Id`; routers add `X-Forge-Routed-To`.
+Every response carries `X-Ancore-Trace-Id`; routers add `X-Ancore-Routed-To`.

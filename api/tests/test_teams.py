@@ -2,8 +2,8 @@
 
 from urllib.parse import parse_qs, urlparse
 
-from forge_api.routers import auth
-from forge_api.settings import get_settings
+from ancore_api.routers import auth
+from ancore_api.settings import get_settings
 
 
 def _key_from(r):
@@ -16,7 +16,7 @@ def test_roles_invites_keys_and_sso(client, make_user, monkeypatch):
     for k, v in (
         ("login_sso", True),
         ("oidc_issuer", "https://idp.test"),
-        ("oidc_client_id", "forge"),
+        ("oidc_client_id", "ancore"),
         ("oidc_client_secret", "x"),
         ("console_url", "http://console.test"),
         ("allowed_emails", ""),

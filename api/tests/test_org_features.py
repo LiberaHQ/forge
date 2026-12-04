@@ -4,11 +4,11 @@ import json
 
 from test_worker import CHAT, SETTINGS, FakeGPU  # noqa: F401
 
-from forge_api import db
-from forge_api.models import Run
-from forge_api.settings import get_settings
-from forge_common.bundle import make_bundle
-from forge_worker.runner import Runner, claim_next
+from ancore_api import db
+from ancore_api.models import Run
+from ancore_api.settings import get_settings
+from ancore_common.bundle import make_bundle
+from ancore_worker.runner import Runner, claim_next
 
 PIPE = """
 def make(ctx):
@@ -32,7 +32,7 @@ def _project(client, make_user, tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "pipes.py").write_text(PIPE)
-    (proj / "forge.yaml").write_text("pipelines:\n  make: pipes:make\n  broken: pipes:broken\n")
+    (proj / "ancore.yaml").write_text("pipelines:\n  make: pipes:make\n  broken: pipes:broken\n")
     blob, sha, _ = make_bundle(proj)
     b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()
     client.put(b["upload_url"].replace("http://testserver", ""), content=blob)

@@ -7,15 +7,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from test_worker import SETTINGS, FakeGPU, queued_run  # noqa: F401
 
-from forge_api import db
-from forge_api.models import Checkpoint, Deployment, DeploymentUsage, ServingNode
-from forge_worker.runner import Runner, claim_next
-from forge_worker.serving import ServingManager
+from ancore_api import db
+from ancore_api.models import Checkpoint, Deployment, DeploymentUsage, ServingNode
+from ancore_worker.runner import Runner, claim_next
+from ancore_worker.serving import ServingManager
 
 
 @pytest.fixture
 def upstream():
-    """Stands in for forge_trainer.serve on the GPU: LoRA load/unload + chat."""
+    """Stands in for ancore_trainer.serve on the GPU: LoRA load/unload + chat."""
     state = {"loaded": set(), "asked": [], "bodies": []}
 
     class H(BaseHTTPRequestHandler):
@@ -85,7 +85,7 @@ class ServeGPU(FakeGPU):
         self.port = port
 
     def start(self, module, args, log_rel):
-        if module == "forge_trainer.serve":
+        if module == "ancore_trainer.serve":
             return 555
         return super().start(module, args, log_rel)
 
@@ -150,7 +150,7 @@ def test_promote_deploy_and_call(client, queued_run, tmp_path, upstream):  # noq
     r = client.post("/v1/chat/completions", json=body, headers=h)
     assert r.status_code == 200, r.text
     assert r.json()["choices"][0]["message"]["content"] == "Hello!" and r.json()["model"] == "p/my-model"
-    assert r.headers["x-forge-trace-id"]
+    assert r.headers["x-ancore-trace-id"]
     with client.stream("POST", "/v1/chat/completions", json={**body, "stream": True}, headers=h) as s:
         text = "".join(s.iter_text())
     assert '"model": "p/my-model"' in text and "[DONE]" in text and dep["id"] not in text
@@ -231,12 +231,12 @@ def _two_ready_deployments(client, qr, tmp_path, port):
 
 
 def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upstream, monkeypatch):  # noqa: F811
-    from forge_api.routers import routing
-    from forge_api.routers.routing import _redis
+    from ancore_api.routers import routing
+    from ancore_api.routers.routing import _redis
 
     monkeypatch.setattr(routing.time, "time", lambda: 1_800_000_030.0)  # one fixed minute window
 
-    for k in _redis().scan_iter("forge:rl:*"):  # only this app's rate-limit counters, in the test db
+    for k in _redis().scan_iter("ancore:rl:*"):  # only this app's rate-limit counters, in the test db
         _redis().delete(k)
     port, state = upstream
     h, pid, ids = _two_ready_deployments(client, queued_run, tmp_path, port)
@@ -262,7 +262,7 @@ def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upst
     body = {"model": "p/chat", "messages": [{"role": "user", "content": "hi"}]}
     state["asked"].clear()
     first = client.post("/v1/chat/completions", json=body, headers=h)
-    assert first.status_code == 200 and first.headers["x-forge-routed-to"] == "v1"
+    assert first.status_code == 200 and first.headers["x-ancore-routed-to"] == "v1"
     assert first.json()["model"] == "p/chat"
     assert state["asked"] == [ids["v1"], ids["v2"]]  # served by v1, copied to the shadow v2
     for _ in range(2):
@@ -280,7 +280,7 @@ def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upst
     with db.SessionLocal() as s:  # v1 goes down: the router skips it
         s.get(Deployment, ids["v1"]).status = "failed"
         s.commit()
-    seen = {client.post("/v1/chat/completions", json=body, headers=h).headers["x-forge-routed-to"] for _ in range(5)}
+    seen = {client.post("/v1/chat/completions", json=body, headers=h).headers["x-ancore-routed-to"] for _ in range(5)}
     assert seen == {"v2"}
     with db.SessionLocal() as s:
         s.get(Deployment, ids["v2"]).status = "failed"
@@ -291,7 +291,7 @@ def test_router_weights_rate_limit_and_shadow(client, queued_run, tmp_path, upst
 def test_pick_respects_weights():
     import random
 
-    from forge_api.routers.routing import pick
+    from ancore_api.routers.routing import pick
 
     rng = random.Random(0)
     picks = [

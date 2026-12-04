@@ -9,13 +9,13 @@ import pytest
 from test_eval_runs import EvalGPU, _eval_setup, fake_model_server  # noqa: F401
 from test_worker import SETTINGS, queued_run  # noqa: F401
 
-from forge_api import db
-from forge_api.models import EvalScore
-from forge_common.bundle import make_bundle
-from forge_common.jsonl import BadLine, validate_lines
-from forge_sdk import Trace
-from forge_sdk.judges import LLMJudge, MeanGrader, RepetitionGrader, repetition_score
-from forge_worker.runner import Runner, claim_next
+from ancore_api import db
+from ancore_api.models import EvalScore
+from ancore_common.bundle import make_bundle
+from ancore_common.jsonl import BadLine, validate_lines
+from ancore_sdk import Trace
+from ancore_sdk.judges import LLMJudge, MeanGrader, RepetitionGrader, repetition_score
+from ancore_worker.runner import Runner, claim_next
 
 MATH = Path(__file__).resolve().parents[2] / "examples" / "math"
 
@@ -122,8 +122,8 @@ def test_llm_judge_and_mean(judge_server, monkeypatch):
     assert asked[0][0] == "Bearer k123" and "Be a good story" in asked[0][1] and "REFERENCE ANSWER" in asked[0][1]
     m = MeanGrader(
         graders=[
-            {"class": "forge_sdk.judges:RepetitionGrader", "config": {"min_words": 1}},
-            {"class": "forge_sdk.judges:LLMJudge", "config": {"base_url": url, "model": "j"}},
+            {"class": "ancore_sdk.judges:RepetitionGrader", "config": {"min_words": 1}},
+            {"class": "ancore_sdk.judges:LLMJudge", "config": {"base_url": url, "model": "j"}},
         ]
     )
     assert m.grade(t, {}).score == pytest.approx((1.0 + 0.7) / 2)

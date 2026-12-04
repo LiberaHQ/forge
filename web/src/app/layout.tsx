@@ -24,7 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} ${serif.variable} h-full antialiased`}>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: `try{if(localStorage.getItem("forge.theme")==="dark")document.documentElement.classList.add("dark")}catch{}` }} />
+        <script dangerouslySetInnerHTML={{ __html: `try{for(var i=localStorage.length-1;i>=0;i--){var k=localStorage.key(i);if(k&&/^forge[._-]/.test(k)){var n="ancore"+k.slice(5);if(localStorage.getItem(n)===null)localStorage.setItem(n,localStorage.getItem(k));localStorage.removeItem(k)}}}catch{}try{if(localStorage.getItem("ancore.theme")==="dark")document.documentElement.classList.add("dark")}catch{}` }} />
       </head>
       <body className="flex min-h-full flex-col">{children}</body>
     </html>

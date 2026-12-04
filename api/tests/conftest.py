@@ -14,20 +14,20 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-TEST_URL = os.environ.get("FORGE_TEST_DATABASE_URL", "postgresql+psycopg://localhost:5432/forge_test")
-os.environ["FORGE_DATABASE_URL"] = TEST_URL
-os.environ["FORGE_MASTER_KEY"] = Fernet.generate_key().decode()
-os.environ["FORGE_PUBLIC_URL"] = "http://testserver"
-os.environ["FORGE_REDIS_URL"] = os.environ.get("FORGE_TEST_REDIS_URL", "redis://localhost:6379/15")  # not your db 0
-os.environ["FORGE_STORAGE_BACKEND"] = "local"
-os.environ["FORGE_CREDITS_ENABLED"] = "false"  # tests that need credits turn them on themselves
-os.environ["FORGE_STORAGE_DIR"] = tempfile.mkdtemp(prefix="forge-test-storage-")
+TEST_URL = os.environ.get("ANCORE_TEST_DATABASE_URL", "postgresql+psycopg://localhost:5432/forge_test")
+os.environ["ANCORE_DATABASE_URL"] = TEST_URL
+os.environ["ANCORE_MASTER_KEY"] = Fernet.generate_key().decode()
+os.environ["ANCORE_PUBLIC_URL"] = "http://testserver"
+os.environ["ANCORE_REDIS_URL"] = os.environ.get("ANCORE_TEST_REDIS_URL", "redis://localhost:6379/15")  # not your db 0
+os.environ["ANCORE_STORAGE_BACKEND"] = "local"
+os.environ["ANCORE_CREDITS_ENABLED"] = "false"  # tests that need credits turn them on themselves
+os.environ["ANCORE_STORAGE_DIR"] = tempfile.mkdtemp(prefix="ancore-test-storage-")
 
-from forge_api import db  # noqa: E402
-from forge_api.models import ApiKey, Org, User  # noqa: E402
-from forge_api.security import new_api_key  # noqa: E402
-from forge_api.settings import get_settings  # noqa: E402
-from forge_api.storage import get_storage  # noqa: E402
+from ancore_api import db  # noqa: E402
+from ancore_api.models import ApiKey, Org, User  # noqa: E402
+from ancore_api.security import new_api_key  # noqa: E402
+from ancore_api.settings import get_settings  # noqa: E402
+from ancore_api.storage import get_storage  # noqa: E402
 
 TABLES = (
     "gpu_rentals, serving_switches, credit_entries, deposits, wallets, chain_cursors, machine_status, "
@@ -72,7 +72,7 @@ def clean():
 
 @pytest.fixture
 def client():
-    from forge_api.main import app
+    from ancore_api.main import app
 
     return TestClient(app)
 
@@ -109,8 +109,8 @@ def _serving_on_for_every_workspace(request, monkeypatch):
         return
     from sqlalchemy import select as _select
 
-    from forge_api import serving_switch
-    from forge_api.models import Org
+    from ancore_api import serving_switch
+    from ancore_api.models import Org
 
     monkeypatch.setattr(serving_switch, "is_on", lambda db, org_id, node_id=None: True)
     monkeypatch.setattr(serving_switch, "deployment_on", lambda db, d: True)

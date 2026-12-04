@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from test_worker import SETTINGS, FakeGPU, queued_run  # noqa: F401  (fixture)
 
-from forge_api.storage import get_storage
-from forge_common.bundle import make_bundle
-from forge_worker.runner import Runner, claim_next
+from ancore_api.storage import get_storage
+from ancore_common.bundle import make_bundle
+from ancore_worker.runner import Runner, claim_next
 
 MATH = Path(__file__).resolve().parents[2] / "examples" / "math"
 TASKS = [json.loads(ln) for ln in (MATH / "tasks.jsonl").read_text().splitlines()]
@@ -51,7 +51,7 @@ class EvalGPU(FakeGPU):
         self.started = []
 
     def start(self, module, args, log_rel):
-        if module == "forge_trainer.serve":
+        if module == "ancore_trainer.serve":
             self.started.append(args)
             return 777
         return super().start(module, args, log_rel)
@@ -125,11 +125,11 @@ def test_eval_run_of_base_model(client, queued_run, tmp_path, fake_model_server)
 def test_train_then_auto_eval_of_checkpoint(client, queued_run, tmp_path, fake_model_server):  # noqa: F811
     train, h = queued_run
     port, seen = fake_model_server
-    # attach an eval to the queued training run, as `forge train run --eval-dataset ... --agent ...` does
+    # attach an eval to the queued training run, as `ancore train run --eval-dataset ... --agent ...` does
     ev = _eval_setup(client, h)
     client.post(f"/v1/runs/{ev['id']}/cancel", headers=h)
-    from forge_api import db
-    from forge_api.models import Run
+    from ancore_api import db
+    from ancore_api.models import Run
 
     with db.SessionLocal() as s:
         run = s.get(Run, train["id"])
@@ -145,7 +145,7 @@ def test_train_then_auto_eval_of_checkpoint(client, queued_run, tmp_path, fake_m
     gpu = EvalGPU(tmp_path / "e", port)
     assert Runner(gpu, SETTINGS, sleep=lambda s: None).execute(follow).value == "succeeded"
     args = gpu.started[0]
-    assert "--adapter" in args and set(seen) == {"forge-eval-model"}
+    assert "--adapter" in args and set(seen) == {"ancore-eval-model"}
     assert (tmp_path / "e" / f"runs/{follow}/adapter").exists() is False  # removed after
     assert get_storage().exists(f"runs/{follow}/traces.jsonl")
 
@@ -154,8 +154,8 @@ def test_crashing_user_code_fails_cleanly(client, queued_run, tmp_path, fake_mod
     train, h = queued_run
     client.post(f"/v1/runs/{train['id']}/cancel", headers=h)
     ev = _eval_setup(client, h)
-    from forge_api import db
-    from forge_api.models import Run
+    from ancore_api import db
+    from ancore_api.models import Run
 
     with db.SessionLocal() as s:
         run = s.get(Run, ev["id"])

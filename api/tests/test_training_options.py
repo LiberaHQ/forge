@@ -4,7 +4,7 @@ import json
 
 from test_worker import CHAT, SETTINGS, FakeGPU  # noqa: F401
 
-from forge_worker.runner import Runner, claim_next, mixture_rows
+from ancore_worker.runner import Runner, claim_next, mixture_rows
 
 
 def _dataset(client, h, pid, name, rows):
@@ -128,8 +128,8 @@ def test_files_download_and_checkpoint_delete(client, make_user, tmp_path):
     assert client.get(cf[0]["url"].replace("http://testserver", "")).content == b"weights"
     assert client.get(f"/v1/runs/{run['id']}/files?prefix=../x", headers=h).status_code == 422
 
-    with __import__("forge_api.db", fromlist=["SessionLocal"]).SessionLocal() as s:
-        from forge_api.models import Checkpoint
+    with __import__("ancore_api.db", fromlist=["SessionLocal"]).SessionLocal() as s:
+        from ancore_api.models import Checkpoint
 
         c = s.get(Checkpoint, ck["id"])
         c.promotion_status, c.promoted_prefix = "available", c.r2_prefix

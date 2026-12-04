@@ -6,11 +6,11 @@ import json
 from test_deploy import ServeGPU, upstream  # noqa: F401
 from test_worker import CHAT, SETTINGS, FakeGPU  # noqa: F401
 
-from forge_api import db
-from forge_api.models import Run, RunStatus
-from forge_api.workflows import advance
-from forge_worker.runner import Runner, claim_next
-from forge_worker.serving import ServingManager
+from ancore_api import db
+from ancore_api.models import Run, RunStatus
+from ancore_api.workflows import advance
+from ancore_worker.runner import Runner, claim_next
+from ancore_worker.serving import ServingManager
 
 
 def _project(client, make_user):
@@ -193,15 +193,15 @@ def ready(ctx):
 
 
 def test_check_and_output_gates(client, make_user, tmp_path):
-    from forge_common.bundle import make_bundle
-    from forge_worker.checks import run_check
+    from ancore_common.bundle import make_bundle
+    from ancore_worker.checks import run_check
 
     h, pid = _project(client, make_user)
     client.put(f"/v1/projects/{pid}/secrets/TOKEN", json={"value": "xyz"}, headers=h)
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "checks.py").write_text(CHECKS)
-    (proj / "forge.yaml").write_text("checks:\n  ready: checks:ready\n")
+    (proj / "ancore.yaml").write_text("checks:\n  ready: checks:ready\n")
     blob, sha, _ = make_bundle(proj)
     b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()
     client.put(b["upload_url"].replace("http://testserver", ""), content=blob)
@@ -233,7 +233,7 @@ def test_check_and_output_gates(client, make_user, tmp_path):
     assert got[waiting["id"]]["status"] == "running" and got[waiting["id"]]["state"]["c"]["message"] == "not yet"
 
     # output checks on a step's outputs
-    from forge_api.workflows import check_gate
+    from ancore_api.workflows import check_gate
 
     outs = {"run_id": "r", "dataset": "made", "result": {"rows": 120}}
     assert check_gate({"field": "result.rows", "min": 100}, outs["result"], {}, outs)[0]

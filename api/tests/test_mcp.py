@@ -8,8 +8,8 @@ import sys
 import anyio
 from fastapi.testclient import TestClient
 
-from forge_api.main import app as api_app
-from forge_cli import mcp_server
+from ancore_api.main import app as api_app
+from ancore_cli import mcp_server
 
 
 def test_tools_read_projects_and_runs(client, make_user, monkeypatch):
@@ -17,7 +17,7 @@ def test_tools_read_projects_and_runs(client, make_user, monkeypatch):
     pid = client.post("/v1/projects", json={"name": "demo"}, headers=h).json()["id"]
     rid = client.post(f"/v1/projects/{pid}/runs", json={"kind": "sft", "spec": {"model": "m"}}, headers=h).json()["id"]
     tc = TestClient(api_app)
-    monkeypatch.setenv("FORGE_API_KEY", h["Authorization"].removeprefix("Bearer "))
+    monkeypatch.setenv("ANCORE_API_KEY", h["Authorization"].removeprefix("Bearer "))
     monkeypatch.setattr(
         mcp_server.httpx,
         "get",
@@ -56,12 +56,12 @@ def test_stdio_handshake():
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
     ]
     p = subprocess.run(
-        [sys.executable, "-m", "forge_cli.main", "mcp"],
+        [sys.executable, "-m", "ancore_cli.main", "mcp"],
         input="\n".join(json.dumps(m) for m in msgs) + "\n",
         capture_output=True,
         text=True,
         timeout=60,
-        env={**os.environ, "FORGE_API_KEY": "x"},
+        env={**os.environ, "ANCORE_API_KEY": "x"},
     )
     lines = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip()]
     assert lines, p.stderr[-2000:]

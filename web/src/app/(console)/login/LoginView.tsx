@@ -75,7 +75,7 @@ export default function LoginView() {
             <label className="block space-y-1">
               <span className="text-sm font-medium">API key</span>
               <input type="password" className={inputCls} value={key} onChange={(e) => setKey(e.target.value)}
-                placeholder="forge_..." autoFocus required />
+                placeholder="ancore_..." autoFocus required />
             </label>
             {showUrl ? (
               <label className="block space-y-1">
@@ -124,7 +124,7 @@ export default function LoginView() {
   );
 }
 
-const PENDING = "forge.keyRequest";
+const PENDING = "ancore.keyRequest";
 
 function RequestKey({ onDone, onBack }: { onDone: (key: string) => void; onBack: () => void }) {
   const [saved, setSaved] = useState<{ id: string; claim_code: string; email: string } | null>(() => {

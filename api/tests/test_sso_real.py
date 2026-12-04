@@ -11,7 +11,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from forge_api.settings import get_settings
+from ancore_api.settings import get_settings
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def idp():
             now = int(time.time())
             claims = {
                 "iss": state["issuer"],
-                "aud": "forge-app",
+                "aud": "ancore-app",
                 "iat": now,
                 "exp": now + 300,
                 "nonce": nonce,
@@ -82,7 +82,7 @@ def _sign_in(client, idp, claims, key=None):
     start = client.get("/v1/auth/oidc/start?next=/projects", follow_redirects=False)
     q = parse_qs(urlparse(start.headers["location"]).query)
     assert start.headers["location"].startswith(f"{idp['issuer']}/authorize")
-    assert q["client_id"] == ["forge-app"] and q["redirect_uri"] == ["http://testserver/v1/auth/oidc/callback"]
+    assert q["client_id"] == ["ancore-app"] and q["redirect_uri"] == ["http://testserver/v1/auth/oidc/callback"]
     idp["codes"]["code-1"] = q["nonce"][0]  # the user signs in at the provider, which redirects back
     r = client.get(f"/v1/auth/oidc/callback?code=code-1&state={q['state'][0]}", follow_redirects=False)
     loc = urlparse(r.headers["location"])
@@ -95,7 +95,7 @@ def test_real_oidc_flow(client, make_user, idp, monkeypatch):
     for k, v in (
         ("login_sso", True),
         ("oidc_issuer", idp["issuer"]),
-        ("oidc_client_id", "forge-app"),
+        ("oidc_client_id", "ancore-app"),
         ("oidc_client_secret", "s3cret"),
         ("console_url", "http://console.test"),
     ):

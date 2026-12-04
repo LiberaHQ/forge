@@ -3,8 +3,8 @@ import json
 import boto3
 from moto import mock_aws
 
-from forge_api.settings import Settings
-from forge_api.storage import S3Storage
+from ancore_api.settings import Settings
+from ancore_api.storage import S3Storage
 
 CHAT = {"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]}
 
@@ -34,7 +34,7 @@ def test_upload_finalize_preview_download(client, make_user):
 
 
 def test_deleting_project_removes_stored_files(client, make_user):
-    from forge_api.storage import get_storage
+    from ancore_api.storage import get_storage
 
     h = make_user()
     d = _upload(client, h, _dataset(client, h)["id"], json.dumps(CHAT).encode())
@@ -73,17 +73,17 @@ def test_other_org_cannot_get_links(client, make_user):
 
 @mock_aws
 def test_s3_backend_reads_and_presigns():
-    boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="forge")
+    boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="ancore")
     st = S3Storage(
         Settings(
             storage_backend="s3",
-            s3_bucket="forge",
+            s3_bucket="ancore",
             s3_region="us-east-1",
             s3_access_key_id="test",
             s3_secret_access_key="test",
         )
     )
-    st.s3.put_object(Bucket="forge", Key="datasets/x.jsonl", Body=b'{"a":1}\n{"a":2}\n')
+    st.s3.put_object(Bucket="ancore", Key="datasets/x.jsonl", Body=b'{"a":1}\n{"a":2}\n')
     assert st.exists("datasets/x.jsonl")
     assert [ln.strip() for ln in st.iter_lines("datasets/x.jsonl")] == [b'{"a":1}', b'{"a":2}']
     assert "X-Amz-Signature" in st.upload_url("datasets/y.jsonl")

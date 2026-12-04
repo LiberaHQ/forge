@@ -2,7 +2,7 @@
 See inside your own code during an episode.
 
 ```python
-from forge_sdk import tracing
+from ancore_sdk import tracing
 
 
 class MyAgent(Agent):
@@ -17,4 +17,4 @@ Spans nest and record their start, duration, attributes and any error; annotatio
 
 ## Trace ids at the gateway
 
-Each request gets a trace id: yours from `X-Forge-Trace-Id`, `X-Trace-Id` or a W3C `traceparent` header, or a new one. It's returned in `X-Forge-Trace-Id` and `X-Trace-Id` and saved with the conversation.
+Each request gets a trace id: yours from `X-Ancore-Trace-Id`, `X-Trace-Id` or a W3C `traceparent` header, or a new one. It's returned in `X-Ancore-Trace-Id` and `X-Trace-Id` and saved with the conversation.

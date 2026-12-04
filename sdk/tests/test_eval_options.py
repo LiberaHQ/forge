@@ -4,9 +4,9 @@ import itertools
 
 import pytest
 
-from forge_sdk import Agent, Environment, Grade, Grader, Trace, run_eval
-from forge_sdk.judges import BinaryLengthPenaltyGrader, ScalarLengthPenaltyGrader
-from forge_sdk.runner import EvalAborted
+from ancore_sdk import Agent, Environment, Grade, Grader, Trace, run_eval
+from ancore_sdk.judges import BinaryLengthPenaltyGrader, ScalarLengthPenaltyGrader
+from ancore_sdk.runner import EvalAborted
 
 
 class Env(Environment):
@@ -65,7 +65,7 @@ def _trace(text):
 
 
 def test_length_penalty_graders():
-    inner = {"class": "forge_sdk.judges:RepetitionGrader", "config": {"min_words": 1, "n": 1}}
+    inner = {"class": "ancore_sdk.judges:RepetitionGrader", "config": {"min_words": 1, "n": 1}}
     g = BinaryLengthPenaltyGrader(grader=inner, unit="words", strength=1.0, concavity=1.0, pass_threshold=0.5)
     texts = ["one two", "one two three four", "nope nope nope nope"]
     traces = [_trace(t) for t in texts]

@@ -2,12 +2,12 @@
 
 import time
 
-from forge_common.bundle import make_bundle
-from forge_worker.harnesses import HarnessManager
+from ancore_common.bundle import make_bundle
+from ancore_worker.harnesses import HarnessManager
 
 CODE = """
-from forge_sdk import Environment, Grade, Grader
-from forge_sdk.tools import tool
+from ancore_sdk import Environment, Grade, Grader
+from ancore_sdk.tools import tool
 import os
 
 class Echo(Environment):
@@ -36,7 +36,7 @@ def test_hosted_harness(client, make_user, tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "echo.py").write_text(CODE)
-    (proj / "forge.yaml").write_text("environments:\n  echo: echo:Echo\ngraders:\n  exact: echo:Exact\n")
+    (proj / "ancore.yaml").write_text("environments:\n  echo: echo:Echo\ngraders:\n  exact: echo:Exact\n")
     blob, sha, _ = make_bundle(proj)
     b = client.post(f"/v1/projects/{pid}/bundles", json={"sha256": sha}, headers=h).json()
     client.put(b["upload_url"].replace("http://testserver", ""), content=blob)

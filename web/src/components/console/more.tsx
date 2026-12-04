@@ -358,7 +358,7 @@ function PushCode({ pid, onDone }: { pid: string; onDone: () => void }) {
     <Card title="Push code">
       <form onSubmit={push} className="space-y-3">
         <DropZone accept=".zip,.tgz,.tar.gz,application/zip,application/gzip" file={file} onFile={setFile}
-          hint="a .zip (or .tar.gz) of the folder that holds forge.yaml, up to 50 MB" />
+          hint="a .zip (or .tar.gz) of the folder that holds ancore.yaml, up to 50 MB" />
         <div className="flex gap-2">
           <input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What changed? (optional)" className={`${inputCls} max-w-md!`} />
           <Button type="submit" disabled={!file || busy}>{busy ? "Pushing…" : "Push"}</Button>
@@ -382,7 +382,7 @@ export function CodePage() {
       <Card title="Versions">
         {!data ? <Empty>Loading…</Empty> : data.length === 0 ? <Empty title="No code yet" action={<ActionLink variant="ghost" href="/docs/projects" external>What goes in a project</ActionLink>}>
           Your code is the agent, environment and grader that evals and GRPO training run. Upload a zip of the folder
-          with forge.yaml above, or run <code>ancore project push</code> in it.
+          with ancore.yaml above, or run <code>ancore project push</code> in it.
         </Empty> : (
           <div className="divide-y divide-zinc-100">
             {data.map((v) => (
@@ -761,7 +761,7 @@ function Statements() {
     const r = await fetch(`${url}/v1/billing/statements/${month}?format=csv`, { headers: { Authorization: `Bearer ${key}` } });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(await r.blob());
-    a.download = `forge-statement-${month}.csv`;
+    a.download = `ancore-statement-${month}.csv`;
     a.click();
   }
   return (
@@ -781,7 +781,7 @@ function Statements() {
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-zinc-500">{data[0]?.note} Token prices: FORGE_PRICE_INPUT_PER_MTOK_USD / FORGE_PRICE_OUTPUT_PER_MTOK_USD.</p>
+          <p className="mt-2 text-xs text-zinc-500">{data[0]?.note} Token prices: ANCORE_PRICE_INPUT_PER_MTOK_USD / ANCORE_PRICE_OUTPUT_PER_MTOK_USD.</p>
         </>
       )}
     </Card>

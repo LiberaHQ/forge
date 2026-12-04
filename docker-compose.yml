@@ -6,13 +6,13 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: forge
-      POSTGRES_PASSWORD: forge
-      POSTGRES_DB: forge
+      POSTGRES_USER: ancore
+      POSTGRES_PASSWORD: ancore
+      POSTGRES_DB: ancore
     ports: ["5432:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U forge"]
+      test: ["CMD-SHELL", "pg_isready -U ancore"]
       interval: 5s
       retries: 10
   redis:

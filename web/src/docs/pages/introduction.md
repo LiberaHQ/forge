@@ -21,6 +21,6 @@ Ancore is one loop: put data in, fine-tune an open model, score it with evals yo
 - **API** (FastAPI, Postgres, Redis): every resource, the model gateway, signed storage links.
 - **Worker**: picks queued runs up and drives the GPU machine over SSH; it also serves models, hosts harnesses and advances workflows.
 - **Trainer**: the code that runs on the GPU (TRL, PEFT, transformers).
-- **Console**: this web app. **CLI**: `ancore`. **SDK**: `forge_sdk` for your evals and scripts. **MCP**: read-only tools for coding agents.
+- **Console**: this web app. **CLI**: `ancore`. **SDK**: `ancore_sdk` for your evals and scripts. **MCP**: read-only tools for coding agents.
 
 > **Tip**: New here? The [quickstart](/docs/quickstart) takes you from an empty project to a deployed fine-tune.
