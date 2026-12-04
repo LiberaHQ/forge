@@ -543,13 +543,12 @@ def test_serving_follows_deployments_when_their_gpu_changes(client, make_user):
         assert serving_switch.is_on(s, org, "default") and not serving_switch.is_on(s, org, "gpu-follow")
 
 
-def test_shared_gpu_card_shows_only_when_something_is_on_it(client, make_user):
+def test_inference_page_lists_only_rented_gpus(client, make_user):
     from ancore_api.models import Deployment, DeploymentStatus
 
     h = make_user("empty@x.com")
-    assert client.get("/v1/serving/nodes", headers=h).json()["nodes"] == []
     pid = _project(client, h, "p")
     with db.SessionLocal() as s:
         s.add(Deployment(project_id=pid, name="m", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
         s.commit()
-    assert [n["node_id"] for n in client.get("/v1/serving/nodes", headers=h).json()["nodes"]] == ["default"]
+    assert client.get("/v1/serving/nodes", headers=h).json()["nodes"] == []  # no GPU of your own: nothing to serve on

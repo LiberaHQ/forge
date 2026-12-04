@@ -129,7 +129,12 @@ export function ServingCard() {
     <div className="space-y-4">
       <ErrorNote error={error} />
       {data === null ? <Empty>Loading serving GPUs…</Empty> : data.nodes.length === 0
-        ? <Empty>No GPU to serve on yet. <Link href="/gpus" className="text-ember-500 hover:underline">Rent a GPU</Link>, then deploy a model on it.</Empty>
+        ? <Card title="You don't have a GPU to run inference">
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              Your models need a GPU of your own to answer requests. Rent one and your deployments are served on it.
+            </p>
+            <div className="mt-4"><Link href="/gpus"><Button>Rent a GPU</Button></Link></div>
+          </Card>
         : data.nodes.map((gpu) => (
         <ServingGpuCard key={gpu.node_id} gpu={gpu} reload={reload} />
       ))}

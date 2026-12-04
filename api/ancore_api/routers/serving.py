@@ -160,7 +160,7 @@ def serving_nodes(user: User = Depends(current_user), db: Session = Depends(get_
 
     rentals = ready_gpus(db, user.org_id)
     labels = {name: rental.gpu for name, rental in rentals.items()}
-    ids = [NODE, *sorted(rentals)]
+    ids = sorted(rentals)  # inference runs on your own rented GPUs; the shared GPU isn't offered for it
     rows = db.execute(
         select(Deployment, Project)
         .join(Project, Project.id == Deployment.project_id)
@@ -209,8 +209,6 @@ def serving_nodes(user: User = Depends(current_user), db: Session = Depends(get_
                     "status": deployment_status if "serving" in roles else None,
                 }
             )
-        if node_id == NODE and not models and not out["desired"]:
-            continue  # the shared GPU shows only while something of yours is on it
         machine = db.get(MachineStatus, n.machine) if node_id == NODE and n.machine else None
         out.update(
             {
