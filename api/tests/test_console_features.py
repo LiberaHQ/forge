@@ -541,3 +541,15 @@ def test_serving_follows_deployments_when_their_gpu_changes(client, make_user):
         rentals._end(s, r, "ended", "stopped")  # given back: back on the shared GPU, still served
         s.commit()
         assert serving_switch.is_on(s, org, "default") and not serving_switch.is_on(s, org, "gpu-follow")
+
+
+def test_shared_gpu_card_shows_only_when_something_is_on_it(client, make_user):
+    from ancore_api.models import Deployment, DeploymentStatus
+
+    h = make_user("empty@x.com")
+    assert client.get("/v1/serving/nodes", headers=h).json()["nodes"] == []
+    pid = _project(client, h, "p")
+    with db.SessionLocal() as s:
+        s.add(Deployment(project_id=pid, name="m", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.commit()
+    assert [n["node_id"] for n in client.get("/v1/serving/nodes", headers=h).json()["nodes"]] == ["default"]

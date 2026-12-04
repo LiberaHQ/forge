@@ -128,7 +128,9 @@ export function ServingCard() {
   return (
     <div className="space-y-4">
       <ErrorNote error={error} />
-      {data === null ? <Empty>Loading serving GPUs…</Empty> : data.nodes.map((gpu) => (
+      {data === null ? <Empty>Loading serving GPUs…</Empty> : data.nodes.length === 0
+        ? <Empty>No GPU to serve on yet. <Link href="/gpus" className="text-ember-500 hover:underline">Rent a GPU</Link>, then deploy a model on it.</Empty>
+        : data.nodes.map((gpu) => (
         <ServingGpuCard key={gpu.node_id} gpu={gpu} reload={reload} />
       ))}
     </div>

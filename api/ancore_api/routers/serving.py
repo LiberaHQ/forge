@@ -209,6 +209,8 @@ def serving_nodes(user: User = Depends(current_user), db: Session = Depends(get_
                     "status": deployment_status if "serving" in roles else None,
                 }
             )
+        if node_id == NODE and not models and not out["desired"]:
+            continue  # the shared GPU shows only while something of yours is on it
         machine = db.get(MachineStatus, n.machine) if node_id == NODE and n.machine else None
         out.update(
             {
