@@ -192,8 +192,10 @@ def serving_nodes(user: User = Depends(current_user), db: Session = Depends(get_
             deployment_status = deployment.status.value
             if "serving" in roles and not deployment.serving_enabled:
                 deployment_status = "disabled"
-            elif "serving" in roles and deployment.status == DeploymentStatus.ready and not (
-                out["state"] == "serving" and out["healthy"]
+            elif (
+                "serving" in roles
+                and deployment.status == DeploymentStatus.ready
+                and not (out["state"] == "serving" and out["healthy"])
             ):
                 deployment_status = "offline"
             models.append(
@@ -244,9 +246,7 @@ def start(body: ServingIn | None = None, user: User = Depends(require_full_key),
 
 
 @router.post("/serving/stop")
-def stop(
-    body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)
-) -> dict:
+def stop(body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
     """Stop serving this workspace's deployments on one GPU."""
     from ..serving_switch import set_on
 

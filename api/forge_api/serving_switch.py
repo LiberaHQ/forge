@@ -117,9 +117,7 @@ def is_on(db: Session, org_id: uuid.UUID, node_id: str | None = None) -> bool:
         return bool(s and s.desired)
     return bool(
         db.scalar(
-            select(ServingSwitch.org_id)
-            .where(ServingSwitch.org_id == org_id, ServingSwitch.desired.is_(True))
-            .limit(1)
+            select(ServingSwitch.org_id).where(ServingSwitch.org_id == org_id, ServingSwitch.desired.is_(True)).limit(1)
         )
     )
 
@@ -127,11 +125,7 @@ def is_on(db: Session, org_id: uuid.UUID, node_id: str | None = None) -> bool:
 def deployment_on(db: Session, d: Deployment) -> bool:
     """Is this deployment's workspace serving on its assigned GPU?"""
     p = db.get(Project, d.project_id)
-    return (
-        d.serving_enabled
-        and p is not None
-        and is_on(db, p.org_id, node_id_for_deployment(db, d, p.org_id))
-    )
+    return d.serving_enabled and p is not None and is_on(db, p.org_id, node_id_for_deployment(db, d, p.org_id))
 
 
 def sync(db: Session) -> ServingNode:
@@ -147,9 +141,7 @@ def sync(db: Session) -> ServingNode:
     return node(db)
 
 
-def set_on(
-    db: Session, org_id: uuid.UUID, node_id: str, user_id: uuid.UUID | None, on: bool
-) -> ServingSwitch:
+def set_on(db: Session, org_id: uuid.UUID, node_id: str, user_id: uuid.UUID | None, on: bool) -> ServingSwitch:
     s = switch(db, org_id, node_id)
     if s is None:
         s = ServingSwitch(org_id=org_id, node_id=node_id, desired=False)

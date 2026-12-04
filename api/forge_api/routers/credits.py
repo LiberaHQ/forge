@@ -99,19 +99,11 @@ def _entries(db: Session, rows: list[CreditEntry]) -> list[dict]:
             .where(Deployment.id.in_(deployment_ids))
         )
         for deployment, project in deployments:
-            if (
-                deployment.status != DeploymentStatus.ready
-                or not deployment_on(db, deployment)
-            ):
+            if deployment.status != DeploymentStatus.ready or not deployment_on(db, deployment):
                 continue
             node_id = node_id_for_deployment(db, deployment, project.org_id)
             model_node = db.get(ServingNode, node_id)
-            if (
-                model_node is None
-                or not model_node.healthy
-                or not model_node.url
-                or model_node.heartbeat_at is None
-            ):
+            if model_node is None or not model_node.healthy or not model_node.url or model_node.heartbeat_at is None:
                 continue
             heartbeat = model_node.heartbeat_at
             heartbeat = heartbeat.replace(tzinfo=UTC) if heartbeat.tzinfo is None else heartbeat.astimezone(UTC)

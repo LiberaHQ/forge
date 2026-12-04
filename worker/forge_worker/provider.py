@@ -68,6 +68,8 @@ class SSHProvider:
         ]
         if s.ssh_accept_new_host_keys:
             self.ssh_base.extend(["-o", "StrictHostKeyChecking=accept-new"])
+        if s.known_hosts_file:  # a rented GPU's own list: its address may have been another machine's before
+            self.ssh_base.extend(["-o", f"UserKnownHostsFile={s.known_hosts_file}"])
         if s.ssh_identity_file:
             self.ssh_base.extend(
                 [
@@ -128,9 +130,7 @@ class SSHProvider:
             trainer_dir / "forge_trainer/gpu_setup.py",
             trainer_dir / "forge_trainer/check_env.py",
         )
-        setup_hash = hashlib.sha256(
-            b"".join(path.read_bytes() for path in setup_files)
-        ).hexdigest()
+        setup_hash = hashlib.sha256(b"".join(path.read_bytes() for path in setup_files)).hexdigest()
         base_env_stamp = f"{self.s.python}:{requirements_hash}:{setup_hash}"
         py_dir = shlex.quote(str(Path(self.s.python).parent))
         self.sh(

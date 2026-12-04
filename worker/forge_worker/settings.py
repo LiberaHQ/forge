@@ -19,6 +19,7 @@ class WorkerSettings(BaseSettings):
     ssh_user: str = "root"
     ssh_identity_file: str = ""
     ssh_accept_new_host_keys: bool = False
+    known_hosts_file: str = ""  # empty = ~/.ssh/known_hosts
     remote_dir: str = "/workspace/forge"
     python: str = "/venv/main/bin/python"
 
@@ -52,6 +53,9 @@ def settings_for_compute(name: str) -> WorkerSettings:
             ssh_user=c.ssh_user,
             ssh_identity_file=base.ssh_identity_file,
             ssh_accept_new_host_keys=is_rental,
+            # rented machines' addresses are reused by the providers: a key remembered for an earlier machine at
+            # the same address must not lock this one out (target names are never reused)
+            known_hosts_file=f"/tmp/forge-known-hosts-{name}" if is_rental else "",
             remote_dir=c.remote_dir,
             python=c.python,
             hourly_usd=c.hourly_usd,

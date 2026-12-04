@@ -507,3 +507,11 @@ def test_distill_teacher_then_student(client, make_user, tmp_path):
     assert first[0] == {"role": "user", "content": "Name a red fruit."}  # the student never sees the hint
     assert first[1]["content"].startswith("Teacher answer to: Name a red fruit.")
     assert trained is None  # the copied dataset is cleaned off the GPU machine after training
+
+
+def test_rented_gpu_keeps_its_own_known_hosts():
+    rental = SSHProvider(
+        WorkerSettings(ssh_host="gpu.example", ssh_accept_new_host_keys=True, known_hosts_file="/tmp/kh-gpu-1")
+    )
+    assert "UserKnownHostsFile=/tmp/kh-gpu-1" in rental.ssh_base
+    assert not any("UserKnownHostsFile" in a for a in SSHProvider(WorkerSettings(ssh_host="gpu.example")).ssh_base)
