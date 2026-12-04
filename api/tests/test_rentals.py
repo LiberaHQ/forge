@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from forge_api import db, rentals, vast
+from forge_api import db, rentals, runpod, vast
 from forge_api.models import (
     ComputeTarget,
     CreditEntry,
@@ -76,6 +76,7 @@ def fake(monkeypatch):
     s = get_settings()
     for k, v in {
         "vast_api_key": "test",
+        "runpod_api_key": "",  # tests never reach the second source (a real key may be in .env)
         "credits_enabled": True,
         "credit_exempt_admins": False,
         "credit_markup": 1.05,
@@ -86,6 +87,8 @@ def fake(monkeypatch):
     f = FakeVast()
     monkeypatch.setattr(vast, "_client", f)
     monkeypatch.setattr(rentals, "_offers_cache", None)
+    monkeypatch.setattr(rentals, "_last_good", {})
+    monkeypatch.setattr(runpod, "_client", None)
     return f
 
 
@@ -105,6 +108,67 @@ def _healthy(name):
 def _tick():
     with db.SessionLocal() as s:
         return rentals.tick(s)
+
+
+def test_runpod_offers_only_secure_cloud_for_direct_ssh():
+    assert runpod._clouds() == ["SECURE"]
+
+
+def test_runpod_uses_runtime_ssh_port_when_direct_endpoint_is_missing():
+    class FakeResponse:
+        status_code = 200
+        content = b"{}"
+
+        def json(self):
+            return {
+                "status": "RUNNING",
+                "cost": 0.3,
+                "ssh": {
+                    "proxy": {"host": "ssh.runpod.io", "port": 22, "username": "pod-user"},
+                    "direct": None,
+                },
+                "runtime": {"ports": [{"private": 22, "public": 45678, "ip": "192.0.2.10", "type": "tcp"}]},
+            }
+
+    class FakeHTTP:
+        def get(self, path):
+            assert path == "/pods/pod-id"
+            return FakeResponse()
+
+    api = object.__new__(runpod.RunPod)
+    api.http = FakeHTTP()
+
+    instance = api.instance("pod-id")
+
+    assert instance["public_ipaddr"] == "192.0.2.10"
+    assert instance["ports"] == {"22/tcp": [{"HostPort": "45678"}]}
+    assert "ssh_proxy_available" not in instance
+
+
+def test_runpod_reports_proxy_while_waiting_for_direct_ssh():
+    class FakeResponse:
+        status_code = 200
+        content = b"{}"
+
+        def json(self):
+            return {
+                "status": "RUNNING",
+                "cost": 0.3,
+                "ssh": {"proxy": {"host": "ssh.runpod.io", "port": 22, "username": "pod-user"}, "direct": None},
+                "runtime": {"ports": [{"private": 19123, "public": 60847, "ip": "100.65.26.50", "type": "http"}]},
+            }
+
+    class FakeHTTP:
+        def get(self, path):
+            return FakeResponse()
+
+    api = object.__new__(runpod.RunPod)
+    api.http = FakeHTTP()
+
+    instance = api.instance("pod-id")
+
+    assert instance["ssh_proxy_available"] is True
+    assert vast.ssh_address(instance) is None
 
 
 def test_rent_a_gpu_use_it_and_give_it_back(client, make_user, fake):
@@ -224,6 +288,8 @@ def test_a_gpu_that_never_comes_up_is_given_back_free(client, make_user, fake):
 def test_renting_is_off_without_a_key(client, make_user, monkeypatch):
     monkeypatch.setattr(get_settings(), "vast_api_key", "")
     monkeypatch.setattr(vast, "_client", None)
+    monkeypatch.setattr(get_settings(), "runpod_api_key", "")
+    monkeypatch.setattr(runpod, "_client", None)
     h = make_user("a@x.com")
     assert client.get("/v1/gpus/offers", headers=h).json()["enabled"] is False
     assert client.post("/v1/gpus/rent", json={"offer_id": 1}, headers=h).status_code == 503

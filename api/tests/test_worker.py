@@ -1,18 +1,130 @@
 """The worker end to end with a fake GPU machine (a temp folder standing in for SSH)."""
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from forge_api import db
-from forge_api.models import Run, RunStatus
+from forge_api.models import ComputeTarget, Run, RunStatus, User
 from forge_api.storage import get_storage
+from forge_worker import pool
+from forge_worker.provider import SSHProvider
 from forge_worker.runner import Runner, build_spec, claim_next
 from forge_worker.settings import WorkerSettings
 
 CHAT = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
+
+
+def test_ssh_provider_uses_configured_identity_file():
+    provider = SSHProvider(WorkerSettings(ssh_host="gpu.example", ssh_identity_file="~/.ssh/id_ed25519"))
+    identity_index = provider.ssh_base.index("-i")
+    assert provider.ssh_base[identity_index + 1] == str(Path.home() / ".ssh" / "id_ed25519")
+    assert provider.ssh_base[provider.ssh_base.index("-o", identity_index) + 1] == "IdentitiesOnly=yes"
+
+
+def test_ssh_provider_accepts_new_host_keys_only_when_enabled():
+    rental = SSHProvider(WorkerSettings(ssh_host="gpu.example", ssh_accept_new_host_keys=True))
+    default = SSHProvider(WorkerSettings(ssh_host="gpu.example"))
+
+    assert "StrictHostKeyChecking=accept-new" in rental.ssh_base
+    assert "StrictHostKeyChecking=accept-new" not in default.ssh_base
+
+
+def test_ssh_provider_reinstalls_when_gpu_requirements_change(tmp_path, monkeypatch):
+    requirements = tmp_path / "requirements-gpu.txt"
+    requirements.write_text("trl>=0.21,<0.22\n")
+    setup_script = tmp_path / "scripts" / "setup_gpu.sh"
+    setup_script.parent.mkdir()
+    setup_script.write_text("echo setup\n")
+    setup_files = [
+        setup_script,
+        tmp_path / "forge_trainer" / "gpu_setup.py",
+        tmp_path / "forge_trainer" / "check_env.py",
+    ]
+    for path in setup_files[1:]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {path.name}\n")
+    provider = SSHProvider(WorkerSettings(ssh_host="gpu.example"))
+    commands = []
+
+    def fake_sh(command, **kwargs):
+        commands.append(command)
+        if "nvidia-smi --query-gpu=uuid,name,compute_cap,driver_version" in command:
+            return "GPU-123, NVIDIA RTX, 12.0, 595.112.07\n"
+        if "import torch;" in command and "torch.__version__" in command:
+            return "2.7.0+cu128\n12.8\n"
+        return ""
+
+    monkeypatch.setattr(provider, "sh", fake_sh)
+    monkeypatch.setattr(provider, "_rsync", lambda *args, **kwargs: None)
+
+    provider.prepare(tmp_path)
+
+    gpu_fingerprint = "GPU-123, NVIDIA RTX, 12.0, 595.112.07"
+    torch_fingerprint = "2.7.0+cu128\n12.8"
+    runtime_hash = hashlib.sha256(f"{gpu_fingerprint}\n{torch_fingerprint}".encode()).hexdigest()
+    setup_hash = hashlib.sha256(b"".join(path.read_bytes() for path in setup_files)).hexdigest()
+    requirements_hash = hashlib.sha256(requirements.read_bytes()).hexdigest()
+    env_stamp = f"{provider.s.python}:{requirements_hash}:{setup_hash}:{runtime_hash}"
+    assert any("setup_gpu.sh" in command for command in commands)
+    assert any("nvidia-smi --query-gpu=uuid,name,compute_cap,driver_version" in command for command in commands)
+    assert env_stamp in commands[-1]
+
+
+def test_pool_restarts_worker_when_compute_endpoint_changes(make_user, monkeypatch):
+    class FakeProcess:
+        def __init__(self):
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = 0
+
+        def wait(self, timeout):
+            return self.returncode
+
+    make_user("pool@example.com")
+    with db.SessionLocal() as s:
+        user = s.scalar(select(User).where(User.email == "pool@example.com"))
+        target = ComputeTarget(
+            org_id=user.org_id,
+            name="pool-test",
+            ssh_host="127.0.0.1",
+            ssh_port=23001,
+            ssh_user="root",
+        )
+        s.add(target)
+        s.commit()
+        name = target.name
+
+    started = []
+
+    def fake_popen(args):
+        proc = FakeProcess()
+        started.append((args, proc))
+        return proc
+
+    monkeypatch.setattr(pool.subprocess, "Popen", fake_popen)
+    supervisor = pool.Supervisor()
+    try:
+        supervisor.tick()
+        with db.SessionLocal() as s:
+            target = s.scalar(select(ComputeTarget).where(ComputeTarget.name == name))
+            target.ssh_port = 23002
+            s.commit()
+        supervisor.at = 0
+        supervisor.tick()
+        assert len(started) == 2
+        assert started[0][1].returncode == 0
+        assert supervisor.endpoints[name] == ("127.0.0.1", 23002, "root")
+    finally:
+        supervisor.stop_all()
 
 
 class FakeGPU:

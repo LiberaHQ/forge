@@ -246,16 +246,15 @@ def bill_serving(db: Session, node) -> str | None:
     on pays). A workspace whose payer runs out of credit is switched off. Returns a message when that happened.
     Commits."""
     from .models import ServingSwitch
-    from .serving_switch import sync
+    from .serving_switch import NODE, sync
 
     now = datetime.now(UTC)
     rate = get_settings().credit_serving_hour_usd
     stopped = []
-    from .serving_switch import NODE, nodes_for_org
 
     for sw in db.scalars(select(ServingSwitch).where(ServingSwitch.desired.is_(True))):
         user = db.get(User, sw.started_by) if sw.started_by else None
-        if NODE not in nodes_for_org(db, sw.org_id):  # all served on its own rented GPUs: included in their price
+        if sw.node_id != NODE:  # rented GPU serving is included in its rental price
             sw.billed_at = None
             continue
         if not node.healthy or user is None or not charges(user) or rate <= 0:

@@ -238,6 +238,152 @@ def test_serving_says_how_long_start_and_stop_take(client, make_user):
 
 
 @pytest.mark.real_serving_switch
+def test_serving_switches_and_models_are_independent_per_gpu(client, make_user):
+    import uuid
+
+    from forge_api.models import (
+        Checkpoint,
+        Deployment,
+        DeploymentStatus,
+        GpuRental,
+        Run,
+        RunKind,
+        RunStatus,
+        ServingNode,
+        ServingSwitch,
+        User,
+    )
+
+    h = make_user("gpu-serving@example.com")
+    pid = client.post("/v1/projects", json={"name": "gpu-serving"}, headers=h).json()["id"]
+    first_node, second_node = f"gpu-{uuid.uuid4()}", f"gpu-{uuid.uuid4()}"
+    with db.SessionLocal() as s:
+        user = s.scalar(select(User).where(User.email == "gpu-serving@example.com"))
+        first = GpuRental(
+            org_id=user.org_id,
+            user_id=user.id,
+            provider="vast",
+            offer_id=1,
+            instance_id=101,
+            gpu="RTX 4090",
+            target_name=first_node,
+            status="ready",
+            is_default=True,
+        )
+        second = GpuRental(
+            org_id=user.org_id,
+            user_id=user.id,
+            provider="vast",
+            offer_id=2,
+            instance_id=102,
+            gpu="RTX 3090",
+            target_name=second_node,
+            status="ready",
+        )
+        training_run = Run(
+            project_id=pid,
+            kind=RunKind.sft,
+            spec={"compute": second_node},
+            status=RunStatus.succeeded,
+        )
+        s.add(training_run)
+        s.flush()
+        checkpoint = Checkpoint(run_id=training_run.id, step=10, r2_prefix=f"runs/{training_run.id}/10")
+        same_gpu_run = Run(
+            project_id=pid,
+            kind=RunKind.sft,
+            spec={"compute": second_node},
+            status=RunStatus.succeeded,
+        )
+        s.add(same_gpu_run)
+        s.flush()
+        same_gpu_checkpoint = Checkpoint(
+            run_id=same_gpu_run.id,
+            step=10,
+            r2_prefix=f"runs/{same_gpu_run.id}/10",
+        )
+        s.add(checkpoint)
+        s.add(same_gpu_checkpoint)
+        s.flush()
+        s.add_all(
+            [
+                first,
+                second,
+                Deployment(
+                    project_id=pid,
+                    name="model-a",
+                    checkpoint_id=checkpoint.id,
+                    base_model="Qwen/Qwen3-0.6B",
+                    gpu=first.target_name,
+                    status=DeploymentStatus.provisioning,
+                ),
+                Deployment(
+                    project_id=pid,
+                    name="model-b",
+                    base_model="Qwen/Qwen3-0.6B",
+                    gpu=second.target_name,
+                    status=DeploymentStatus.provisioning,
+                ),
+                Deployment(
+                    project_id=pid,
+                    name="model-c",
+                    checkpoint_id=same_gpu_checkpoint.id,
+                    base_model="Qwen/Qwen3-0.6B",
+                    gpu=second.target_name,
+                    status=DeploymentStatus.provisioning,
+                ),
+            ]
+        )
+        s.commit()
+        org_id = user.org_id
+
+    listed = client.get("/v1/serving/nodes", headers=h).json()["nodes"]
+    by_id = {node["node_id"]: node for node in listed}
+    first_models = {model["name"]: model for model in by_id[first_node]["models"]}
+    second_models = {model["name"]: model for model in by_id[second_node]["models"]}
+    assert first_models["gpu-serving/model-a"]["roles"] == ["serving"]
+    assert second_models["gpu-serving/model-a"]["roles"] == ["training"]
+    assert second_models["gpu-serving/model-b"]["roles"] == ["serving"]
+    assert second_models["gpu-serving/model-c"]["roles"] == ["training", "serving"]
+    model_b_id = second_models["gpu-serving/model-b"]["deployment_id"]
+    model_c_id = second_models["gpu-serving/model-c"]["deployment_id"]
+    assert second_models["gpu-serving/model-b"]["enabled"] is True
+
+    a = client.post("/v1/serving/start", json={"node_id": first_node}, headers=h).json()
+    assert a["state"] == "starting"
+    with db.SessionLocal() as s:
+        assert s.get(ServingSwitch, (org_id, first_node)).desired is True
+        assert s.get(ServingSwitch, (org_id, second_node)) is None
+        assert s.get(ServingNode, first_node).desired is True
+        assert s.get(ServingNode, second_node).desired is False
+
+    client.post("/v1/serving/start", json={"node_id": second_node}, headers=h)
+    client.post("/v1/serving/stop", json={"node_id": first_node}, headers=h)
+    with db.SessionLocal() as s:
+        assert s.get(ServingSwitch, (org_id, first_node)).desired is False
+        assert s.get(ServingSwitch, (org_id, second_node)).desired is True
+        assert s.get(ServingNode, first_node).desired is False
+        assert s.get(ServingNode, second_node).desired is True
+
+    assert client.post(f"/v1/deployments/{model_b_id}/serving", json={"enabled": False}, headers=h).json()[
+        "enabled"
+    ] is False
+    with db.SessionLocal() as s:
+        assert s.get(ServingSwitch, (org_id, second_node)).desired is True  # model-c is still enabled
+    assert client.post(f"/v1/deployments/{model_c_id}/serving", json={"enabled": False}, headers=h).json()[
+        "enabled"
+    ] is False
+    with db.SessionLocal() as s:
+        assert s.get(ServingSwitch, (org_id, second_node)).desired is False  # last model stops its workspace GPU
+        assert s.get(ServingNode, second_node).desired is False
+    assert client.post(f"/v1/deployments/{model_b_id}/serving", json={"enabled": True}, headers=h).json()[
+        "enabled"
+    ] is True
+    with db.SessionLocal() as s:
+        assert s.get(ServingSwitch, (org_id, second_node)).desired is True
+
+
+@pytest.mark.real_serving_switch
 def test_serving_is_switched_per_workspace(client, make_user, monkeypatch):
     from forge_api import credits
     from forge_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, User
@@ -354,3 +500,34 @@ def test_activity_lists_whats_in_progress_and_just_finished(client, make_user):
     assert out["items"][0]["href"].startswith("/runs/") and out["items"][1]["error"] == "CUDA out of memory"
     est = client.post(f"/v1/projects/{pa}/runs/estimate", json={"kind": "eval", "spec": {"model": "m"}}, headers=a)
     assert est.json()["estimate"]["seconds"] > 0
+
+
+@pytest.mark.real_serving_switch
+def test_serving_follows_deployments_when_their_gpu_changes(client, make_user):
+    """A model being served keeps being served when it lands on another GPU: moved by hand, its workspace's GPU
+    becoming the default, or that GPU given back."""
+    from forge_api import rentals, serving_switch
+    from forge_api.models import Deployment, DeploymentStatus, GpuRental, User
+
+    h = make_user("follow@x.com")
+    pid = _project(client, h, "p")
+    with db.SessionLocal() as s:
+        user = s.scalar(select(User).where(User.email == "follow@x.com"))
+        org = user.org_id
+        s.add(Deployment(project_id=pid, name="m", base_model="Qwen/Qwen3-0.6B", status=DeploymentStatus.ready))
+        s.commit()
+    client.post("/v1/serving/start", headers=h)  # on the shared GPU
+    with db.SessionLocal() as s:
+        assert serving_switch.is_on(s, org, "default")
+        r = GpuRental(
+            org_id=org, user_id=user.id, provider="vast", offer_id=1, gpu="RTX 3090", vram_mib=24576,
+            status="ready", target_name="gpu-follow", price_hourly_usd=0.2,
+        )
+        s.add(r)
+        s.flush()
+        rentals.set_default(s, org, "gpu-follow")  # the model now belongs on the rented GPU
+        s.commit()
+        assert serving_switch.is_on(s, org, "gpu-follow") and not serving_switch.is_on(s, org, "default")
+        rentals._end(s, r, "ended", "stopped")  # given back: back on the shared GPU, still served
+        s.commit()
+        assert serving_switch.is_on(s, org, "default") and not serving_switch.is_on(s, org, "gpu-follow")

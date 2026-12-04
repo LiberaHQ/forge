@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     vast_min_vram_gb: int = 8
     vast_max_hourly_usd: float = 2.0  # most a rented GPU may cost per hour (Vast's price)
     vast_regions: str = ""  # e.g. "US,CA,DE": only offers there; empty = anywhere
+    # The second source of rented GPUs (forge_api/runpod.py), same pricing and flow; either key alone turns renting on.
+    runpod_api_key: str = ""  # FORGE_RUNPOD_API_KEY; empty = this source is off
+    runpod_image: str = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"  # runs sshd from PUBLIC_KEY
     ssh_public_key: str = ""  # FORGE_SSH_PUBLIC_KEY: the key the worker uses; empty = read ~/.ssh/id_*.pub
     rental_prepay_hours: float = 1.0  # credit needed to rent: this many hours of the GPU's price
     rental_start_timeout_min: int = 25  # a GPU that isn't reachable by then is given back (and not charged)

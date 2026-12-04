@@ -19,8 +19,10 @@ import argparse
 import signal
 import time
 
+from sqlalchemy import select
+
 from forge_api.db import SessionLocal
-from forge_api.models import Run, ServingNode
+from forge_api.models import GpuRental, Run, ServingNode
 from forge_api.workflows import advance as advance_workflows
 
 from .checks import run_check
@@ -29,7 +31,7 @@ from .harnesses import HarnessManager
 from .online import score_conversations
 from .pool import DEFAULT, Probe, Supervisor, another_idle_machine, choose_serving_machine, serving_machine, set_busy
 from .provider import ProviderError, SSHProvider
-from .runner import Runner, claim_next, orphaned_runs, reap, reap_job_servers
+from .runner import TRAINER_DIR, Runner, claim_next, orphaned_runs, reap, reap_job_servers
 from .serving import ServingManager
 from .settings import get_worker_settings
 
@@ -150,6 +152,33 @@ def main() -> None:
         "waiting for jobs" + ("" if args.no_serving else " and the serving switch")
     )
     try:
+        if private:
+            with SessionLocal() as db:
+                rental = db.scalar(select(GpuRental).where(GpuRental.target_name == compute))
+                if rental is not None and rental.status == "starting":
+                    rental.message = "installing required GPU software"
+                    db.commit()
+        if compute:
+            if private:
+                print(f"gpu: preparing rented machine {name} before marking it ready", flush=True)
+            else:
+                print(f"gpu: preparing compute machine {name} before accepting work", flush=True)
+            said = ""
+            while True:  # a machine that just came up may not answer SSH yet: keep trying, don't crash the worker
+                try:
+                    provider.prepare(TRAINER_DIR)
+                    break
+                except ProviderError as e:
+                    if str(e) != said:
+                        print(f"gpu: setup of {name} failed, trying again: {e}", flush=True)
+                    said = str(e)
+                    time.sleep(15)
+        elif s.ssh_host:
+            try:
+                print(f"gpu: preparing configured machine {name}", flush=True)
+                provider.prepare(TRAINER_DIR)
+            except ProviderError as e:
+                print(f"gpu: setup failed; it will retry before GPU work: {e}", flush=True)
         for rid in orphaned_runs(compute):  # runs a crashed or restarted worker was watching
             print(f"run {rid}: re-attaching")
             print(f"run {rid}: {runner.resume(rid).value}")

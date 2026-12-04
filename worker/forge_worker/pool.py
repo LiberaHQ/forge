@@ -150,6 +150,7 @@ class Supervisor:
     def __init__(self):
         self.children: dict[str, subprocess.Popen] = {}
         self.started: dict[str, float] = {}
+        self.endpoints: dict[str, tuple[str, int, str]] = {}
         self.at = 0.0
 
     def tick(self) -> None:
@@ -157,23 +158,38 @@ class Supervisor:
             return
         self.at = time.monotonic()
         with SessionLocal() as db:
-            names = set(db.scalars(select(ComputeTarget.name)))
+            targets = {
+                name: (host, port, user)
+                for name, host, port, user in db.execute(
+                    select(ComputeTarget.name, ComputeTarget.ssh_host, ComputeTarget.ssh_port, ComputeTarget.ssh_user)
+                )
+            }
         for name in list(self.children):
-            if name not in names:
+            if name not in targets:
                 print(f"pool: {name} was removed, stopping its worker", flush=True)
                 self._stop(name)
-        for name in sorted(names):
+        for name, endpoint in sorted(targets.items()):
             proc = self.children.get(name)
             if proc is not None and proc.poll() is None:
-                continue
-            if proc is not None and time.monotonic() - self.started.get(name, 0) < 30:
+                if self.endpoints.get(name) == endpoint:
+                    continue
+                print(f"pool: {name} connection changed, restarting its worker", flush=True)
+                self._stop(name)
+                proc = None
+            if (
+                proc is not None
+                and self.endpoints.get(name) == endpoint
+                and time.monotonic() - self.started.get(name, 0) < 30
+            ):
                 continue  # it died right after starting: give it a moment before trying again
             print(f"pool: {'restarting' if proc else 'starting'} the worker for {name}", flush=True)
             self.children[name] = subprocess.Popen([sys.executable, "-m", "forge_worker", "--compute", name])
             self.started[name] = time.monotonic()
+            self.endpoints[name] = endpoint
 
     def _stop(self, name: str) -> None:
         proc = self.children.pop(name, None)
+        self.endpoints.pop(name, None)
         if proc is not None and proc.poll() is None:
             proc.terminate()
             try:

@@ -66,6 +66,17 @@ class SSHProvider:
             "-o",
             "ControlPersist=180",
         ]
+        if s.ssh_accept_new_host_keys:
+            self.ssh_base.extend(["-o", "StrictHostKeyChecking=accept-new"])
+        if s.ssh_identity_file:
+            self.ssh_base.extend(
+                [
+                    "-i",
+                    str(Path(s.ssh_identity_file).expanduser()),
+                    "-o",
+                    "IdentitiesOnly=yes",
+                ]
+            )
         self.workdir = f"{s.remote_dir.rstrip('/')}/trainer"
 
     def _drop_control_socket(self) -> None:
@@ -109,6 +120,27 @@ class SSHProvider:
             raise ProviderError(f"rsync failed: {p.stderr.strip()[-500:]}")
 
     def prepare(self, trainer_dir: Path) -> None:
+        # a fresh rented machine may come from an image without rsync or without Python where the worker expects
+        # it (/venv/main/bin/python): add both once (quick no-op afterwards)
+        requirements_hash = hashlib.sha256((trainer_dir / "requirements-gpu.txt").read_bytes()).hexdigest()
+        setup_files = (
+            trainer_dir / "scripts/setup_gpu.sh",
+            trainer_dir / "forge_trainer/gpu_setup.py",
+            trainer_dir / "forge_trainer/check_env.py",
+        )
+        setup_hash = hashlib.sha256(
+            b"".join(path.read_bytes() for path in setup_files)
+        ).hexdigest()
+        base_env_stamp = f"{self.s.python}:{requirements_hash}:{setup_hash}"
+        py_dir = shlex.quote(str(Path(self.s.python).parent))
+        self.sh(
+            "command -v rsync >/dev/null || (apt-get update -qq && DEBIAN_FRONTEND=noninteractive "
+            "apt-get install -y -qq rsync >/dev/null) || true; "
+            f"[ -x {shlex.quote(self.s.python)} ] || (mkdir -p {py_dir} && "
+            f'ln -sf "$(command -v python3 || command -v python)" {shlex.quote(self.s.python)}) || true',
+            timeout=600,
+            check=False,
+        )
         self._rsync(
             "--rsync-path",
             f"mkdir -p {shlex.quote(self.workdir)} && rsync",
@@ -124,20 +156,42 @@ class SSHProvider:
             f"{trainer_dir}/",
             f"{self.target}:{self.workdir}/",
         )
-        py = shlex.quote(self.s.python)
+        gpu_fingerprint = self.sh(
+            "nvidia-smi --query-gpu=uuid,name,compute_cap,driver_version --format=csv,noheader",
+            timeout=30,
+        ).strip()
+        if not gpu_fingerprint:
+            raise ProviderError("GPU setup failed: nvidia-smi did not report a visible NVIDIA GPU")
+
+        def environment_stamp() -> str:
+            torch_probe = (
+                "import torch; assert torch.cuda.is_available(); assert torch.cuda.device_count() > 0; "
+                "[(torch.mm(torch.ones((2, 2), device=f'cuda:{i}', dtype=torch.float16), "
+                "torch.ones((2, 2), device=f'cuda:{i}', dtype=torch.float16)).sum().item()) "
+                "for i in range(torch.cuda.device_count())]; "
+                "print(torch.__version__); print(torch.version.cuda)"
+            )
+            torch_fingerprint = self.sh(
+                f"{shlex.quote(self.s.python)} -c {shlex.quote(torch_probe)} "
+                "2>/dev/null || printf 'torch-unavailable\\n'",
+                check=False,
+            ).strip()
+            runtime_hash = hashlib.sha256(f"{gpu_fingerprint}\n{torch_fingerprint}".encode()).hexdigest()
+            return f"{base_env_stamp}:{runtime_hash}"
+
+        env_stamp = environment_stamp()
         ok = self.sh(
-            f"grep -qxF {py} /tmp/.forge_env_ok 2>/dev/null && echo OK || "
-            f"({self.s.python} -c 'import trl, peft, transformers, httpx, yaml, tensorboard' "
-            f"&& printf '%s\\n' {py} > /tmp/.forge_env_ok && echo OK)",
+            f"grep -qxF {shlex.quote(env_stamp)} /tmp/.forge_env_ok 2>/dev/null && echo OK",
             check=False,
         )
         if "OK" not in ok:  # fresh machine: install the trainer's libraries (a few minutes)
             print(f"gpu: installing trainer packages on {self.s.ssh_host} (setup_gpu.sh)...", flush=True)
             self.sh(
-                f"PATH={shlex.quote(str(Path(self.s.python).parent))}:$PATH bash scripts/setup_gpu.sh "
-                f"&& printf '%s\\n' {py} > /tmp/.forge_env_ok",
+                f"PATH={shlex.quote(str(Path(self.s.python).parent))}:$PATH bash scripts/setup_gpu.sh",
                 timeout=1800,
             )
+            env_stamp = environment_stamp()
+            self.sh(f"printf '%s\\n' {shlex.quote(env_stamp)} > /tmp/.forge_env_ok")
 
     def put_file(self, local: Path, remote_rel: str) -> None:
         self.sh(f"mkdir -p {shlex.quote(str(Path(remote_rel).parent))}")

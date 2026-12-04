@@ -475,7 +475,9 @@ export function Deployments({ projectId }: { projectId: string }) {
             {d.checkpoint_id ? <>Checkpoint <span className="font-mono">{d.checkpoint_id.slice(0, 8)}</span> on {d.base_model}</>
               : <>Base model <span className="font-mono">{d.base_model}</span></>} · created {ago(d.created_at)}
             {d.status === "provisioning" && " · waiting for the serving manager to load it"}
-            {d.status === "offline" && <> · the serving machine is off, so requests get 503 until you start serving (top of this page)</>}
+            {d.serving_enabled === false
+              ? <> · this model is disabled for serving; turn it on from Inference</>
+              : d.status === "offline" && <> · the serving machine is off, so requests get 503 until you start serving (top of this page)</>}
           </p>
           <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             <label className="flex items-center gap-2" title="Keep only timing and token counts, never the text of requests or answers">

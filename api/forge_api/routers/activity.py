@@ -121,11 +121,11 @@ def activity(user: User = Depends(current_user), db: Session = Depends(get_db)) 
                 ),
             )
         )
-        from ..serving_switch import is_on
+        from ..serving_switch import deployment_on
 
         for d in deps:
             p = projects[d.project_id]
-            if d.status == DeploymentStatus.provisioning and not is_on(db, p.org_id):
+            if d.status == DeploymentStatus.provisioning and not deployment_on(db, d):
                 continue  # waits for serving to start; the serving item says so
             items.append(
                 {

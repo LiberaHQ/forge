@@ -95,6 +95,19 @@ interface ServingStatus {
   gpu_busy_with: { id: string | null; kind: string } | null;
 }
 
+interface ServingGpu extends ServingStatus {
+  node_id: string; label: string; is_default: boolean;
+  models: {
+    deployment_id?: string;
+    name: string;
+    base_model: string;
+    fine_tuned: boolean;
+    roles?: ("training" | "serving")[];
+    enabled?: boolean;
+    status: string | null;
+  }[];
+}
+
 function dur(sec: number): string {
   if (sec < 60) return `${Math.max(5, Math.round(sec / 5) * 5)} seconds`;
   const m = Math.round(sec / 60);
@@ -109,19 +122,55 @@ const START_STEPS: { key: string; label: string }[] = [
   { key: "serving", label: "Serving" },
 ];
 
-/** The serving switch: the worker starts or stops the model server on the GPU pool. Says what is happening now and
- * roughly how long it will take. */
+/** Independent serving controls for each GPU, with models labeled by training and serving GPU. */
 export function ServingCard() {
-  const { data: st, error, reload } = useApi<ServingStatus>("/v1/serving", 3000);
+  const { data, error, reload } = useApi<{ nodes: ServingGpu[] }>("/v1/serving/nodes", 3000);
+  return (
+    <div className="space-y-4">
+      <ErrorNote error={error} />
+      {data === null ? <Empty>Loading serving GPUs…</Empty> : data.nodes.map((gpu) => (
+        <ServingGpuCard key={gpu.node_id} gpu={gpu} reload={reload} />
+      ))}
+    </div>
+  );
+}
+
+function ServingGpuCard({ gpu, reload }: { gpu: ServingGpu; reload: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [base, setBase] = useState("");
+  const [modelBusy, setModelBusy] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const servingModels = gpu.models.filter((model) => (model.roles ?? ["serving"]).includes("serving"));
+  const enabledModels = servingModels.filter((model) => model.enabled !== false);
+  const bases = [...new Set(enabledModels.map((model) => model.base_model))];
+  const compatible = bases.length <= 1;
+  const baseModel = bases[0] ?? gpu.base_model;
+  const canStart = enabledModels.length > 0 && compatible;
+
   async function flip(on: boolean) {
+    setErr(null);
     setBusy(true); setConfirmStop(false);
-    try { await post(on ? "/v1/serving/start" : "/v1/serving/stop", on && base ? { base_model: base } : {}); await reload(); }
+    try {
+      await post(on ? "/v1/serving/start" : "/v1/serving/stop", {
+        node_id: gpu.node_id,
+        ...(on ? { base_model: baseModel } : {}),
+      });
+      await reload();
+    }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
-  const typical = st ? dur(st.typical_start_seconds) : "";
+  async function toggleModel(deploymentId: string, enabled: boolean) {
+    setErr(null);
+    setModelBusy(deploymentId);
+    try {
+      await post(`/v1/deployments/${deploymentId}/serving`, { enabled });
+      await reload();
+    }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setModelBusy(null); }
+  }
+  const typical = dur(gpu.typical_start_seconds);
   const tone = {
     serving: "border-green-200 bg-green-50 text-green-900 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-200",
     starting: "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
@@ -129,55 +178,56 @@ export function ServingCard() {
     off: "border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300",
   };
   const dot = { serving: "bg-green-500", starting: "bg-amber-500 animate-pulse", stopping: "bg-zinc-400 animate-pulse", off: "bg-zinc-300" };
-  const stepAt = st?.state === "serving" ? 4 : Math.max(0, START_STEPS.findIndex((x) => x.key === (st?.phase ?? "requested")));
+  const stepAt = gpu.state === "serving" ? 4 : Math.max(0, START_STEPS.findIndex((x) => x.key === (gpu.phase ?? "requested")));
 
   return (
-    <Card title="Serving" actions={st && (
-      st.state === "serving" || st.state === "starting"
-        ? <Button variant="danger" disabled={busy} onClick={() => setConfirmStop(true)}>{st.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
-        : <Button disabled={busy || st.state === "stopping"} onClick={() => flip(true)}>{st.state === "stopping" ? "Stopping…" : "Start serving"}</Button>
-    )}>
-      <ErrorNote error={error} />
-      {!st ? <Empty>Loading…</Empty> : (
-        <div className="space-y-4 text-sm">
-          <div className={`rounded-xl border px-4 py-3 ${tone[st.state]}`}>
+    <Card title={<span>{gpu.label}{gpu.is_default && <span className="ml-2 rounded-full bg-ember-500/15 px-2 py-0.5 text-xs font-medium text-ember-600 dark:text-ember-400">Default</span>}</span>} actions={
+      gpu.state === "serving" || gpu.state === "starting"
+        ? <Button variant="danger" disabled={busy} onClick={() => setConfirmStop(true)}>{gpu.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
+        : <Button disabled={busy || gpu.state === "stopping" || !canStart} onClick={() => flip(true)}>
+          {gpu.state === "stopping" ? "Stopping…" : "Start serving"}
+        </Button>
+    }>
+      <div className="space-y-4 text-sm">
+        <div className={`rounded-xl border px-4 py-3 ${tone[gpu.state]}`}>
             <div className="flex items-center gap-2.5">
-              <span className={`h-2.5 w-2.5 rounded-full ${dot[st.state]}`} />
+              <span className={`h-2.5 w-2.5 rounded-full ${dot[gpu.state]}`} />
               <span className="text-[15px] font-semibold">
-                {st.state === "serving" && "Serving: your deployments are answering"}
-                {st.state === "starting" && (st.phase === "waiting_gpu" ? "Starting: waiting for a free GPU" : "Starting: loading your models")}
-                {st.state === "stopping" && "Stopping"}
-                {st.state === "off" && "Serving is off"}
+                {gpu.state === "serving" && "Serving: this GPU's models are answering"}
+                {gpu.state === "starting" && (gpu.phase === "waiting_gpu" ? "Starting: waiting for this GPU" : "Starting: loading this GPU's models")}
+                {gpu.state === "stopping" && "Stopping"}
+                {gpu.state === "off" && "Serving is off on this GPU"}
               </span>
-              {st.eta_seconds != null && (st.state === "starting" || st.state === "stopping") && (
+              {gpu.eta_seconds != null && (gpu.state === "starting" || gpu.state === "stopping") && (
                 <span className="ml-auto whitespace-nowrap rounded-full bg-white/70 px-2.5 py-0.5 text-xs font-medium dark:bg-black/20">
-                  about {dur(st.eta_seconds)} left
+                  about {dur(gpu.eta_seconds)} left
                 </span>
               )}
             </div>
             <p className="mt-1.5 leading-relaxed">
-              {st.state === "off" && <>Your workspace&apos;s deployments answer with an error until you start serving. {st.shared
-                ? <>The GPU pool is already up, so starting takes about <b>30 seconds</b>: it loads your fine-tuned adapters.</>
-                : <>Starting takes about <b>{typical}</b>: the GPU pool loads <span className="font-mono">{st.base_model}</span> and your fine-tuned adapters.</>}
+              {gpu.state === "off" && <>Only models assigned to this GPU start serving. {gpu.shared
+                ? <>The shared GPU is already up, so it may take about <b>30 seconds</b> to load your models.</>
+                : <>Starting takes about <b>{typical}</b>: this GPU loads <span className="font-mono">{baseModel}</span> and its assigned adapters.</>}
                 {" "}This only affects your workspace.
-                {st.price_per_hour_usd != null && <> It costs <b>${st.price_per_hour_usd.toFixed(2)} an hour</b> while it&apos;s on.</>}</>}
-              {st.state === "starting" && st.phase === "waiting_gpu" && <>
-                {st.gpu_busy_with ? <>{st.gpu_busy_with.id ? `A ${st.gpu_busy_with.kind} run is` : "Another job is"} using the GPU{st.busy_seconds_left != null && <>, about <b>{dur(st.busy_seconds_left)}</b> left</>}. </>
+                {gpu.price_per_hour_usd != null && <> It costs <b>${gpu.price_per_hour_usd.toFixed(2)} an hour</b> while it&apos;s on.</>}
+                {gpu.own_gpu && <> Serving is included in this GPU&apos;s rental price.</>}</>}
+              {gpu.state === "starting" && gpu.phase === "waiting_gpu" && <>
+                {gpu.gpu_busy_with ? <>{gpu.gpu_busy_with.id ? `A ${gpu.gpu_busy_with.kind} run is` : "Another job is"} using this GPU{gpu.busy_seconds_left != null && <>, about <b>{dur(gpu.busy_seconds_left)}</b> left</>}. </>
                   : <>No GPU machine is free right now. </>}
-                Serving starts by itself as soon as a GPU frees up, then takes about {typical} to load.</>}
-              {st.state === "starting" && st.phase !== "waiting_gpu" && <>
-                Usually takes about <b>{typical}</b> in all{st.seconds_since_change != null && <>; started {dur(st.seconds_since_change)} ago</>}.
+                Serving starts by itself as soon as this GPU frees up, then takes about {typical} to load.</>}
+              {gpu.state === "starting" && gpu.phase !== "waiting_gpu" && <>
+                Usually takes about <b>{typical}</b> in all{gpu.seconds_since_change != null && <>; started {dur(gpu.seconds_since_change)} ago</>}.
                 You can leave this page; it keeps going.</>}
-              {st.state === "serving" && <>Requests are answered right away{st.seconds_since_change != null && <>; on for {dur(st.seconds_since_change)}</>}.
-                {st.gpu_busy_with
-                  ? <> {st.gpu_busy_with.id ? `A ${st.gpu_busy_with.kind} run is` : "Another job is"} sharing the GPU right now; it fits next to serving, so your models keep answering.</>
+              {gpu.state === "serving" && <>Requests are answered right away{gpu.seconds_since_change != null && <>; on for {dur(gpu.seconds_since_change)}</>}.
+                {gpu.gpu_busy_with
+                  ? <> {gpu.gpu_busy_with.id ? `A ${gpu.gpu_busy_with.kind} run is` : "Another job is"} sharing this GPU right now; it fits next to serving, so your models keep answering.</>
                   : <> Jobs that fit in the GPU&apos;s free memory run next to serving; serving pauses only for one that doesn&apos;t fit, and comes back by itself.</>}</>}
-              {st.state === "stopping" && <>The model is being unloaded from the GPU. This takes up to about <b>{dur(st.stop_seconds)}</b>;
-                after that, deployments answer with an error until you start serving again.</>}
+              {gpu.state === "stopping" && <>The models are being unloaded from this GPU. This takes up to about <b>{dur(gpu.stop_seconds)}</b>;
+                after that, deployments on this GPU answer with an error until you start it again.</>}
             </p>
-            {st.state === "starting" && (
+            {gpu.state === "starting" && (
               <ol className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                {START_STEPS.filter((x) => x.key !== "waiting_gpu" || st.phase === "waiting_gpu").map((x, i, arr) => {
+                {START_STEPS.filter((x) => x.key !== "waiting_gpu" || gpu.phase === "waiting_gpu").map((x, i, arr) => {
                   const idx = START_STEPS.findIndex((y) => y.key === x.key);
                   const done = idx < stepAt, now = idx === stepAt;
                   return (
@@ -192,37 +242,75 @@ export function ServingCard() {
                 })}
               </ol>
             )}
-          </div>
-
-          {confirmStop && (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
-              <span className="flex-1">
-                {st.state === "starting" ? "Cancel the start? Nothing is served yet." :
-                  <>Stop serving for your workspace? Your deployments stop answering right away. Starting again takes about {typical}.</>}
-              </span>
-              <Button variant="danger" disabled={busy} onClick={() => flip(false)}>{st.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
-              <Button variant="ghost" onClick={() => setConfirmStop(false)}>Keep it on</Button>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-zinc-500">
-            <span>Base model <span className="font-mono text-zinc-700 dark:text-zinc-300">{st.base_model}</span></span>
-            {st.own_gpu ? <Link href="/gpus" className="text-ember-500 hover:underline">on your own rented GPU</Link>
-              : st.desired && st.machine && <span>on GPU <b className="font-medium text-zinc-700 dark:text-zinc-300">{st.machine}</b> of the pool</span>}
-            {st.gpu_busy_with && st.state !== "starting" && (st.gpu_busy_with.id
-              ? <Link href={`/runs/${st.gpu_busy_with.id}`} className="text-ember-500 hover:underline">GPU busy: {st.gpu_busy_with.kind} run {st.gpu_busy_with.id.slice(0, 8)}</Link>
-              // a run in a project you can't see: the server leaves its id out
-              : <span>GPU busy with {st.gpu_busy_with.kind}</span>)}
-            {st.message && <details className="text-xs"><summary className="cursor-pointer">details</summary><span className="font-mono">{st.message}</span></details>}
-          </div>
-          {st.state === "off" && (
-            <label className="block max-w-sm space-y-1">
-              <span className="text-xs text-zinc-500">Base model to serve (leave empty for {st.base_model})</span>
-              <input className={inputCls} value={base} onChange={(e) => setBase(e.target.value)} placeholder={st.base_model} />
-            </label>
-          )}
         </div>
-      )}
+
+        {confirmStop && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+            <span className="flex-1">
+              {gpu.state === "starting" ? "Cancel serving on this GPU? Nothing is being served yet." :
+                <>Stop serving on this GPU? Its deployments stop answering right away. Starting again takes about {typical}.</>}
+            </span>
+            <Button variant="danger" disabled={busy} onClick={() => flip(false)}>{gpu.state === "starting" ? "Cancel start" : "Stop serving"}</Button>
+            <Button variant="ghost" onClick={() => setConfirmStop(false)}>Keep it on</Button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-zinc-500">
+          <span>Base model <span className="font-mono text-zinc-700 dark:text-zinc-300">{bases.join(", ") || gpu.base_model}</span></span>
+          {gpu.node_id !== "default" && (
+            <Link href="/gpus" className="text-ember-500 hover:underline">Your rented GPU · {gpu.node_id.slice(0, 8)}</Link>
+          )}
+          {gpu.gpu_busy_with && gpu.state !== "starting" && (gpu.gpu_busy_with.id
+            ? <Link href={`/runs/${gpu.gpu_busy_with.id}`} className="text-ember-500 hover:underline">GPU busy: {gpu.gpu_busy_with.kind} run {gpu.gpu_busy_with.id.slice(0, 8)}</Link>
+            : <span>GPU busy with {gpu.gpu_busy_with.kind}</span>)}
+          {gpu.message && <details className="text-xs"><summary className="cursor-pointer">details</summary><span className="font-mono">{gpu.message}</span></details>}
+        </div>
+
+        <div className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+          <div className="mb-2 text-xs font-semibold uppercase text-zinc-500">Models on this GPU ({gpu.models.length})</div>
+          {gpu.models.length === 0 ? <p className="text-sm text-zinc-500">No deployments are assigned to this GPU yet.</p> : (
+            <ul className="space-y-1.5">
+              {gpu.models.map((model) => (
+                <li key={model.name} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="font-mono">{model.name}</span>
+                  <span className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+                    <span>{model.base_model} · {model.fine_tuned ? "fine-tuned" : "base"}</span>
+                    {(model.roles ?? ["serving"]).map((role) => (
+                      <span key={role} className="rounded-full bg-zinc-100 px-2 py-0.5 dark:bg-zinc-800">
+                        {role === "training" ? "Trained here" : "Served here"}
+                      </span>
+                    ))}
+                    {model.status && <span>{model.status}</span>}
+                    {(model.roles ?? ["serving"]).includes("serving") && model.deployment_id && (
+                      <label className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
+                        <input
+                          type="checkbox"
+                          aria-label={`Enable serving for ${model.name}`}
+                          checked={model.enabled !== false}
+                          disabled={modelBusy === model.deployment_id || gpu.state === "stopping"}
+                          onChange={(event) => void toggleModel(model.deployment_id!, event.target.checked)}
+                        />
+                        {model.enabled === false ? "Off" : "On"}
+                      </label>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!compatible && <p className="mt-2 text-xs text-red-600">These deployments use different base models. Assign one base model per GPU before starting serving.</p>}
+          {err && <div className="mt-2"><ErrorNote error={err} /></div>}
+        </div>
+        {!canStart && gpu.state === "off" && (
+          <p className="text-xs text-zinc-500">
+            {servingModels.length === 0
+              ? "Deploy a model and assign it to this GPU to enable serving."
+              : enabledModels.length === 0
+                ? "Turn on at least one model to start serving this GPU."
+                : "Move deployments to use one base model on this GPU."}
+          </p>
+        )}
+      </div>
     </Card>
   );
 }

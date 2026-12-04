@@ -1,4 +1,4 @@
-"""Rent a GPU of your own (from Vast.ai, never named to people), see it, give it back.
+"""Rent a GPU of your own (from Vast.ai or RunPod, never named to people), see it, give it back.
 While it's yours, your workspace's runs and serving use it
 and nobody else's do. See forge_api/rentals.py."""
 
@@ -33,7 +33,7 @@ def list_offers(
     user: User = Depends(current_user),
 ) -> dict:
     s = get_settings()
-    if not vast.enabled():
+    if not rentals.enabled():
         return {"enabled": False, "offers": [], "why": "no GPUs are free right now"}
     _member(user)
     try:
@@ -55,7 +55,7 @@ def list_offers(
 
 
 class RentIn(BaseModel):
-    offer_id: int
+    offer_id: int | str
     # what the list showed: when that exact machine is gone, the same GPU from another one is rented instead
     gpu: str | None = None
     vram_gb: float | None = None
@@ -80,7 +80,7 @@ def list_rentals(user: User = Depends(current_user), db: Session = Depends(get_d
     mine = [r for r in rows if r.status in rentals.ACTIVE]
     mine.sort(key=lambda r: r.created_at)
     return {
-        "enabled": vast.enabled(),
+        "enabled": rentals.enabled(),
         "active": [rentals.out(db, r) for r in mine],
         "default": next((r.target_name for r in mine if r.is_default), None),  # None: the shared GPU
         "past": [rentals.out(db, r) for r in rows if r.status not in rentals.ACTIVE],

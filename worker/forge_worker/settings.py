@@ -17,6 +17,8 @@ class WorkerSettings(BaseSettings):
     ssh_host: str = ""
     ssh_port: int = 22
     ssh_user: str = "root"
+    ssh_identity_file: str = ""
+    ssh_accept_new_host_keys: bool = False
     remote_dir: str = "/workspace/forge"
     python: str = "/venv/main/bin/python"
 
@@ -36,17 +38,20 @@ def settings_for_compute(name: str) -> WorkerSettings:
     from sqlalchemy import select
 
     from forge_api.db import SessionLocal
-    from forge_api.models import ComputeTarget
+    from forge_api.models import ComputeTarget, GpuRental
 
     with SessionLocal() as db:
         c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == name))
         if c is None:
             raise SystemExit(f"no compute target '{name}' (add it with ancore compute add)")
+        is_rental = db.scalar(select(GpuRental.id).where(GpuRental.target_name == name)) is not None
         base = get_worker_settings()
         return WorkerSettings(
             ssh_host=c.ssh_host,
             ssh_port=c.ssh_port,
             ssh_user=c.ssh_user,
+            ssh_identity_file=base.ssh_identity_file,
+            ssh_accept_new_host_keys=is_rental,
             remote_dir=c.remote_dir,
             python=c.python,
             hourly_usd=c.hourly_usd,

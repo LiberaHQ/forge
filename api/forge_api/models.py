@@ -278,6 +278,7 @@ class Deployment(Base):
     # which GPU serves it: None = the workspace's default GPU, "shared" = the shared GPU, else a rented GPU's
     # compute target name (back to the default if that GPU is given back)
     gpu: Mapped[str | None] = mapped_column(String(100))
+    serving_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -344,11 +345,11 @@ class ServingNode(Base):
 
 
 class ServingSwitch(Base):
-    """One workspace's serving switch. The model server runs while any workspace has it on; only switched-on
-    workspaces' deployments are loaded and answered, and each pays for its own serving time."""
+    """One workspace's serving switch for one GPU node."""
 
     __tablename__ = "serving_switches"
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"), primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(100), primary_key=True, default="default", server_default="default")
     desired: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # Start or Stop last pressed
     started_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who pays
@@ -539,9 +540,10 @@ class MachineStatus(Base):
 
 
 class GpuRental(Base):
-    """A GPU rented on Vast.ai for one workspace. Once it answers it becomes that workspace's private machine
-    (compute target `target_name`): its runs and its serving go there, nobody else's. Billed per minute while it's
-    theirs, from the credit of whoever rented it; given back when they stop it or their credit runs out."""
+    """A GPU rented (on Vast.ai or RunPod, see `provider`) for one workspace. Once it answers it becomes that
+    workspace's private machine (compute target `target_name`): its runs and its serving go there, nobody else's.
+    Billed per minute while it's theirs, from the credit of whoever rented it; given back when they stop it or their
+    credit runs out."""
 
     __tablename__ = "gpu_rentals"
     id: Mapped[uuid.UUID] = _uuid()
@@ -550,6 +552,7 @@ class GpuRental(Base):
     provider: Mapped[str] = mapped_column(String(20), default="vast")
     offer_id: Mapped[int] = mapped_column(BigInteger)
     instance_id: Mapped[int | None] = mapped_column(BigInteger)  # Vast's contract id
+    external_id: Mapped[str | None] = mapped_column(String(64))  # the machine's id at a source with text ids (RunPod)
     gpu: Mapped[str] = mapped_column(String(100), default="")
     vram_mib: Mapped[int] = mapped_column(Integer, default=0)
     location: Mapped[str] = mapped_column(String(100), default="")

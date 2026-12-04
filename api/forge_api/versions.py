@@ -23,7 +23,7 @@ def swap_checkpoint(db: Session, d: Deployment, ck: Checkpoint, note: str = "") 
     if base != d.base_model:
         raise ValueError(f"checkpoint is on {base}, this deployment serves {d.base_model}")
     ensure_first_version(db, d)
-    if d.status == DeploymentStatus.ready:
+    if d.serving_enabled and d.status == DeploymentStatus.ready:
         d.live_version = d.live_version or d.version
     else:
         d.status = DeploymentStatus.provisioning

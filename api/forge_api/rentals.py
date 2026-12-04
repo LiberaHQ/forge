@@ -13,6 +13,9 @@
 
 A GPU that isn't reachable within FORGE_RENTAL_START_TIMEOUT_MIN is given back and not charged.
 
+GPUs come from two sources, Vast (vast.py: single machines) and RunPod (runpod.py: GPU kinds placed on demand). Both
+answer in the same shapes, so one list mixes them (cheapest of each GPU kind wins) and the flow above is the same.
+
 Everything people see (messages, errors, notifications) speaks of Ancore GPUs and never names the provider."""
 
 from __future__ import annotations
@@ -26,13 +29,26 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import notify, vast
+from . import notify, runpod, vast
 from .credits import balance, charges, meter
-from .models import ComputeTarget, GpuRental, MachineStatus, Run, RunStatus, ServingNode, User
+from .models import ComputeTarget, GpuRental, MachineStatus, Run, RunStatus, ServingNode, ServingSwitch, User
 from .settings import get_settings
 
 ACTIVE = ("starting", "ready", "stopping")
 STALE = timedelta(seconds=150)
+
+
+def enabled() -> bool:
+    """Renting is on once either source has a key."""
+    return vast.enabled() or runpod.enabled()
+
+
+def _source(provider: str):
+    return runpod.client() if provider == "runpod" else vast.client()
+
+
+def _provider_of(offer_id: object) -> str:
+    return "runpod" if runpod.is_offer(offer_id) else "vast"
 
 
 class RentalError(Exception):
@@ -64,12 +80,12 @@ def all_active(db: Session, org_id: uuid.UUID) -> list[GpuRental]:
 
 def set_default(db: Session, org_id: uuid.UUID, target: str | None) -> None:
     """Make this rented GPU the workspace's default (None: the shared GPU). No commit."""
+    from .serving_switch import carry, placements
+
+    before = placements(db, org_id)
     for r in all_active(db, org_id):
         r.is_default = r.target_name == target and r.status != "stopping"
-    db.flush()
-    from .serving_switch import sync
-
-    sync(db)
+    carry(db, org_id, before)  # what was being served keeps being served where it now goes
 
 
 def private_targets(db: Session) -> dict[str, uuid.UUID]:
@@ -85,18 +101,17 @@ def offers(
     gpu: str | None = None,
     min_vram_gb: float | None = None,
     max_price: float | None = None,
-    offer_id: int | None = None,
 ) -> list[dict]:
-    """Offers people can rent, at Ancore's price. Filters: GPU name, least VRAM, most per hour (Ancore's price)."""
-    s = get_settings()
-    markup = s.credit_markup if s.credits_enabled else 1.0
-    cap = s.vast_max_hourly_usd
-    if max_price is not None:
-        cap = min(cap, max_price / markup)
-    vram = max(float(s.vast_min_vram_gb), float(min_vram_gb or 0))
-    regions = [r.strip() for r in s.vast_regions.split(",") if r.strip()] or None
-    raw = vast.client().offers(vram, cap, gpu=gpu or None, regions=regions, limit=60, offer_id=offer_id)
-    return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
+    """Offers people can rent, at Ancore's price, cheapest first. Filters: GPU name, least VRAM, most per hour
+    (Ancore's price). Filtered from the shared list, so filtering costs no searches at the sources."""
+    items = [
+        o
+        for o in offers_raw_all()
+        if (not gpu or o["gpu"] == gpu)
+        and (min_vram_gb is None or o["vram_gb"] >= min_vram_gb)
+        and (max_price is None or o["price_hourly_usd"] <= max_price)
+    ]
+    return sorted(items, key=lambda o: o["price_hourly_usd"])
 
 
 def catalog() -> list[dict]:
@@ -115,38 +130,59 @@ def catalog() -> list[dict]:
 
 
 # Vast limits how many offer rows a day an account may search, so everyone shares one search every few minutes
-# (renting tries the next machine of the same kind when one was taken meanwhile). When Vast refuses, the last list
-# found is shown.
+# (renting tries the next machine of the same kind when one was taken meanwhile). When a source refuses, the last
+# list found there is shown.
 # (the quota is 20,000 rows a day: 150 rows every 15 minutes is 14,400 at most)
 OFFERS_TTL = 900.0
 OFFERS_ROWS = 150
 _offers_cache: tuple[float, list[dict]] | None = None
+_last_good: dict[str, list[dict]] = {}  # per source: the last list it gave
+
+
+def _fetch(provider: str) -> list[dict]:
+    s = get_settings()
+    markup = s.credit_markup if s.credits_enabled else 1.0
+    if provider == "runpod":
+        raw = runpod.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd)
+        return [runpod.offer_out(o, markup) for o in raw]
+    regions = [r.strip() for r in s.vast_regions.split(",") if r.strip()] or None
+    raw = vast.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd, regions=regions, limit=OFFERS_ROWS)
+    return [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
 
 
 def offers_raw_all(fresh: bool = False) -> list[dict]:
+    """Every offer from every source, at Ancore's price. Raises VastError only when no source answers and none has
+    answered before."""
     global _offers_cache
     now = time.monotonic()
     if not fresh and _offers_cache is not None and now - _offers_cache[0] < OFFERS_TTL:
         return _offers_cache[1]
-    s = get_settings()
-    markup = s.credit_markup if s.credits_enabled else 1.0
-    regions = [r.strip() for r in s.vast_regions.split(",") if r.strip()] or None
-    try:
-        raw = vast.client().offers(float(s.vast_min_vram_gb), s.vast_max_hourly_usd, regions=regions, limit=OFFERS_ROWS)
-    except vast.VastError:
-        if _offers_cache is not None:  # e.g. the daily search quota: keep showing the last list
-            _offers_cache = (now - OFFERS_TTL + 300, _offers_cache[1])  # try again in 5 minutes
-            return _offers_cache[1]
-        raise
-    items = [vast.offer_out(o, markup) for o in raw if o.get("id") is not None]
-    _offers_cache = (now, items)
+    items: list[dict] = []
+    failed: list[vast.VastError] = []
+    answered = False
+    for provider, on in (("vast", vast.enabled()), ("runpod", runpod.enabled())):
+        if not on:
+            continue
+        try:
+            got = _fetch(provider)
+            _last_good[provider] = got
+            answered = True
+        except vast.VastError as e:  # e.g. the daily search quota: keep showing the last list from there
+            print(f"listing GPUs ({provider}): {e}", flush=True)
+            failed.append(e)
+            got = _last_good.get(provider, [])
+        items += got
+    if failed and not answered and not items:
+        raise failed[0]
+    # when a source refused, look again in 5 minutes rather than 15
+    _offers_cache = (now - OFFERS_TTL + 300 if failed else now, items)
     return items
 
 
 def rent(
     db: Session,
     user: User,
-    offer_id: int,
+    offer_id: int | str,
     gpu: str | None = None,
     vram_gb: float | None = None,
     price: float | None = None,
@@ -157,12 +193,12 @@ def rent(
     taken while renting), the same GPU from another machine is rented instead, as long as it costs no more than 10%
     above the price they saw."""
     s = get_settings()
-    if not vast.enabled():
+    if not enabled():
         raise RentalError(503, "no GPUs are free right now; try again in a little while")
     if len(all_active(db, user.org_id)) >= MAX_PER_WORKSPACE:
         raise RentalError(409, f"a workspace can have up to {MAX_PER_WORKSPACE} GPUs; give one back first")
     free = offers_raw_all()
-    exact = next((o for o in free if o["id"] == int(offer_id)), None)
+    exact = next((o for o in free if str(o["id"]) == str(offer_id)), None)
     if exact is not None:
         gpu, vram_gb, price = exact["gpu"], exact["vram_gb"], price or exact["price_hourly_usd"]
     candidates = [exact] if exact is not None else []
@@ -194,7 +230,10 @@ def rent(
     found, iid = None, None
     for o in candidates[:3]:  # a machine can be taken between listing and renting: try the next one like it
         try:
-            iid = vast.client().rent(int(o["id"]), f"ancore {target}")
+            if _provider_of(o["id"]) == "runpod":
+                iid = runpod.client().rent(str(o["id"]), f"ancore {target}")
+            else:
+                iid = vast.client().rent(int(o["id"]), f"ancore {target}")
             found = o
             break
         except vast.VastError as e:
@@ -203,11 +242,14 @@ def rent(
         raise RentalError(502, f"every {gpu} was just taken; pick another from the list")
     offer_id, price = found["id"], found["price_hourly_usd"]
     markup = s.credit_markup if s.credits_enabled else 1.0
+    provider = _provider_of(offer_id)
     row = GpuRental(
         org_id=user.org_id,
         user_id=user.id,
-        offer_id=int(offer_id),
-        instance_id=iid,
+        provider=provider,
+        offer_id=int(offer_id) if provider == "vast" else 0,
+        instance_id=iid if provider == "vast" else None,
+        external_id=iid if provider == "runpod" else None,
         gpu=found["gpu"],
         vram_mib=found["vram_mib"],
         location=found["location"],
@@ -233,11 +275,14 @@ def stop(db: Session, r: GpuRental, why: str = "stopped") -> None:
 
 
 def _end(db: Session, r: GpuRental, status: str, message: str) -> None:
-    """Give the machine back to Vast (if it still has it) and take it out of the pool."""
-    if r.instance_id:
-        vast.client().destroy(r.instance_id)  # raises VastError: tried again next pass
+    """Give the machine back to its source (if it still has it) and take it out of the pool."""
+    if _ref(r):
+        _source(r.provider).destroy(_ref(r))  # raises VastError (either source): tried again next pass
     if r.status == "ready" or r.billed_at is not None:
         _bill_one(db, r, datetime.now(UTC))
+    from .serving_switch import carry, placements
+
+    before = placements(db, r.org_id)
     r.status, r.message, r.ended_at = status, message, datetime.now(UTC)
     if r.is_default:  # the next of the workspace's GPUs becomes the default, else the shared GPU
         r.is_default = False
@@ -261,16 +306,20 @@ def _end(db: Session, r: GpuRental, status: str, message: str) -> None:
         if (run.spec or {}).get("compute") == r.target_name:
             spec = {k: v for k, v in run.spec.items() if k not in ("compute", "auto_compute")}
             run.spec = spec
+    # its deployments go to the workspace's default (or the shared GPU) and keep being served there
+    carry(db, r.org_id, before)
+    for sw in db.scalars(select(ServingSwitch).where(ServingSwitch.node_id == r.target_name)):
+        db.delete(sw)  # (after carrying: it says which deployments were being served)
     db.flush()
-    from .serving_switch import sync
 
-    sync(db)
+
+def _ref(r: GpuRental):
+    """The machine's id at its source."""
+    return r.external_id if r.provider == "runpod" else r.instance_id
 
 
 def tick(db: Session) -> list[str]:
     """Move every rental along. Returns what happened, for the worker's log. Commits."""
-    if not vast.enabled():
-        return []
     s = get_settings()
     now = datetime.now(UTC)
     said: list[str] = []
@@ -281,7 +330,9 @@ def tick(db: Session) -> list[str]:
                 said.append(f"{r.target_name}: given back")
                 db.commit()
                 continue
-            inst = vast.client().instance(r.instance_id) if r.instance_id else None
+            if r.status != "stopping" and not (vast.enabled() if r.provider == "vast" else runpod.enabled()):
+                continue  # that source's key was taken away: leave the rental as it is
+            inst = _source(r.provider).instance(_ref(r)) if _ref(r) else None
             if inst is None:
                 gone = "the GPU stopped answering and was released"
                 _end(db, r, "failed" if r.status == "starting" else "ended", gone)
@@ -326,7 +377,11 @@ def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min:
         return []
     addr = vast.ssh_address(inst)
     if addr is None:
-        r.message = "running, waiting for its SSH address"
+        r.message = (
+            "waiting for direct SSH for setup"
+            if inst.get("ssh_proxy_available")
+            else "running, waiting for its SSH address"
+        )
         return []
     host, port = addr
     c = db.scalar(select(ComputeTarget).where(ComputeTarget.name == r.target_name))
@@ -352,12 +407,12 @@ def _starting(db: Session, r: GpuRental, inst: dict, now: datetime, timeout_min:
     if ms is not None and ms.healthy and ms.checked_at is not None:
         checked = ms.checked_at if ms.checked_at.tzinfo else ms.checked_at.replace(tzinfo=UTC)
         if now - checked < STALE:
+            from .serving_switch import carry, placements
+
+            before = placements(db, r.org_id)
             r.status, r.ready_at, r.billed_at = "ready", now, now
             r.message = "ready: your runs and serving use this GPU"
-            db.flush()
-            from .serving_switch import sync
-
-            sync(db)
+            carry(db, r.org_id, before)  # served deployments that now belong on it keep being served
             _tell(
                 db,
                 r,

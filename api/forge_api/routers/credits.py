@@ -13,7 +13,7 @@ import json
 import re
 import time
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -30,17 +30,24 @@ from ..settings import get_settings
 router = APIRouter(prefix="/v1", tags=["credits"])
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
 TX = re.compile(r"^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{60,100})$")  # EVM hash or Solana signature
+NODE_STALE_SECONDS = 60
 
 
-def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = False, gpus_live=()) -> dict:
+def _entry(
+    e: CreditEntry,
+    run_status: dict | None = None,
+    serving_live: bool = False,
+    gpus_live=(),
+    inference_live: bool = False,
+) -> dict:
     """status: the run's state for run charges; live: the amount is still growing (a run in progress, the serving
-    machine up today, today's requests)."""
+    machine up today, or a deployment that can still accept requests today)."""
     today = date.today().isoformat()
     ref = e.ref or ""
     live = (
         ref.startswith("training:")
         or (ref.startswith("serving:") and ref.endswith(today) and serving_live)
-        or (ref.startswith("inference:") and ref.endswith(today))
+        or (ref.startswith("inference:") and ref.endswith(today) and inference_live)
         or ref in gpus_live
     )
     return {
@@ -57,7 +64,8 @@ def _entry(e: CreditEntry, run_status: dict | None = None, serving_live: bool = 
 
 
 def _entries(db: Session, rows: list[CreditEntry]) -> list[dict]:
-    from ..models import Run, ServingNode
+    from ..models import Deployment, DeploymentStatus, Project, Run, ServingNode
+    from ..serving_switch import deployment_on, node_id_for_deployment
 
     ids = {e.run_id for e in rows if e.run_id}
     statuses = {r.id: r.status.value for r in db.scalars(select(Run).where(Run.id.in_(ids)))} if ids else {}
@@ -66,7 +74,51 @@ def _entries(db: Session, rows: list[CreditEntry]) -> list[dict]:
     from ..models import GpuRental
 
     gpus = {f"gpu:{i}" for i in db.scalars(select(GpuRental.id).where(GpuRental.status.in_(("ready", "stopping"))))}
-    return [_entry(e, statuses, serving, gpus) for e in rows]
+    today = date.today().isoformat()
+    inference_refs = {
+        e.ref
+        for e in rows
+        if e.kind == "inference" and e.ref and e.ref.startswith("inference:") and e.ref.endswith(today)
+    }
+    deployment_ids = set()
+    for ref in inference_refs:
+        parts = ref.split(":")
+        if len(parts) != 3:
+            continue
+        try:
+            deployment_ids.add(uuid.UUID(parts[1]))
+        except ValueError:
+            continue
+
+    inference_live: set[str] = set()
+    if deployment_ids:
+        now = datetime.now(UTC)
+        deployments = db.execute(
+            select(Deployment, Project)
+            .join(Project, Project.id == Deployment.project_id)
+            .where(Deployment.id.in_(deployment_ids))
+        )
+        for deployment, project in deployments:
+            if (
+                deployment.status != DeploymentStatus.ready
+                or not deployment_on(db, deployment)
+            ):
+                continue
+            node_id = node_id_for_deployment(db, deployment, project.org_id)
+            model_node = db.get(ServingNode, node_id)
+            if (
+                model_node is None
+                or not model_node.healthy
+                or not model_node.url
+                or model_node.heartbeat_at is None
+            ):
+                continue
+            heartbeat = model_node.heartbeat_at
+            heartbeat = heartbeat.replace(tzinfo=UTC) if heartbeat.tzinfo is None else heartbeat.astimezone(UTC)
+            if (now - heartbeat).total_seconds() <= NODE_STALE_SECONDS:
+                inference_live.add(f"inference:{deployment.id}:{today}")
+
+    return [_entry(e, statuses, serving, gpus, e.ref in inference_live) for e in rows]
 
 
 def _dep(d: Deposit) -> dict:

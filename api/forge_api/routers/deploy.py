@@ -168,16 +168,19 @@ class DeploymentOut(BaseModel):
     tags: list | None = None
     gpu: str | None = None  # the GPU it asked for (None = the workspace's default)
     served_on: str | None = None  # where it's served right now: "shared" or a rented GPU's id
+    serving_enabled: bool = True
     created_at: datetime
 
 
 def _out(db: Session, d: Deployment) -> DeploymentOut:
     p = db.get(Project, d.project_id)
     status = d.status
-    if status == DeploymentStatus.ready and (_dep_node(db, d) is None or not serving_switch.is_on(db, p.org_id)):
+    on = serving_switch.node_id_for_deployment(db, d, p.org_id)
+    if not d.serving_enabled and status != DeploymentStatus.failed:
+        status = DeploymentStatus.offline
+    elif status == DeploymentStatus.ready and (_dep_node(db, d) is None or not serving_switch.is_on(db, p.org_id, on)):
         # "ready" in the database means loaded the last time a server ran; nothing answers without one
         status = DeploymentStatus.offline
-    on = serving_switch.node_id_for_deployment(db, d, p.org_id)
     return DeploymentOut(
         id=d.id,
         gpu=d.gpu,
@@ -195,6 +198,7 @@ def _out(db: Session, d: Deployment) -> DeploymentOut:
         version=d.version or 1,
         live_version=d.live_version,
         tags=d.tags,
+        serving_enabled=d.serving_enabled,
         created_at=d.created_at,
     )
 
@@ -267,11 +271,13 @@ def move_deployment(
 ):
     """Serve this deployment on another GPU: it loads there and stops answering from the old one."""
     d = deployment_for(db, user, deployment_id)
-    d.gpu = check_gpu(db, db.get(Project, d.project_id).org_id, body.gpu)
-    if d.status in (DeploymentStatus.ready, DeploymentStatus.failed):
+    org_id = db.get(Project, d.project_id).org_id
+    before = serving_switch.placements(db, org_id)
+    d.gpu = check_gpu(db, org_id, body.gpu)
+    if d.serving_enabled and d.status in (DeploymentStatus.ready, DeploymentStatus.failed):
         d.status, d.error = DeploymentStatus.provisioning, None  # it loads on the new GPU
-    db.flush()
-    serving_switch.sync(db)
+    # served on the old GPU: keeps being served on the new one; the old one stops if nothing else is on it
+    serving_switch.carry(db, org_id, before)
     db.commit()
     return _out(db, d)
 
@@ -291,9 +297,75 @@ def get_deployment(deployment_id: uuid.UUID, user: User = Depends(current_user),
 @router.delete("/deployments/{deployment_id}", status_code=204)
 def delete_deployment(deployment_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The serving manager unloads its adapter on its next pass."""
-    db.delete(deployment_for(db, user, deployment_id))
+    deployment = deployment_for(db, user, deployment_id)
+    project = db.get(Project, deployment.project_id)
+    node_id = serving_switch.node_id_for_deployment(db, deployment, project.org_id)
+    db.delete(deployment)
+    db.flush()
+    serving_switch.stop_if_idle(db, project.org_id, node_id, user.id)
     db.commit()
     return Response(status_code=204)
+
+
+class DeploymentServingIn(BaseModel):
+    enabled: bool
+
+
+@router.post("/deployments/{deployment_id}/serving")
+def set_deployment_serving(
+    deployment_id: uuid.UUID,
+    body: DeploymentServingIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Enable a model on its assigned GPU, or unload only this model."""
+    deployment = deployment_for(db, user, deployment_id)
+    project = db.get(Project, deployment.project_id)
+    node_id = serving_switch.node_id_for_deployment(db, deployment, project.org_id)
+
+    if body.enabled:
+        if not serving_switch.is_on(db, project.org_id, node_id):
+            ok, why = credits.can_use(db, user)
+            if not ok:
+                raise HTTPException(402, why)
+        other_orgs = serving_switch.orgs_on(db, node_id) - {project.org_id}
+        other_models = db.scalars(
+            select(Deployment)
+            .join(Project, Project.id == Deployment.project_id)
+            .where(
+                Project.org_id == project.org_id,
+                Deployment.serving_enabled.is_(True),
+                Deployment.status != DeploymentStatus.failed,
+                Deployment.id != deployment.id,
+            )
+        )
+        models_on_node = [
+            model
+            for model in other_models
+            if serving_switch.node_id_for_deployment(db, model, project.org_id) == node_id
+        ]
+        if any(model.base_model != deployment.base_model for model in models_on_node):
+            raise HTTPException(409, "disable or move models with a different base model before enabling this one")
+        node = serving_switch.node(db, node_id)
+        if other_orgs and node.base_model != deployment.base_model:
+            raise HTTPException(
+                409,
+                f"the shared GPU is serving {node.base_model} for other workspaces right now; "
+                "this model needs a different base model",
+            )
+        if not other_orgs and not models_on_node:
+            node.base_model = deployment.base_model
+        if deployment.status == DeploymentStatus.failed:
+            deployment.status, deployment.error = DeploymentStatus.provisioning, None
+        deployment.serving_enabled = True
+        serving_switch.set_on(db, project.org_id, node_id, user.id, True)
+    else:
+        deployment.serving_enabled = False
+        db.flush()
+        serving_switch.stop_if_idle(db, project.org_id, node_id, user.id)
+
+    db.commit()
+    return {"deployment_id": str(deployment.id), "enabled": deployment.serving_enabled, "node_id": node_id}
 
 
 @router.get("/deployments/{deployment_id}/usage")
@@ -388,7 +460,11 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
     rows = db.execute(
         select(Deployment, Project)
         .join(Project, Project.id == Deployment.project_id)
-        .where(visible_projects(user), Deployment.status == DeploymentStatus.ready)
+        .where(
+            visible_projects(user),
+            Deployment.status == DeploymentStatus.ready,
+            Deployment.serving_enabled.is_(True),
+        )
     ).all()
     routers = db.execute(
         select(Router, Project).join(Project, Project.id == Router.project_id).where(visible_projects(user))
@@ -421,15 +497,16 @@ def gateway_models(user: User = Depends(current_user), db: Session = Depends(get
 def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     """Everything you could chat with (the console's Chat page): your deployments with whether they answer right now,
     and your routers. status: ready, offline (no serving machine is up), provisioning or failed."""
-    on = serving_switch.orgs_on(db)
     ups: dict = {}
 
     def answers(org_id) -> bool:  # this workspace's serving is on and its model server answers
         if org_id not in ups:
-            ups[org_id] = org_id in on and _node(db, org_id) is not None
+            ups[org_id] = any(
+                serving_switch.is_on(db, org_id, node_id) and _node_by_id(db, node_id) is not None
+                for node_id in serving_switch.nodes_for_org(db, org_id)
+            )
         return ups[org_id]
 
-    live = answers(user.org_id)
     rows = db.execute(
         select(Deployment, Project)
         .join(Project, Project.id == Deployment.project_id)
@@ -439,7 +516,12 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
     out = []
     for d, p in rows:
         status = d.status.value
-        if d.status == DeploymentStatus.ready and not (p.org_id in on and _dep_node(db, d) is not None):
+        node_id = serving_switch.node_id_for_deployment(db, d, p.org_id)
+        if not d.serving_enabled and d.status != DeploymentStatus.failed:
+            status = "offline"
+        elif d.status == DeploymentStatus.ready and not (
+            serving_switch.is_on(db, p.org_id, node_id) and _dep_node(db, d) is not None
+        ):
             status = "offline"
         out.append(
             {
@@ -468,7 +550,7 @@ def chat_models(user: User = Depends(current_user), db: Session = Depends(get_db
                 "defaults": {},
             }
         )
-    return {"serving": live, "models": out}
+    return {"serving": answers(user.org_id), "models": out}
 
 
 async def _decide(node_url: str, body: dict) -> dict:
@@ -592,7 +674,7 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
                 if wait:
                     return oai_error(429, f"rate limit of {rt.rate_limit_rpm} requests/minute reached", wait)
             deps = {d.name: d for d in db.scalars(select(Deployment).where(Deployment.project_id == project.id))}
-            ready = {n for n, d in deps.items() if d.status == DeploymentStatus.ready}
+            ready = {n for n, d in deps.items() if d.status == DeploymentStatus.ready and d.serving_enabled}
             routed_to = None
             if rt.policy == "decision" and rt.decision_model in ready:
                 label = await _decide_label(db, deps[rt.decision_model], body.get("messages") or [])
@@ -611,6 +693,8 @@ async def chat_core(body: dict[str, Any], hdrs: Any, user: User, db: Session) ->
     if not ok:
         return oai_error(402, why)
     payer = user.id
+    if not row.serving_enabled:
+        return oai_error(503, "this deployment is disabled for serving", 60)
     if not serving_switch.deployment_on(db, row):
         return oai_error(503, "serving is off for this workspace: start it on the Inference page", 60)
     if row.status != DeploymentStatus.ready:

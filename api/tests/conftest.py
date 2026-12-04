@@ -112,6 +112,6 @@ def _serving_on_for_every_workspace(request, monkeypatch):
     from forge_api import serving_switch
     from forge_api.models import Org
 
-    monkeypatch.setattr(serving_switch, "is_on", lambda db, org_id: True)
+    monkeypatch.setattr(serving_switch, "is_on", lambda db, org_id, node_id=None: True)
     monkeypatch.setattr(serving_switch, "deployment_on", lambda db, d: True)
     monkeypatch.setattr(serving_switch, "orgs_on", lambda db, node_id=None: set(db.scalars(_select(Org.id))))

@@ -15,7 +15,7 @@ Turn it on with `FORGE_CREDITS_ENABLED=true`. Everyone pays, owners and admins i
 
 GPU cost is the run's time × the machine's hourly price (`FORGE_GPU_HOURLY_USD`, or the compute target's price). Everything that uses a GPU is charged to a person: runs to whoever started them, runs a workflow starts to the workflow's owner, the eval that follows a training run to that run's owner. Grade, judge and pipeline runs don't use a GPU and aren't charged.
 
-The **History** on the Credits page updates every few seconds: a run in progress shows its cost so far with a "running, still counting" marker, today's requests and serving keep adding up, and finished runs show how they ended (succeeded, failed, cancelled).
+The **History** on the Credits page updates every few seconds: a run in progress shows its cost so far with a "running, still counting" marker. Today's inference row shows "today, still counting" only while its deployment is ready and serving; with serving off or the deployment deleted, the recorded charge remains in history without the live marker. Same-day totals can grow again if serving resumes. Finished runs show how they ended (succeeded, failed, cancelled).
 
 What happens at $0:
 

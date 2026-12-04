@@ -293,6 +293,78 @@ def test_estimate_block_refund_and_alerts(client, make_user, chain, tmp_path, mo
     assert banner["low_usd"] == 2.0 and banner["balance_usd"] < 2.0 and banner["alerts"] == ["webhook"]
 
 
+@pytest.mark.real_serving_switch
+def test_inference_history_is_live_only_while_deployment_can_serve(client, make_user):
+    import uuid
+    from datetime import UTC, date, datetime
+
+    from forge_api.models import CreditEntry, Deployment, DeploymentStatus, ServingNode, ServingSwitch, User
+
+    h = make_user()
+    project_id = client.post("/v1/projects", json={"name": "inference-history"}, headers=h).json()["id"]
+    user_id = uuid.UUID(client.get("/v1/me", headers=h).json()["user_id"])
+    with db.SessionLocal() as s:
+        user = s.get(User, user_id)
+        org_id = user.org_id
+        node = ServingNode(
+            id="default",
+            base_model="Qwen/Qwen3-0.6B",
+            healthy=True,
+            url="http://127.0.0.1:8001",
+            heartbeat_at=datetime.now(UTC),
+            desired=True,
+        )
+        deployment = Deployment(
+            project_id=project_id,
+            name="model",
+            base_model="Qwen/Qwen3-0.6B",
+            status=DeploymentStatus.ready,
+        )
+        s.add_all(
+            [
+                node,
+                deployment,
+                ServingSwitch(org_id=user.org_id, node_id="default", desired=True, started_by=user.id),
+            ]
+        )
+        s.flush()
+        entry = CreditEntry(
+            user_id=user_id,
+            cents=-1,
+            kind="inference",
+            ref=f"inference:{deployment.id}:{date.today().isoformat()}",
+            qty=1000,
+            note="model requests",
+        )
+        s.add(entry)
+        s.commit()
+        entry_id, deployment_id = entry.id, deployment.id
+
+    entries = client.get("/v1/credits", headers=h).json()["entries"]
+    assert next(e for e in entries if e["id"] == entry_id)["live"] is True
+
+    with db.SessionLocal() as s:
+        s.get(ServingSwitch, (org_id, "default")).desired = False
+        s.get(ServingNode, "default").desired = False
+        s.commit()
+    entries = client.get("/v1/credits", headers=h).json()["entries"]
+    assert next(e for e in entries if e["id"] == entry_id)["live"] is False
+
+    with db.SessionLocal() as s:
+        s.get(ServingSwitch, (org_id, "default")).desired = True
+        s.get(ServingNode, "default").desired = True
+        s.get(Deployment, deployment_id).serving_enabled = False
+        s.commit()
+    entries = client.get("/v1/credits", headers=h).json()["entries"]
+    assert next(e for e in entries if e["id"] == entry_id)["live"] is False
+
+    with db.SessionLocal() as s:
+        s.delete(s.get(Deployment, deployment_id))
+        s.commit()
+    entries = client.get("/v1/credits", headers=h).json()["entries"]
+    assert next(e for e in entries if e["id"] == entry_id)["live"] is False
+
+
 def test_every_gpu_run_is_charged_and_history_is_live(client, make_user, chain, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

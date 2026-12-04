@@ -161,7 +161,11 @@ class ServingManager:
                 select(Deployment, Checkpoint)
                 .outerjoin(Checkpoint, Checkpoint.id == Deployment.checkpoint_id)
                 .join(Project, Project.id == Deployment.project_id)
-                .where(Deployment.status != DeploymentStatus.failed, Project.org_id.in_(on) if on else False)
+                .where(
+                    Deployment.status != DeploymentStatus.failed,
+                    Deployment.serving_enabled.is_(True),
+                    Project.org_id.in_(on) if on else False,
+                )
             ).all()
             from forge_api.serving_switch import node_id_for_deployment
 

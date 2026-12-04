@@ -157,6 +157,21 @@ def test_promote_deploy_and_call(client, queued_run, tmp_path, upstream):  # noq
     use = client.get(f"/v1/deployments/{dep['id']}/usage", headers=h).json()
     assert use[0]["requests"] == 2 and use[0]["prompt_tokens"] == 7 and use[0]["completion_tokens"] >= 2
 
+    disabled = client.post(f"/v1/deployments/{dep['id']}/serving", json={"enabled": False}, headers=h)
+    assert disabled.status_code == 200 and disabled.json()["enabled"] is False
+    assert client.get(f"/v1/deployments/{dep['id']}", headers=h).json()["status"] == "offline"
+    assert client.get("/v1/models", headers=h).json()["data"] == []
+    r = client.post("/v1/chat/completions", json=body, headers=h)
+    assert r.status_code == 503 and "disabled for serving" in r.json()["error"]["message"]
+    mgr.tick()
+    assert dep["id"] not in state["loaded"]
+
+    enabled = client.post(f"/v1/deployments/{dep['id']}/serving", json={"enabled": True}, headers=h)
+    assert enabled.status_code == 200 and enabled.json()["enabled"] is True
+    mgr.tick()
+    assert dep["id"] in state["loaded"]
+    assert client.post("/v1/chat/completions", json=body, headers=h).status_code == 200
+
     assert client.post("/v1/chat/completions", json={**body, "model": "p/nope"}, headers=h).status_code == 404
     assert client.post("/v1/chat/completions", json=body).status_code == 401
 

@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "forge GPU-side jobs: LoRA SFT, before/after compare, OpenAI-style serving"
 requires-python = ">=3.10"
 dependencies = [
-  "transformers>=4.56",
-  "trl>=0.21",
+  "transformers>=4.56,<5",
+  "trl>=0.21,<0.22",
   "peft>=0.17",
   "datasets>=3.0",
   "accelerate>=1.4",

@@ -10,8 +10,8 @@ import { ActionLink, Badge, Button, Card, Empty, ErrorNote } from "@/components/
 import { PageHeader } from "./pages";
 
 interface Offer {
-  id: number; gpu: string; vram_gb: number; price_hourly_usd: number; cpu_ram_gb: number; disk_gb: number;
-  location: string; reliability: number; download_mbps: number; bf16: boolean; available?: number; cpu_cores?: number;
+  id: number | string; gpu: string; vram_gb: number; price_hourly_usd: number; cpu_ram_gb: number; disk_gb: number;
+  location: string; reliability: number | null; download_mbps: number; bf16: boolean; available?: number; cpu_cores?: number;
 }
 
 /** What kind of card it is, from its name. */
@@ -214,7 +214,7 @@ function GpuInfo({ o, close, rent }: { o: Offer; close: () => void; rent: () => 
     ...(o.cpu_ram_gb ? [["System memory", `${o.cpu_ram_gb} GB`] as [string, string]] : []),
     ["Disk", "40 GB for your models and data"],
     ...(o.location ? [["Location", o.location] as [string, string]] : []),
-    ["Uptime record", `${(o.reliability * 100).toFixed(1)}%`],
+    ...(o.reliability != null ? [["Uptime record", `${(o.reliability * 100).toFixed(1)}%`] as [string, string]] : []),
     ...(o.download_mbps ? [["Download speed", `${o.download_mbps} Mbps`] as [string, string]] : []),
   ];
   return (
@@ -252,7 +252,7 @@ function SharedRow({ isDefault, busy, makeDefault }: { isDefault: boolean; busy:
       <span className="h-2.5 w-2.5 rounded-full bg-zinc-400" />
       <span className="font-semibold">Shared GPU</span>
       {isDefault && <DefaultBadge />}
-      <span className="text-zinc-500">Ancore&apos;s GPU pool, shared with other workspaces, billed per run.</span>
+      <span className="text-zinc-500">Ancore&apos;s shared GPU pool can be busy, so runs may take longer to start. Billed per run.</span>
       {!isDefault && <span className="ml-auto"><Button variant="ghost" disabled={busy} onClick={makeDefault}>Make default</Button></span>}
     </li>
   );

@@ -21,13 +21,21 @@ STALE = 60
 
 class ServingIn(BaseModel):
     base_model: str | None = None
+    node_id: str | None = None
 
 
-def _node(db: Session, user: User | None = None) -> ServingNode:
-    """The model server this person's workspace uses: its own rented GPU's, or the shared one."""
-    from ..serving_switch import node, node_for_org
+def _node(db: Session, user: User | None = None, node_id: str | None = None) -> ServingNode:
+    """The selected model server, after checking it belongs to this workspace."""
+    from ..serving_switch import NODE, node, node_for_org, ready_gpus
 
-    n = node_for_org(db, user.org_id) if user is not None else node(db)
+    if user is None:
+        n = node(db, node_id or NODE)
+    elif node_id is None:
+        n = node_for_org(db, user.org_id)
+    else:
+        if node_id != NODE and node_id not in ready_gpus(db, user.org_id):
+            raise HTTPException(404, "GPU not found or not ready")
+        n = node(db, node_id)
     db.commit()
     return n
 
@@ -54,11 +62,11 @@ def _status(db: Session, n: ServingNode, user: User) -> dict:
     """The serving state as this person's workspace sees it: their own switch, the shared model server."""
     from ..models import Deployment, DeploymentStatus, Project
     from ..queue import typical_seconds
-    from ..serving_switch import switch
+    from ..serving_switch import node_id_for_deployment, switch
     from ..settings import get_settings
 
     now = datetime.now(UTC)
-    sw = switch(db, user.org_id)
+    sw = switch(db, user.org_id, n.id)
     on = bool(sw and sw.desired)
     age = (now - n.heartbeat_at).total_seconds() if n.heartbeat_at else None
     live = bool(n.healthy and age is not None and age < STALE)
@@ -80,15 +88,16 @@ def _status(db: Session, n: ServingNode, user: User) -> dict:
     # Only this workspace's own deployments count, and only while none of them is serving yet: a new model added
     # later shows as provisioning on its own card, it doesn't make serving look like it's starting again.
     def mine(status: DeploymentStatus) -> bool:
-        return (
-            db.scalar(
-                select(Deployment.id)
-                .join(Project, Project.id == Deployment.project_id)
-                .where(Project.org_id == user.org_id, Deployment.status == status)
-                .limit(1)
+        deployments = db.scalars(
+            select(Deployment)
+            .join(Project, Project.id == Deployment.project_id)
+            .where(
+                Project.org_id == user.org_id,
+                Deployment.status == status,
+                Deployment.serving_enabled.is_(True),
             )
-            is not None
         )
+        return any(node_id_for_deployment(db, d, user.org_id) == n.id for d in deployments)
 
     loading_mine = live and on and mine(DeploymentStatus.provisioning) and not mine(DeploymentStatus.ready)
     if on and live and not loading_mine:
@@ -143,17 +152,84 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)) ->
     return out
 
 
+@router.get("/serving/nodes")
+def serving_nodes(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    """Serving status and models trained or served on every GPU this workspace can use."""
+    from ..models import Deployment, DeploymentStatus, MachineStatus, Project
+    from ..serving_switch import NODE, node_id_for, node_id_for_deployment, ready_gpus, training_node_id_for_deployment
+
+    rentals = ready_gpus(db, user.org_id)
+    labels = {name: rental.gpu for name, rental in rentals.items()}
+    ids = [NODE, *sorted(rentals)]
+    rows = db.execute(
+        select(Deployment, Project)
+        .join(Project, Project.id == Deployment.project_id)
+        .where(Project.org_id == user.org_id)
+        .order_by(Project.name, Deployment.name)
+    ).all()
+    placements = [
+        (
+            deployment,
+            project,
+            node_id_for_deployment(db, deployment, user.org_id),
+            training_node_id_for_deployment(db, deployment, user.org_id),
+        )
+        for deployment, project in rows
+    ]
+    result = []
+    for node_id in ids:
+        n = _node(db, user, node_id)
+        out = _status(db, n, user)
+        models = []
+        for deployment, project, serving_node, training_node in placements:
+            roles = []
+            if training_node == node_id:
+                roles.append("training")
+            if serving_node == node_id:
+                roles.append("serving")
+            if not roles:
+                continue
+            deployment_status = deployment.status.value
+            if "serving" in roles and not deployment.serving_enabled:
+                deployment_status = "disabled"
+            elif "serving" in roles and deployment.status == DeploymentStatus.ready and not (
+                out["state"] == "serving" and out["healthy"]
+            ):
+                deployment_status = "offline"
+            models.append(
+                {
+                    "deployment_id": str(deployment.id),
+                    "name": f"{project.name}/{deployment.name}",
+                    "base_model": deployment.base_model,
+                    "fine_tuned": deployment.checkpoint_id is not None,
+                    "roles": roles,
+                    "enabled": deployment.serving_enabled,
+                    "status": deployment_status if "serving" in roles else None,
+                }
+            )
+        machine = db.get(MachineStatus, n.machine) if node_id == NODE and n.machine else None
+        out.update(
+            {
+                "node_id": node_id,
+                "label": labels.get(node_id) or (machine.gpu if machine and machine.gpu else "Shared GPU pool"),
+                "is_default": node_id == node_id_for(db, user.org_id),
+                "models": models,
+            }
+        )
+        result.append(out)
+    return {"nodes": result}
+
+
 @router.post("/serving/start")
 def start(body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
-    """Serve this workspace's deployments. The model server starts if nobody else's is running; it pauses for jobs
-    that need the GPU and resumes after. Only this workspace is switched on, and pays for its serving time."""
+    """Start this workspace's deployments on one selected GPU."""
     from .. import credits
     from ..serving_switch import orgs_on, set_on
 
     ok, why = credits.can_use(db, user)
     if not ok:
         raise HTTPException(402, why)
-    n = _node(db, user)
+    n = _node(db, user, body.node_id if body else None)
     if body and body.base_model and body.base_model != n.base_model:
         if orgs_on(db, n.id) - {user.org_id}:
             raise HTTPException(
@@ -162,17 +238,19 @@ def start(body: ServingIn | None = None, user: User = Depends(require_full_key),
                 "or switch base models when nobody else is serving",
             )
         n.base_model = body.base_model
-    set_on(db, user.org_id, user.id, True)
+    set_on(db, user.org_id, n.id, user.id, True)
     db.commit()
     return _status(db, n, user)
 
 
 @router.post("/serving/stop")
-def stop(user: User = Depends(require_full_key), db: Session = Depends(get_db)) -> dict:
-    """Stop serving this workspace's deployments. The model server itself stops once no workspace needs it."""
+def stop(
+    body: ServingIn | None = None, user: User = Depends(require_full_key), db: Session = Depends(get_db)
+) -> dict:
+    """Stop serving this workspace's deployments on one GPU."""
     from ..serving_switch import set_on
 
-    n = _node(db, user)
-    set_on(db, user.org_id, None, False)
+    n = _node(db, user, body.node_id if body else None)
+    set_on(db, user.org_id, n.id, None, False)
     db.commit()
     return _status(db, n, user)
