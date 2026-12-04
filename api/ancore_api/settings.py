@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     vast_max_hourly_usd: float = 2.0  # most a rented GPU may cost per hour (Vast's price)
     vast_regions: str = ""  # e.g. "US,CA,DE": only offers there; empty = anywhere
     # The second source of rented GPUs (ancore_api/runpod.py), same pricing and flow; either key alone turns renting on.
+    gpu_sources: str = "vast,runpod"  # ANCORE_GPU_SOURCES: which sources people can rent from (each needs its key)
     runpod_api_key: str = ""  # ANCORE_RUNPOD_API_KEY; empty = this source is off
     runpod_image: str = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"  # runs sshd from PUBLIC_KEY
     ssh_public_key: str = ""  # ANCORE_SSH_PUBLIC_KEY: the key the worker uses; empty = read ~/.ssh/id_*.pub

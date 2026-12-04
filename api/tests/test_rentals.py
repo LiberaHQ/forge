@@ -380,3 +380,14 @@ def test_several_gpus_a_default_and_picking_one(client, make_user, fake):
     _tick()
     dep = client.get(f"/v1/deployments/{d.json()['id']}", headers=h).json()
     assert dep["served_on"] == "shared"
+
+
+def test_only_the_sources_listed_are_offered(client, make_user, fake, monkeypatch):
+    h = make_user("a@x.com")
+    monkeypatch.setattr(get_settings(), "gpu_sources", "runpod")  # Vast's key is set, but it isn't offered
+    assert client.get("/v1/gpus/offers", headers=h).json()["enabled"] is False
+    assert client.post("/v1/gpus/rent", json={"offer_id": 11}, headers=h).status_code == 503
+    assert fake.rented == []
+    monkeypatch.setattr(get_settings(), "gpu_sources", "vast,runpod")
+    monkeypatch.setattr(rentals, "_offers_cache", None)
+    assert client.get("/v1/gpus/offers", headers=h).json()["offers"]

@@ -102,7 +102,6 @@ export function GpusPage() {
         {rentals && mine.length > 0 && (
           <Card title="Your GPUs">
             <ul className="space-y-3">
-              <SharedRow isDefault={!rentals.default} busy={busy} makeDefault={() => makeDefault(null)} />
               {mine.map((r) => (
                 <MyGpu key={r.id} r={r} busy={busy} confirm={confirmStop === r.id}
                   setConfirm={(b) => setConfirmStop(b ? r.id : null)} stop={stop} makeDefault={() => makeDefault(r.target)} />
@@ -243,18 +242,6 @@ function GpuInfo({ o, close, rent }: { o: Offer; close: () => void; rent: () => 
         </div>
       </div>
     </div>
-  );
-}
-
-function SharedRow({ isDefault, busy, makeDefault }: { isDefault: boolean; busy: boolean; makeDefault: () => void }) {
-  return (
-    <li className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-200 px-4 py-3 text-sm dark:border-[#2c2e35]">
-      <span className="h-2.5 w-2.5 rounded-full bg-zinc-400" />
-      <span className="font-semibold">Shared GPU</span>
-      {isDefault && <DefaultBadge />}
-      <span className="text-zinc-500">Ancore&apos;s shared GPU pool can be busy, so runs may take longer to start. Billed per run.</span>
-      {!isDefault && <span className="ml-auto"><Button variant="ghost" disabled={busy} onClick={makeDefault}>Make default</Button></span>}
-    </li>
   );
 }
 

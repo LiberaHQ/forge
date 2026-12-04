@@ -38,9 +38,17 @@ ACTIVE = ("starting", "ready", "stopping")
 STALE = timedelta(seconds=150)
 
 
+def offered(provider: str) -> bool:
+    """People can rent from this source: its key is set and ANCORE_GPU_SOURCES lists it. (Rentals already made
+    from a source keep being looked after while its key is set, even when it's no longer offered.)"""
+    sources = {x.strip().lower() for x in get_settings().gpu_sources.split(",") if x.strip()}
+    on = vast.enabled() if provider == "vast" else runpod.enabled()
+    return on and provider in sources
+
+
 def enabled() -> bool:
     """Renting is on once either source has a key."""
-    return vast.enabled() or runpod.enabled()
+    return offered("vast") or offered("runpod")
 
 
 def _source(provider: str):
@@ -160,7 +168,7 @@ def offers_raw_all(fresh: bool = False) -> list[dict]:
     items: list[dict] = []
     failed: list[vast.VastError] = []
     answered = False
-    for provider, on in (("vast", vast.enabled()), ("runpod", runpod.enabled())):
+    for provider, on in (("vast", offered("vast")), ("runpod", offered("runpod"))):
         if not on:
             continue
         try:
