@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArchitectureDiagram, CHAINS } from "@/components/Architecture";
 import { LogoMark, X_URL, XIcon, XLink } from "@/components/Logo";
+import { NavSignIn } from "@/components/NavSignIn";
 import { PlatformMenu } from "@/components/PlatformMenu";
 
 // Marketing homepage. The numbers on it come from real Ancore runs
@@ -75,7 +76,7 @@ function Nav() {
         </nav>
         <div className="flex items-center gap-3">
           <XLink className="hidden text-[#5b5850] transition hover:text-[#1c1b18] sm:block" />
-          <Link href="/login" className="hidden rounded-full px-3 py-2 text-[13px] font-medium text-[#5b5850] hover:text-[#1c1b18] sm:block">Sign in</Link>
+          <NavSignIn className="hidden rounded-full px-3 py-2 text-[13px] font-medium text-[#5b5850] hover:text-[#1c1b18] sm:block" />
           <Link href="/chat" className="rounded-full bg-[#1c1b18] px-4 py-2 text-[13px] font-medium text-white transition hover:bg-[#3a3833]">
             Open Ancore
           </Link>
