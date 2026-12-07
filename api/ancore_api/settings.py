@@ -119,6 +119,10 @@ class Settings(BaseSettings):
     base_confirmations: int = 10
     base_network: str = ""  # no longer used: see chain_network
 
+    # Default Hugging Face organization and token for pushing custom models
+    hf_org: str = ""
+    hf_token: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -35,6 +35,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   ] },
   { group: "Deployments", items: [
     { label: "Inference", docs: "deployments", href: (p) => `/projects/${p}/inference`, icon: "inference", match: /\/inference$/ },
+    { label: "Hugging Face", docs: "deployments", href: (p) => `/projects/${p}/huggingface`, icon: "huggingface", match: /\/huggingface$/ },
     { label: "Routers", docs: "routers", href: (p) => `/projects/${p}/routers`, icon: "routers", match: /\/routers$/ },
     { label: "Conversations", docs: "online-evals", href: (p) => `/projects/${p}/conversations`, icon: "chat", match: /\/conversations$/ },
   ] },

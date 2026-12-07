@@ -23,6 +23,16 @@ export const Icons = {
   compare: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M7 3h10l4 4v14H3V3z", "M8 12h8", "M8 16h5", "M8 8h3"]} />,
   docs: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M2 4h7a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H2z", "M22 4h-7a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h8z"]} />,
   external: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M14 4h6v6", "M20 4l-9 9", "M18 14v6H4V6h6"]} />,
+  huggingface: (p: SVGProps<SVGSVGElement>) => (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden {...p}>
+      <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" />
+      <path d="M8.5 9.5v.01M15.5 9.5v.01" strokeWidth="2.2" />
+      <path d="M8.5 13.5a3.8 3.8 0 0 0 7 0" />
+      <path d="M5 14.5c-1.5 0-2.5 1.2-2.2 2.7.2 1 1 1.8 2 2 1.2.2 2.2-.3 2.7-1.2" />
+      <path d="M19 14.5c1.5 0 2.5 1.2 2.2 2.7-.2 1-1 1.8-2 2-1.2.2-2.2-.3-2.7-1.2" />
+    </svg>
+  ),
   panel: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M3 4h18v16H3z", "M9 4v16"]} />,
   building: (p: SVGProps<SVGSVGElement>) => <I {...p} d={["M4 21V5l8-2v18", "M12 9h8v12", "M8 8h.01", "M8 12h.01", "M8 16h.01", "M16 13h.01", "M16 17h.01"]} />,
   folder: (p: SVGProps<SVGSVGElement>) => <I {...p} d="M3 6h6l2 2h10v11H3z" />,

@@ -846,6 +846,54 @@ def checkpoints_get(checkpoint_id: str) -> None:
         rprint(f"[red]{c['promotion_error']}[/red]")
 
 
+@checkpoints_app.command("deploy-hf")
+def checkpoints_deploy_hf(
+    name: Annotated[
+        str | None, typer.Option("--name", "-n", help="Model name (pushed under configured HF org)")
+    ] = None,
+    repo_id: Annotated[str | None, typer.Option("--repo-id", "-r", help="Full HF repo, e.g. org/my-model")] = None,
+    checkpoint_id: Annotated[str | None, typer.Option("--checkpoint-id")] = None,
+    run: Annotated[str | None, typer.Option("--run", help="Push this run's final checkpoint")] = None,
+    public: Annotated[bool, typer.Option("--public", help="Create a public repo (default: private)")] = False,
+    secret: Annotated[str, typer.Option("--secret", help="Project secret holding the HF token")] = "HF_TOKEN",
+    commit_message: Annotated[str | None, typer.Option("--message", "-m", help="Hub commit message")] = None,
+    model_card: Annotated[str | None, typer.Option("--model-card", help="Custom README.md markdown")] = None,
+    wait: Annotated[bool, typer.Option(help="Wait until the upload finishes")] = True,
+    project: ProjectOpt = None,
+) -> None:
+    """Push a trained checkpoint's LoRA adapter to Hugging Face Hub."""
+    target = repo_id or name
+    if not target:
+        cfg = client.get("/v1/huggingface/config")
+        label = (
+            f"Model name (will push to {cfg['org']}/<name>)" if cfg.get("org") else "Hugging Face repo (<org>/<name>)"
+        )
+        target = typer.prompt(label).strip()
+    ck = pick_checkpoint(checkpoint_id, run, project)
+    body = {
+        "repo_id": target,
+        "private": not public,
+        "secret": secret,
+        **({"commit_message": commit_message} if commit_message else {}),
+        **({"model_card": model_card} if model_card else {}),
+    }
+    job = client.post(f"/v1/checkpoints/{ck['id']}/huggingface", body)
+    resolved = (job.get("spec") or {}).get("repo_id") or target
+    rprint(f"Queued Hugging Face deploy (job [bold]{job['id'][:8]}[/bold]) -> {resolved}.")
+    if not wait:
+        return
+    with console.status("Uploading adapter to Hugging Face…"):
+        while True:
+            j = client.get(f"/v1/runs/{job['id']}")
+            if j["status"] in ("succeeded", "failed", "cancelled"):
+                break
+            time.sleep(3)
+    if j["status"] != "succeeded":
+        raise fail(f"Hugging Face deploy {j['status']}: {j.get('error') or 'unknown error'}")
+    url = (j.get("result") or {}).get("url") or f"https://huggingface.co/{resolved}"
+    rprint(f"Deployed to [green]{url}[/green]")
+
+
 def resolve_deployment(name: str, project: str | None) -> dict:
     p = resolve_project(project)
     for d in client.get(f"/v1/projects/{p['id']}/deployments"):

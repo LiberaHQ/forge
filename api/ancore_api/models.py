@@ -56,6 +56,7 @@ class RunKind(enum.StrEnum):
     decision = "decision"  # a small yes/no (or label) model, for graders and routers
     pipeline = "pipeline"  # a Python data pipeline that writes a dataset
     judge = "judge"  # structured annotations (labels) for an eval's saved traces
+    hf_deploy = "hf_deploy"  # push a trained adapter checkpoint to Hugging Face Hub
 
 
 class PromotionStatus(enum.StrEnum):

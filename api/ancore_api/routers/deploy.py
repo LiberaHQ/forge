@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -35,12 +35,14 @@ from ..models import (
     Run,
     RunEvent,
     RunKind,
+    Secret,
     ServingNode,
     User,
     adapter_name,
 )
 from ..schemas import CheckpointOut, RunOut
-from ..security import current_user
+from ..security import current_user, encrypt
+from ..settings import get_settings
 from ..storage import get_storage
 from .deps import project_for, run_for, visible_projects
 from .routing import pick, rate_limited
@@ -142,6 +144,128 @@ def promote(checkpoint_id: uuid.UUID, user: User = Depends(current_user), db: Se
     db.commit()
     db.refresh(job)
     return job
+
+
+HF_REPO = r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+
+
+class HfDeployIn(BaseModel):
+    repo_id: str | None = Field(default=None, max_length=200)
+    name: str | None = Field(default=None, max_length=100)
+    private: bool = True
+    secret: str = Field(default="HF_TOKEN", min_length=1, max_length=100)
+    token_source: Literal["auto", "platform", "secret"] = "auto"
+    token: str | None = Field(default=None, max_length=500)
+    commit_message: str | None = Field(default=None, max_length=500)
+    model_card: str | None = Field(default=None, max_length=50_000)
+
+
+def _resolve_hf_repo(body: HfDeployIn) -> str:
+    raw = (body.repo_id or body.name or "").strip()
+    if not raw:
+        raise HTTPException(422, "give 'name' (model name) or 'repo_id' (<org>/<name>)")
+    if "/" not in raw:
+        org = get_settings().hf_org.strip()
+        if not org:
+            raise HTTPException(422, "give repo_id as '<org-or-user>/<name>' (ANCORE_HF_ORG is not configured)")
+        raw = f"{org}/{raw}"
+    if not re.fullmatch(HF_REPO, raw):
+        raise HTTPException(422, f"invalid Hugging Face repo_id '{raw}'")
+    return raw
+
+
+@router.get("/huggingface/config")
+def huggingface_config(user: User = Depends(current_user)) -> dict:
+    s = get_settings()
+    return {"org": s.hf_org.strip() or None, "configured": bool(s.hf_token.strip())}
+
+
+def _queue_hf_deploy(db: Session, ck: Checkpoint, run: Run, user: User, body: HfDeployIn) -> Run:
+    if not ck.r2_prefix.startswith("runs/"):
+        raise HTTPException(
+            409, "only a run's final checkpoint (stored, not on the GPU machine) can be pushed to Hugging Face"
+        )
+    repo_id = _resolve_hf_repo(body)
+    token_source = body.token_source
+    raw_token = (body.token or "").strip()
+    if raw_token:
+        s = db.scalar(select(Secret).where(Secret.project_id == run.project_id, Secret.key == body.secret))
+        if s is None:
+            db.add(Secret(project_id=run.project_id, key=body.secret, value_encrypted=encrypt(raw_token)))
+        else:
+            s.value_encrypted = encrypt(raw_token)
+        db.flush()
+        if token_source == "auto":
+            token_source = "secret"
+    has_secret = db.scalar(select(Secret.id).where(Secret.project_id == run.project_id, Secret.key == body.secret))
+    has_platform = bool(get_settings().hf_token.strip())
+    if token_source == "platform" and not has_platform:
+        raise HTTPException(422, "ANCORE_HF_TOKEN is not configured on the platform")
+    if token_source == "secret" and has_secret is None:
+        raise HTTPException(422, f"secret '{body.secret}' is not set in this project")
+    if token_source == "auto" and has_secret is None and not has_platform:
+        raise HTTPException(
+            422,
+            f"secret '{body.secret}' is not set in this project and ANCORE_HF_TOKEN is not configured",
+        )
+    effective_source = "secret" if (token_source == "auto" and has_secret is not None) else (
+        "platform" if token_source == "auto" else token_source
+    )
+    private = False if effective_source == "platform" else body.private
+    job = Run(
+        project_id=run.project_id,
+        user_id=user.id,
+        kind=RunKind.hf_deploy,
+        spec={
+            "checkpoint_id": str(ck.id),
+            "repo_id": repo_id,
+            "private": private,
+            "secret": body.secret,
+            "token_source": effective_source,
+            "model": run.spec.get("model"),
+            **({"commit_message": body.commit_message} if body.commit_message else {}),
+            **({"model_card": body.model_card.strip()} if (body.model_card or "").strip() else {}),
+        },
+    )
+    db.add(job)
+    db.flush()
+    visibility = "private" if private else "public"
+    db.add(
+        RunEvent(
+            run_id=job.id,
+            message=f"Hugging Face deploy queued for checkpoint {ck.step} -> {repo_id} ({visibility})",
+        )
+    )
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.post("/checkpoints/{checkpoint_id}/huggingface", response_model=RunOut, status_code=201)
+def deploy_checkpoint_hf(
+    checkpoint_id: uuid.UUID,
+    body: HfDeployIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Queue a job to push a checkpoint's LoRA adapter to a Hugging Face Hub repository."""
+    ck, run = checkpoint_for(db, user, checkpoint_id)
+    return _queue_hf_deploy(db, ck, run, user, body)
+
+
+@router.post("/deployments/{deployment_id}/huggingface", response_model=RunOut, status_code=201)
+def deploy_deployment_hf(
+    deployment_id: uuid.UUID,
+    body: HfDeployIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Queue a job to push a deployment's custom checkpoint adapter to a Hugging Face Hub repository."""
+    d = deployment_for(db, user, deployment_id)
+    if d.checkpoint_id is None:
+        raise HTTPException(409, "base-model deployments have no custom adapter to push to Hugging Face")
+    ck, run = checkpoint_for(db, user, d.checkpoint_id)
+    return _queue_hf_deploy(db, ck, run, user, body)
 
 
 class DeploymentIn(BaseModel):

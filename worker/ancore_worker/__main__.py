@@ -231,11 +231,15 @@ def main() -> None:
             if not compute:  # hosted harnesses, workflows and online evals: the default worker only
                 background_duties(harness_mgr)
 
-            # a machine that doesn't answer takes no jobs; the serving machine leaves unpinned jobs to idle ones
+            # offline machines skip GPU jobs; the default worker still runs no-GPU jobs (hf_deploy, grade, ...)
             serving_here = mgr is not None and mgr.pid is not None
             rid = (
-                claim_next(compute, pinned_only=serving_here and not private and another_idle_machine(name))
-                if up
+                claim_next(
+                    compute,
+                    pinned_only=serving_here and not private and another_idle_machine(name),
+                    no_gpu_only=not up,
+                )
+                if (up or not compute)
                 else None
             )
             if rid is None:

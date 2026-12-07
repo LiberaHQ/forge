@@ -32,7 +32,7 @@ DEFAULT_MIB = {
 }
 SERVING_HEADROOM_MIB = 1200  # serving's own memory grows while it answers long requests
 MARGIN = 1.15
-NO_GPU = {RunKind.grade, RunKind.judge, RunKind.pipeline}
+NO_GPU = {RunKind.grade, RunKind.judge, RunKind.pipeline, RunKind.hf_deploy}
 
 
 def memory(p: Provider) -> tuple[int, int] | None:

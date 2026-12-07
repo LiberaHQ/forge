@@ -51,7 +51,7 @@ from .models import (
 )
 
 RUN_STEPS = {"sft", "grpo", "distill", "eval", "grade", "pipeline", "opsd", "decision"}
-OTHER_STEPS = {"promote", "deploy", "approval", "gate", "check"}
+OTHER_STEPS = {"promote", "deploy", "hf_deploy", "approval", "gate", "check"}
 STEP_TYPES = RUN_STEPS | OTHER_STEPS
 CODE_STEPS = {"eval", "grpo", "pipeline"}  # without spec.bundle they use the project's latest pushed code
 REF = re.compile(r"\{\{\s*steps\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_.]+)\s*\}\}")
@@ -83,8 +83,10 @@ def validate(spec: dict) -> dict:
             raise WorkflowError(f"step '{name}' ({typ}) needs a 'spec' mapping (the run spec)")
         if typ == "deploy" and not st.get("deployment"):
             raise WorkflowError(f"step '{name}': deploy needs 'deployment' (a name)")
-        if typ in ("promote", "deploy") and not st.get("checkpoint_id"):
+        if typ in ("promote", "deploy", "hf_deploy") and not st.get("checkpoint_id"):
             raise WorkflowError(f"step '{name}': {typ} needs checkpoint_id")
+        if typ == "hf_deploy" and not st.get("repo_id") and not st.get("name"):
+            raise WorkflowError(f"step '{name}': hf_deploy needs 'name' or 'repo_id'")
         gate = st.get("gate") if typ != "gate" else st
         if gate is not None and typ != "gate" and not isinstance(gate, dict):
             raise WorkflowError(f"step '{name}': gate must be a mapping")
@@ -361,6 +363,51 @@ def _advance_one(db: Session, wf: Workflow, run_check=None) -> bool:
                 _set(db, wf, name, status="running", run_id=str(job.id))
                 return True
             return False
+
+        if typ == "hf_deploy":
+            if not cur.get("run_id"):
+                ck = db.get(Checkpoint, uuid.UUID(str(resolve(st["checkpoint_id"], wf.state))))
+                if ck is None:
+                    return fail("checkpoint not found")
+                run = db.get(Run, ck.run_id)
+                repo_id = str(resolve(st.get("repo_id") or st.get("name"), wf.state))
+                if "/" not in repo_id:
+                    from .settings import get_settings
+
+                    org = get_settings().hf_org.strip()
+                    if not org:
+                        return fail("hf_deploy needs '<org>/<name>' (ANCORE_HF_ORG is not configured)")
+                    repo_id = f"{org}/{repo_id}"
+                private = bool(st.get("private", True))
+                secret = str(st.get("secret", "HF_TOKEN"))
+                job = Run(
+                    project_id=wf.project_id,
+                    user_id=wf.user_id,
+                    kind=RunKind.hf_deploy,
+                    spec={
+                        "checkpoint_id": str(ck.id),
+                        "repo_id": repo_id,
+                        "private": private,
+                        "secret": secret,
+                        "model": run.spec.get("model") if run else None,
+                        "workflow_id": str(wf.id),
+                    },
+                )
+                db.add(job)
+                db.flush()
+                db.add(
+                    RunEvent(run_id=job.id, message=f"Hugging Face deploy queued by workflow {wf.name} -> {repo_id}")
+                )
+                db.commit()
+                _set(db, wf, name, status="running", run_id=str(job.id), started_at=_now().isoformat())
+                return True
+            job = db.get(Run, uuid.UUID(cur["run_id"]))
+            if job is None or job.status not in TERMINAL:
+                return False
+            if job.status != RunStatus.succeeded:
+                return fail(f"hf_deploy {str(job.id)[:8]} {job.status.value}" + (f": {job.error}" if job.error else ""))
+            res = job.result or {}
+            return done(f"pushed to {res.get('url', res.get('repo_id', 'Hugging Face'))}", result=res, **res)
 
         if typ == "deploy":
             ck = db.get(Checkpoint, uuid.UUID(str(resolve(st["checkpoint_id"], wf.state))))

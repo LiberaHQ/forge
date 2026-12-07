@@ -13,7 +13,7 @@ export interface Dataset {
 }
 export interface Run {
   id: string; project_id: string;
-  kind: "sft" | "grpo" | "eval" | "promote" | "grade" | "distill" | "opsd" | "decision" | "judge" | "pipeline";
+  kind: "sft" | "grpo" | "eval" | "promote" | "grade" | "distill" | "opsd" | "decision" | "judge" | "pipeline" | "hf_deploy";
   spec: Record<string, unknown>; tags?: string[] | null;
   status: RunStatus; cost_estimate_usd: number | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null;

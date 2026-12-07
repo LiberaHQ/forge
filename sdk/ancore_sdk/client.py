@@ -308,6 +308,30 @@ class _Checkpoints(_Part):
             time.sleep(poll)
         return self.get(checkpoint_id)
 
+    def deploy_hf(
+        self,
+        checkpoint_id: str,
+        repo_id: str,
+        private: bool = True,
+        secret: str = "HF_TOKEN",
+        commit_message: str | None = None,
+        model_card: str | None = None,
+        wait: bool = True,
+        poll: float = 3.0,
+    ) -> dict:
+        """Push a checkpoint's LoRA adapter to Hugging Face Hub. Requires HF_TOKEN (or `secret`) in project secrets."""
+        body = {
+            "repo_id": repo_id,
+            "private": private,
+            "secret": secret,
+            **({"commit_message": commit_message} if commit_message else {}),
+            **({"model_card": model_card} if model_card else {}),
+        }
+        job = self.c.request("POST", f"/v1/checkpoints/{checkpoint_id}/huggingface", json=body)
+        if not wait:
+            return job
+        return self.c.runs.wait(job["id"], poll=poll)
+
 
 class _Inference(_Part):
     def list(self, project: str) -> list[dict]:

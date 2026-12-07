@@ -37,6 +37,7 @@ SUPPORTED = {
     RunKind.pipeline,
     RunKind.opsd,
     RunKind.decision,
+    RunKind.hf_deploy,
 }
 SDK_DIR = REPO_ROOT / "sdk" / "ancore_sdk"
 
@@ -66,7 +67,7 @@ def run_compute(run: Run) -> str | None:
     return (run.spec or {}).get("compute") or None
 
 
-def claim_next(compute: str | None = None, pinned_only: bool = False) -> uuid.UUID | None:
+def claim_next(compute: str | None = None, pinned_only: bool = False, no_gpu_only: bool = False) -> uuid.UUID | None:
     """Atomically take the oldest queued run this worker's machine may run: one pinned to it, or one that names no
     machine (any machine in the pool takes those; pinned_only skips them). SKIP LOCKED lets several workers
     (one per GPU machine) share one queue."""
@@ -93,6 +94,11 @@ def claim_next(compute: str | None = None, pinned_only: bool = False) -> uuid.UU
             return orgs[r.project_id]
 
         def mine(r: Run) -> bool:
+            if no_gpu_only:
+                from .gpumem import NO_GPU
+
+                if r.kind not in NO_GPU:
+                    return False
             rc = run_compute(r)
             if rc is not None:
                 return rc == compute
@@ -274,6 +280,10 @@ class Runner:
             from .promote import PromoteJob
 
             return PromoteJob(self.p, self.s, TRAINER_DIR, self.sleep).execute(run_id)
+        if kind == RunKind.hf_deploy:
+            from .hfjob import execute_hf_deploy
+
+            return execute_hf_deploy(run_id)
         return self._train(run_id)
 
     def _train(self, run_id: uuid.UUID) -> RunStatus:

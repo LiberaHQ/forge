@@ -327,6 +327,7 @@ function ServingGpuCard({ gpu, reload }: { gpu: ServingGpu; reload: () => void }
 export function ModelsPage() {
   const pid = usePid();
   const { data: runs } = useApi<Run[]>(`/v1/projects/${pid}/runs`);
+  const { data: hfCfg } = useApi<{ org: string | null; configured: boolean }>("/v1/huggingface/config");
   const trained = (runs ?? []).filter((r) => (r.kind === "sft" || r.kind === "grpo") && r.status === "succeeded");
   const [cks, setCks] = useState<Record<string, Checkpoint[]>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -348,6 +349,19 @@ export function ModelsPage() {
     if (!name) return;
     try { const d = await post<Deployment>(`/v1/projects/${pid}/deployments`, { name, checkpoint_id: c.id, gpu: deployGpu || null }); setMsg(`Deployed as ${d.model}.`); }
     catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
+  async function deployHf(c: Checkpoint) {
+    const label = hfCfg?.org ? `Model name (pushes to ${hfCfg.org}/<name>):` : "Hugging Face repo (e.g. username/my-model):";
+    const input = prompt(label);
+    if (!input?.trim()) return;
+    const isPublic = confirm("Make the Hugging Face repository public?\n\nOK = Public, Cancel = Private");
+    try {
+      const job = await post<Run>(`/v1/checkpoints/${c.id}/huggingface`, { repo_id: input.trim(), private: !isPublic });
+      const target = String((job.spec as Record<string, unknown>).repo_id ?? input.trim());
+      setMsg(`Hugging Face deploy queued (run ${job.id.slice(0, 8)}) -> ${target}.`);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
   }
 
   return (
@@ -378,11 +392,12 @@ export function ModelsPage() {
                       .map(([k, v]) => `${k.replace("last_", "")} ${typeof v === "number" ? v.toFixed(2) : v}`).join(" · ")}
                   </td>
                   <td><Badge status={c.promotion_status === "available" ? "available" : c.promotion_status === "none" ? "not promoted" : c.promotion_status} /></td>
-                  <td className="text-right">
+                  <td className="text-right space-x-3">
                     {c.promotion_status === "available"
                       ? <button className="text-sm font-medium hover:underline" onClick={() => deploy(c)}>Deploy…</button>
                       : c.promotion_status === "pending" ? <span className="text-sm text-zinc-500">promoting…</span>
                       : <button className="text-sm font-medium hover:underline" onClick={() => promote(c)}>Promote</button>}
+                    <button className="text-sm text-zinc-600 hover:underline" onClick={() => deployHf(c)}>Deploy to HF…</button>
                   </td>
                 </tr>
               )))}

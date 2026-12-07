@@ -3,7 +3,7 @@ name = "ancore-worker"
 version = "0.1.0"
 description = "ancore job runner: launches GPU jobs for queued runs (Phase 2.4)"
 requires-python = ">=3.11"
-dependencies = ["ancore-api"]
+dependencies = ["ancore-api", "huggingface-hub>=0.25"]
 
 [tool.uv.sources]
 ancore-api = { workspace = true }

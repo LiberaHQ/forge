@@ -41,7 +41,7 @@ export default function RunView() {
   const spec = run.spec as Record<string, unknown>;
   const model = String(spec.model ?? "model").split("/").pop()!.toLowerCase();
   const name = run.kind === "eval" ? `${model}-eval` : run.kind === "grade" ? `${model}-regrade` : `${model}-${run.kind}`;
-  const prefix = run.kind === "eval" ? "eval" : run.kind === "grade" ? "grade" : run.kind === "promote" ? "promote" : "train";
+  const prefix = run.kind === "eval" ? "eval" : run.kind === "grade" ? "grade" : run.kind === "promote" ? "promote" : run.kind === "hf_deploy" ? "hf" : "train";
   const tags = Array.from(new Set([spec.agent, spec.env, spec.grader, spec.dataset,
     spec.checkpoint_id ? `ckpt ${String(spec.checkpoint_id).slice(0, 8)}` : null,
     spec.source_run && run.kind === "grade" ? `regrade of ${String(spec.source_run).slice(0, 8)}` : null,
@@ -240,6 +240,22 @@ function CheckpointActions({ c, projectId }: { c: Checkpoint; projectId: string 
       setMsg(`Deployed as ${d.model}; see the project's Deployments tab.`);
     } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   }
+  async function deployHf() {
+    let org: string | null = null;
+    try { org = (await api<{ org: string | null }>("/v1/huggingface/config")).org; } catch { /* ignore */ }
+    const label = org ? `Model name (pushes to ${org}/<name>):` : "Hugging Face repo (e.g. username/my-model):";
+    const input = prompt(label);
+    if (!input?.trim()) return;
+    const isPublic = confirm("Make the Hugging Face repository public?\n\nOK = Public, Cancel = Private");
+    try {
+      const job = await post<{ id: string; spec: Record<string, unknown> }>(`/v1/checkpoints/${c.id}/huggingface`, {
+        repo_id: input.trim(),
+        private: !isPublic,
+      });
+      const target = String(job.spec?.repo_id ?? input.trim());
+      setMsg(`Hugging Face deploy queued (run ${job.id.slice(0, 8)}) -> ${target}.`);
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
+  }
   async function download() {
     try {
       const files = await api<{ path: string; url: string }[]>(`/v1/checkpoints/${c.id}/files`);
@@ -258,6 +274,7 @@ function CheckpointActions({ c, projectId }: { c: Checkpoint; projectId: string 
       {state === "available" ? <button className="font-medium hover:underline" onClick={deploy}>Deploy…</button>
         : state === "pending" ? <span className="text-zinc-500">promoting…</span>
         : <button className="font-medium hover:underline" onClick={promote}>{state === "failed" ? "Retry promote" : "Promote"}</button>}
+      <button className="text-zinc-600 hover:underline" onClick={deployHf}>Deploy to HF…</button>
       {(msg || c.promotion_error) && <span className="block text-zinc-500">{msg ?? c.promotion_error}</span>}
     </span>
   );
