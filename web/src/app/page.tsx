@@ -22,6 +22,7 @@ export default function Home() {
         <ProductShot />
         <Architecture />
         <Features />
+        <HuggingFaceSection />
         <PaySection />
         <CliSection />
         <Ownership />
@@ -349,6 +350,51 @@ function Features() {
 client.chat.completions.create(…)`}</pre>
           </Tile>
         </div>
+      </div>
+    </section>
+  );
+}
+
+function HuggingFaceSection() {
+  const files = ["adapter_model.safetensors", "adapter_config.json", "tokenizer.json", "README.md"];
+  return (
+    <section id="huggingface" className="mx-auto grid max-w-6xl items-center gap-14 px-6 py-24 lg:grid-cols-2">
+      <SectionHead center={false} label="Hugging Face Hub" title="Publish custom models to Hugging Face">
+        Push any trained LoRA checkpoint straight to Hugging Face Hub from the console, CLI or workflows. Publish
+        publicly under the platform namespace, or use your own token and repo for private weights and custom model cards.
+      </SectionHead>
+      <div className="rounded-2xl border border-[#e7e4dc] bg-white p-6 shadow-[0_30px_60px_-40px_rgba(28,27,24,0.35)]">
+        <div className="flex items-center justify-between border-b border-[#f0ede6] pb-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#e7e4dc] bg-[#faf9f5] text-[#1c1b18]">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6"
+                strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" />
+                <path d="M8.5 9.5v.01M15.5 9.5v.01" strokeWidth="2.2" />
+                <path d="M8.5 13.5a3.8 3.8 0 0 0 7 0" />
+                <path d="M5 14.5c-1.5 0-2.5 1.2-2.2 2.7.2 1 1 1.8 2 2 1.2.2 2.2-.3 2.7-1.2" />
+                <path d="M19 14.5c1.5 0 2.5 1.2 2.2 2.7-.2 1-1 1.8-2 2-1.2.2-2.2-.3-2.7-1.2" />
+              </svg>
+            </span>
+            <div>
+              <div className="font-mono text-[14px] font-semibold">ancoreSI/math-lora</div>
+              <div className="font-mono text-[11px] text-[#8a857a]">PEFT · base_model: Qwen/Qwen3-0.6B</div>
+            </div>
+          </div>
+          <span className="rounded-full border border-[#cfe7d6] bg-[#f1f9f3] px-2.5 py-0.5 font-mono text-[11px] text-[#2f7a3e]">
+            succeeded
+          </span>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {files.map((f) => (
+            <div key={f} className="truncate rounded-lg border border-[#efece5] bg-[#faf9f5] px-3 py-2 font-mono text-[12px] text-[#5b5850]">
+              {f}
+            </div>
+          ))}
+        </div>
+        <pre className="mt-4 overflow-x-auto rounded-xl bg-[#1c1b18] px-4 py-3 font-mono text-[12px] leading-6 text-[#e9e4d9]">
+          <span style={{ color: EMBER }}>$</span> ancore checkpoints deploy-hf --name math-lora --run 26dc165d
+        </pre>
       </div>
     </section>
   );
