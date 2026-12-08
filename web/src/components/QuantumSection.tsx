@@ -95,19 +95,6 @@ export function QuantumSection() {
     }
   }
 
-  function simulateTamper() {
-    try {
-      const parsed = JSON.parse(manifestText);
-      if (parsed && typeof parsed.payload === "object" && parsed.payload !== null) {
-        parsed.payload.step = Number(parsed.payload.step || 125) + 1;
-        setManifestText(JSON.stringify(parsed, null, 2));
-        setVerifyRes(null);
-      }
-    } catch {
-      // ignore if user edited invalid JSON
-    }
-  }
-
   return (
     <section id="quantum" className="border-y border-[#e7e4dc] bg-[#f4f2ec]/70 px-6 py-24">
       <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.95fr_1.05fr]">
@@ -193,17 +180,10 @@ export function QuantumSection() {
           </div>
 
           <div className="mt-4">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2">
               <span className="font-mono text-[11px] uppercase tracking-wider text-[#8f897c]">
                 Live Attestation Verifier (paste ancore-attestation.json)
               </span>
-              <button
-                type="button"
-                onClick={simulateTamper}
-                className="font-mono text-[11px] text-[#d9541e] hover:underline"
-              >
-                Simulate tamper
-              </button>
             </div>
             <textarea
               value={manifestText}
