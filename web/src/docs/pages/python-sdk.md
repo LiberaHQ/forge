@@ -34,7 +34,7 @@ print(fc.inference.chat("stories/math-model", "What is 17 * 3?"))
 | `train` | `run` |
 | `eval` | `run`, `regrade`, `resume`, `judge`, `traces` |
 | `runs` | `get`, `list`, `logs`, `checkpoints`, `scores`, `stop`, `wait`, `continue_`, `files` |
-| `checkpoints` | `get`, `promote` |
+| `checkpoints` | `get`, `promote`, `deploy_hf`, `attest` |
 | `inference` | `list`, `deploy`, `update`, `versions`, `set_defaults`, `chat`, `conversations` |
 | `workflows` | `run`, `get`, `list`, `approve`, `reject`, `cancel`, `wait` |
 

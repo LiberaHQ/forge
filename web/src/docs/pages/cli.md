@@ -15,7 +15,7 @@ Every `ancore` command group. Add `--help` to any command for its options.
 | `grade` | `run` |
 | `judge` | `run`, `show` |
 | `traces` | `download` |
-| `checkpoints` | `promote`, `download`, `delete` |
+| `checkpoints` | `promote`, `download`, `delete`, `deploy-hf`, `attest` |
 | `inference` | `deploy`, `list`, `update`, `versions`, `defaults`, `chat`, `decide`, `logs`, `metrics`, `conversations`, `zdr`, `online-eval` |
 | `routers` | `create`, `update`, `list`, `delete` |
 | `serving` | `start`, `stop`, `status` |

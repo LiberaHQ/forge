@@ -4,6 +4,7 @@ import { ArchitectureDiagram, CHAINS } from "@/components/Architecture";
 import { LogoMark, X_URL, XIcon, XLink } from "@/components/Logo";
 import { NavSignIn } from "@/components/NavSignIn";
 import { PlatformMenu } from "@/components/PlatformMenu";
+import { QuantumSection } from "@/components/QuantumSection";
 
 // Marketing homepage. The numbers on it come from real Ancore runs
 // (Qwen3-0.6B on the GPU pool), so nothing here is a made-up customer or claim. The hero chat (XYZ Company) is an illustration.
@@ -23,6 +24,7 @@ export default function Home() {
         <Architecture />
         <Features />
         <HuggingFaceSection />
+        <QuantumSection />
         <PaySection />
         <CliSection />
         <Ownership />
