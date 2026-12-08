@@ -19,18 +19,17 @@ interface VerifyResult {
   reason: string;
 }
 
-const SAMPLE_MANIFEST = {
+const FALLBACK_MANIFEST = {
   algorithm: "ML-DSA-65",
   standard: "FIPS-204",
-  key_id: "live-check",
+  key_id: "connecting",
   payload: {
-    kind: "checkpoint",
+    kind: "demo",
+    service: "ancore.si",
     base_model: "Qwen/Qwen3-0.6B",
     step: 125,
     artifact_prefix: "promoted/qwen3-0.6b/step-125",
   },
-  payload_sha256: "0000000000000000000000000000000000000000000000000000000000000000",
-  signature: "sample",
 };
 
 export function QuantumSection() {
@@ -39,7 +38,7 @@ export function QuantumSection() {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [loadingKey, setLoadingKey] = useState(false);
 
-  const [manifestText, setManifestText] = useState(() => JSON.stringify(SAMPLE_MANIFEST, null, 2));
+  const [manifestText, setManifestText] = useState(() => JSON.stringify(FALLBACK_MANIFEST, null, 2));
   const [verifyRes, setVerifyRes] = useState<VerifyResult | null>(null);
   const [verifyLatency, setVerifyLatency] = useState<number | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -48,12 +47,19 @@ export function QuantumSection() {
   const fetchLiveKey = useCallback(async () => {
     setLoadingKey(true);
     setKeyError(null);
+    setVerifyRes(null);
     const t0 = performance.now();
     try {
-      const res = await fetch(`${DEFAULT_API_URL}/v1/pqc/public-key`, { cache: "no-store" });
+      const res = await fetch(`${DEFAULT_API_URL}/v1/pqc/sample`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as PqcKeyInfo;
-      setKeyInfo(data);
+      const data = (await res.json()) as PqcKeyInfo & Record<string, unknown>;
+      setKeyInfo({
+        algorithm: data.algorithm,
+        standard: data.standard,
+        key_id: data.key_id,
+        public_key: data.public_key,
+      });
+      setManifestText(JSON.stringify(data, null, 2));
       setKeyLatency(Math.round(performance.now() - t0));
     } catch (e) {
       setKeyError(e instanceof Error ? e.message : "Could not reach API");

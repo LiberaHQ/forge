@@ -96,6 +96,10 @@ def test_pqc_endpoints_and_checkpoint_attestation(client, make_user, monkeypatch
         assert pk_res.status_code == 200
         assert pk_res.json()["algorithm"] == "ML-DSA-65"
 
+        sample_res = client.get("/v1/pqc/sample")
+        assert sample_res.status_code == 200
+        assert client.post("/v1/pqc/verify", json=sample_res.json()).json()["valid"] is True
+
         att_res = client.get(f"/v1/checkpoints/{ck_id}/attestation", headers=h)
         assert att_res.status_code == 200
         att = att_res.json()

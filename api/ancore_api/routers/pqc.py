@@ -24,6 +24,20 @@ def get_pqc_public_key() -> dict[str, str]:
     return public_key_info()
 
 
+@router.get("/pqc/sample")
+def get_pqc_sample() -> dict[str, Any]:
+    """Return a live ML-DSA-65 signed demo manifest for homepage verification."""
+    return sign_manifest(
+        {
+            "kind": "demo",
+            "service": "ancore.si",
+            "base_model": "Qwen/Qwen3-0.6B",
+            "step": 125,
+            "artifact_prefix": "promoted/qwen3-0.6b/step-125",
+        }
+    )
+
+
 @router.post("/pqc/verify")
 def verify_pqc_attestation(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """Verify an ML-DSA-65 signed attestation manifest."""
