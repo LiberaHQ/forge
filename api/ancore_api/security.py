@@ -7,6 +7,9 @@ import secrets
 from datetime import UTC, datetime
 
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -85,18 +88,47 @@ def require_admin(user: User = Depends(current_user)) -> User:
     return user
 
 
-def _fernet() -> Fernet:
+_PQ_SECRET_PREFIX = b"PQ2:"
+_PQ_NONCE_LEN = 12
+
+
+def _master_key() -> str:
     key = get_settings().master_key
     if not key:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "ANCORE_MASTER_KEY is not set on the server")
-    return Fernet(key.encode())
+    return key
+
+
+def _fernet() -> Fernet:
+    return Fernet(_master_key().encode())
+
+
+def _aes256_key() -> bytes:
+    """Derive a 256-bit key for AES-256-GCM (~128-bit post-quantum security against Grover's algorithm)."""
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"ancore-secret-salt-v2",
+        info=b"ancore-secret-aes256gcm",
+    ).derive(_master_key().encode())
 
 
 def encrypt(value: str) -> bytes:
-    return _fernet().encrypt(value.encode())
+    """Encrypt a secret using AES-256-GCM (256-bit post-quantum symmetric strength)."""
+    nonce = secrets.token_bytes(_PQ_NONCE_LEN)
+    ct = AESGCM(_aes256_key()).encrypt(nonce, value.encode(), _PQ_SECRET_PREFIX)
+    return _PQ_SECRET_PREFIX + nonce + ct
 
 
 def decrypt(token: bytes) -> str:
+    """Decrypt AES-256-GCM secrets, with fallback to legacy Fernet (AES-128-CBC) tokens."""
+    if token.startswith(_PQ_SECRET_PREFIX):
+        body = token[len(_PQ_SECRET_PREFIX) :]
+        nonce, ct = body[:_PQ_NONCE_LEN], body[_PQ_NONCE_LEN:]
+        try:
+            return AESGCM(_aes256_key()).decrypt(nonce, ct, _PQ_SECRET_PREFIX).decode()
+        except Exception as e:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "cannot decrypt secret") from e
     try:
         return _fernet().decrypt(token).decode()
     except InvalidToken as e:  # master key changed

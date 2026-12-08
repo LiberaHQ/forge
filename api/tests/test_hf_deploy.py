@@ -192,17 +192,18 @@ def test_execute_hf_deploy_worker(client, make_user):
         "README.md",
         "adapter_config.json",
         "adapter_model.safetensors",
+        "ancore-attestation.json",
         "tokenizer.json",
     }
     assert "base_model: Qwen/Qwen3-0.6B" in seen[0].uploaded[0]["readme"]
 
     out = client.get(f"/v1/runs/{job['id']}", headers=h).json()
     assert out["status"] == "succeeded"
-    assert out["result"] == {
-        "repo_id": "alice/story-lora",
-        "url": "https://huggingface.co/alice/story-lora",
-        "private": True,
-    }
+    assert out["result"]["repo_id"] == "alice/story-lora"
+    assert out["result"]["url"] == "https://huggingface.co/alice/story-lora"
+    assert out["result"]["private"] is True
+    assert out["result"]["pqc_algorithm"] == "ML-DSA-65"
+    assert len(out["result"]["pqc_key_id"]) == 16
 
 
 def test_workflow_validate_hf_deploy(client, make_user):

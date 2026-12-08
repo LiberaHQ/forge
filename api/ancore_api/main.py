@@ -20,6 +20,7 @@ from .routers import (
     gpus,
     harnesses,
     org,
+    pqc,
     projects,
     routing,
     runs,
@@ -65,6 +66,7 @@ app.include_router(access.router)
 app.include_router(credits.router)
 app.include_router(activity.router)
 app.include_router(gpus.router)
+app.include_router(pqc.router)
 
 
 @app.get("/health")

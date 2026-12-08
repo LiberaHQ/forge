@@ -19,6 +19,7 @@ dependencies = [
   "eth-account>=0.13",
   "requests>=2.31",
   "pyyaml>=6",
+  "dilithium-py>=1.5",
 ]
 
 [build-system]

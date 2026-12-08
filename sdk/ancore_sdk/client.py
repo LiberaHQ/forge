@@ -299,6 +299,10 @@ class _Checkpoints(_Part):
     def get(self, checkpoint_id: str) -> dict:
         return self.c.request("GET", f"/v1/checkpoints/{checkpoint_id}")
 
+    def attest(self, checkpoint_id: str) -> dict:
+        """Fetch an ML-DSA-65 (NIST FIPS 204) post-quantum signed provenance attestation for a checkpoint."""
+        return self.c.request("GET", f"/v1/checkpoints/{checkpoint_id}/attestation")
+
     def promote(self, checkpoint_id: str, wait: bool = True, poll: float = 3.0) -> dict:
         self.c.request("POST", f"/v1/checkpoints/{checkpoint_id}/promote")
         while wait:

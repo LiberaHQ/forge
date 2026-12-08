@@ -846,6 +846,22 @@ def checkpoints_get(checkpoint_id: str) -> None:
         rprint(f"[red]{c['promotion_error']}[/red]")
 
 
+@checkpoints_app.command("attest")
+def checkpoints_attest(
+    checkpoint_id: str,
+    verify: Annotated[bool, typer.Option("--verify", help="Also verify the ML-DSA-65 signature with the API")] = True,
+) -> None:
+    """Fetch (and optionally verify) an ML-DSA-65 post-quantum provenance attestation for a checkpoint."""
+    att = client.get(f"/v1/checkpoints/{checkpoint_id}/attestation")
+    rprint(f"[bold]{att['algorithm']}[/bold] ({att['standard']})  key_id={att['key_id']}")
+    rprint(f"payload_sha256: {att['payload_sha256']}")
+    if verify:
+        res = client.post("/v1/pqc/verify", att)
+        if not res.get("valid"):
+            raise fail(f"attestation verification failed: {res.get('reason')}")
+        rprint("[green]Signature verified[/green]")
+
+
 @checkpoints_app.command("deploy-hf")
 def checkpoints_deploy_hf(
     name: Annotated[

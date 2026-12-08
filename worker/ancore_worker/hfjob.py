@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from sqlalchemy import select
 
 from ancore_api.db import SessionLocal
 from ancore_api.models import Checkpoint, Run, RunStatus, Secret
+from ancore_api.pqc import sign_manifest
 from ancore_api.security import decrypt
 from ancore_api.services import log, transition
 from ancore_api.settings import get_settings
@@ -150,6 +152,22 @@ def execute_hf_deploy(rid: uuid.UUID, api_factory: Callable[[str], Any] | None =
             if custom_card or not readme.exists():
                 readme.write_text(_model_card(repo_id, base_model, metrics, parent_run_id, step, custom_card))
 
+            attestation: dict[str, Any] | None = None
+            if get_settings().master_key or getattr(get_settings(), "pqc_signing_seed", ""):
+                attestation = sign_manifest(
+                    {
+                        "kind": "hf_deploy",
+                        "checkpoint_id": str(ck_id),
+                        "run_id": str(parent_run_id),
+                        "project_id": str(project_id),
+                        "repo_id": repo_id,
+                        "base_model": base_model,
+                        "step": step,
+                        "adapter_prefix": src,
+                    }
+                )
+                (local / "ancore-attestation.json").write_text(json.dumps(attestation, indent=2) + "\n")
+
             with SessionLocal() as db:
                 log(
                     db,
@@ -161,9 +179,13 @@ def execute_hf_deploy(rid: uuid.UUID, api_factory: Callable[[str], Any] | None =
             api.upload_folder(folder_path=str(local), repo_id=repo_id, commit_message=commit_message)
 
         url = f"https://huggingface.co/{repo_id}"
+        result: dict[str, Any] = {"repo_id": repo_id, "url": url, "private": private}
+        if attestation is not None:
+            result["pqc_algorithm"] = attestation["algorithm"]
+            result["pqc_key_id"] = attestation["key_id"]
         with SessionLocal() as db:
             run = db.get(Run, rid)
-            run.result = {"repo_id": repo_id, "url": url, "private": private}
+            run.result = result
             db.commit()
             log(db, run, f"deployed to {url}")
             transition(db, run, RunStatus.succeeded)
