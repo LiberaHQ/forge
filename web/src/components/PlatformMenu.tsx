@@ -2,7 +2,7 @@ import Link from "next/link";
 
 // The "Platform" dropdown in the site header: opens on hover or keyboard focus, no JavaScript needed.
 
-const O = "#d9541e";
+const O = "#4dbe55";
 
 function Glyph({ name }: { name: string }) {
   const common = { width: 40, height: 32, viewBox: "0 0 40 32", fill: "none", "aria-hidden": true } as const;

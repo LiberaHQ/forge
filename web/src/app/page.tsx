@@ -9,12 +9,12 @@ import { QuantumSection } from "@/components/QuantumSection";
 // Marketing homepage. The numbers on it come from real Ancore runs
 // (Qwen3-0.6B on the GPU pool), so nothing here is a made-up customer or claim. The hero chat (XYZ Company) is an illustration.
 
-const EMBER = "#d9541e";
+const EMBER = "#4dbe55";
 const STACK = ["Qwen3", "PyTorch", "TRL", "PEFT / LoRA", "FastAPI", "Postgres", "Redis", "S3 / R2"];
 
 export default function Home() {
   return (
-    <div className="flex-1 overflow-x-clip bg-[#faf9f5] font-sans text-[#1c1b18] selection:bg-[#d9541e]/20">
+    <div className="flex-1 overflow-x-clip bg-[#faf9f5] font-sans text-[#1c1b18] selection:bg-[#4dbe55]/20">
       <Nav />
       <main>
         <Hero />
@@ -49,7 +49,7 @@ function Logo({ size = 26 }: { size?: number }) {
 function Eyebrow({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
   return (
     <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] uppercase tracking-[0.18em] ${
-      dark ? "border-white/15 bg-white/5 text-[#f3b79b]" : "border-[#ead9cf] bg-white/70 text-[#b94818]"}`}>
+      dark ? "border-white/15 bg-white/5 text-[#9be2a0]" : "border-[#bde8c1] bg-white/70 text-[#2d8a34]"}`}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: EMBER }} />
       {children}
     </span>
@@ -95,7 +95,7 @@ function Hero() {
       {/* warm glow and a faint grid behind the hero */}
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-0">
         <div className="absolute -top-40 left-1/2 h-[560px] w-[900px] -translate-x-1/2 rounded-full opacity-60 blur-3xl"
-          style={{ background: "radial-gradient(closest-side, #ffd9c5, transparent)" }} />
+          style={{ background: "radial-gradient(closest-side, #ccefd0, transparent)" }} />
         <div className="absolute inset-0 opacity-[0.45]"
           style={{
             backgroundImage: "linear-gradient(#e9e4d9 1px, transparent 1px), linear-gradient(90deg, #e9e4d9 1px, transparent 1px)",
@@ -110,7 +110,7 @@ function Hero() {
           <h1 className="mt-6 font-serif text-[48px] leading-[1.02] tracking-tight md:text-[68px]">
             Build the AI model{" "}
             <span className="relative whitespace-nowrap">
-              <em className="bg-gradient-to-r from-[#c43c00] to-[#ff6a4a] bg-clip-text text-transparent">your work</em>
+              <em className="bg-gradient-to-r from-[#2d8a34] to-[#4dbe55] bg-clip-text text-transparent">your work</em>
             </span>{" "}
             needs.
           </h1>
@@ -147,7 +147,7 @@ function ChatPreview() {
   return (
     <div className="relative">
       <div aria-hidden className="absolute -inset-6 -z-10 rounded-[32px] opacity-70 blur-2xl"
-        style={{ background: "linear-gradient(135deg, #ffcfb8, #fff0e8 50%, #f4e7ff)" }} />
+        style={{ background: "linear-gradient(135deg, #bde8c1, #eefaf0 50%, #e7f6ea)" }} />
       <div className="overflow-hidden rounded-2xl border border-[#e2ded4] bg-white shadow-[0_30px_80px_-30px_rgba(28,27,24,0.35)]">
         <div className="flex items-center justify-between border-b border-[#efece5] px-4 py-3">
           <div className="flex items-center gap-2 text-[14px] font-medium">
@@ -171,7 +171,7 @@ function ChatPreview() {
                 <tbody className="divide-y divide-[#f0ede6]">
                   {rows.map(([k, v], i) => (
                     <tr key={k}><td className="py-1 text-[#7a756a]">{k}</td>
-                      <td className={`py-1 text-right font-mono ${i === rows.length - 1 ? "font-semibold text-[#b94818]" : ""}`}>{v}</td></tr>
+                      <td className={`py-1 text-right font-mono ${i === rows.length - 1 ? "font-semibold text-[#2d8a34]" : ""}`}>{v}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -232,7 +232,7 @@ function HowItWorks() {
         <div aria-hidden className="absolute left-0 right-0 top-[30px] hidden h-px bg-gradient-to-r from-transparent via-[#e2c9bb] to-transparent md:block" />
         {STEPS.map((s) => (
           <li key={s.n} className="relative rounded-2xl border border-[#e7e4dc] bg-white p-6 shadow-[0_1px_0_#efece5] transition hover:-translate-y-0.5 hover:shadow-[0_20px_40px_-25px_rgba(28,27,24,0.35)]">
-            <span className="relative flex h-[34px] w-[34px] items-center justify-center rounded-full border border-[#ead9cf] bg-[#fff6f1] font-mono text-[12px] text-[#b94818]">{s.n}</span>
+            <span className="relative flex h-[34px] w-[34px] items-center justify-center rounded-full border border-[#bde8c1] bg-[#eefaf0] font-mono text-[12px] text-[#2d8a34]">{s.n}</span>
             <h3 className="mt-5 text-[17px] font-semibold">{s.title}</h3>
             <p className="mt-2 text-[14px] leading-relaxed text-[#5b5850]">{s.body}</p>
             <span className="mt-4 inline-block rounded-full bg-[#f3f1ea] px-2.5 py-0.5 font-mono text-[11px] text-[#7a756a]">{s.tag}</span>
@@ -247,7 +247,7 @@ function ProductShot() {
   return (
     <section className="relative px-6 pb-24">
       <div aria-hidden className="absolute inset-x-0 top-24 -z-0 mx-auto h-[420px] max-w-5xl rounded-full opacity-50 blur-3xl"
-        style={{ background: "radial-gradient(closest-side, #ffd2bd, transparent)" }} />
+        style={{ background: "radial-gradient(closest-side, #bde8c1, transparent)" }} />
       <div className="relative mx-auto max-w-5xl">
         <div className="overflow-hidden rounded-2xl border border-[#e2ded4] bg-white shadow-[0_40px_100px_-40px_rgba(28,27,24,0.45)]">
           <div className="flex items-center gap-2 border-b border-[#efece5] bg-[#faf9f5] px-4 py-2.5">
@@ -341,7 +341,7 @@ function Features() {
                 <span key={step} className="flex items-center gap-1.5">
                   {i > 0 && <span className="text-[#c9c4b8]">→</span>}
                   <span className={`rounded-md border px-2 py-1 ${state === "done" ? "border-[#cfe7d6] bg-[#f1f9f3] text-[#2f7a3e]"
-                    : state === "you" ? "border-[#ead9cf] bg-[#fff6f1] text-[#b94818]" : "border-[#efece5] text-[#a29d91]"}`}>{step}</span>
+                    : state === "you" ? "border-[#bde8c1] bg-[#eefaf0] text-[#2d8a34]" : "border-[#efece5] text-[#a29d91]"}`}>{step}</span>
                 </span>
               ))}
             </div>
@@ -420,7 +420,7 @@ function PaySection() {
       <div className="rounded-2xl border border-[#e7e4dc] bg-white p-6 shadow-[0_30px_60px_-40px_rgba(28,27,24,0.35)]">
         <div className="grid grid-cols-2 gap-2.5">
           {CHAINS.map(([name, token, color, tag]) => (
-            <div key={name} className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 ${tag ? "border-[#e8b9a2] bg-[#fff6f1]" : "border-[#efece5]"}`}>
+            <div key={name} className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 ${tag ? "border-[#bde8c1] bg-[#eefaf0]" : "border-[#efece5]"}`}>
               <span className="h-3 w-3 rounded-full ring-2 ring-white" style={{ background: color }} />
               <span className="min-w-0">
                 <span className="block truncate text-[14px] font-medium">{name}</span>
@@ -516,7 +516,7 @@ function Cta() {
   return (
     <section className="px-6 pb-24">
       <div className="relative mx-auto max-w-6xl overflow-hidden rounded-3xl px-8 py-16 text-center text-white md:py-20"
-        style={{ background: "linear-gradient(135deg, #b83700 0%, #e0511c 45%, #ff7a52 100%)" }}>
+        style={{ background: "linear-gradient(135deg, #2d8a34 0%, #4dbe55 50%, #6dd174 100%)" }}>
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-20"
           style={{ backgroundImage: "radial-gradient(white 1px, transparent 1.2px)", backgroundSize: "18px 18px" }} />
         <div className="relative">
@@ -525,7 +525,7 @@ function Cta() {
             Sign in with your Ancore key, upload a dataset and queue a run. When it&apos;s done, chat with it.
           </p>
           <div className="mt-9 flex flex-wrap justify-center gap-3">
-            <Link href="/chat" className="rounded-full bg-white px-6 py-3 text-[15px] font-medium text-[#1c1b18] transition hover:bg-[#fff3ec]">Open Ancore</Link>
+            <Link href="/chat" className="rounded-full bg-white px-6 py-3 text-[15px] font-medium text-[#1c1b18] transition hover:bg-[#eefaf0]">Open Ancore</Link>
             <Link href="/login?request=1" className="rounded-full border border-white/40 px-6 py-3 text-[15px] font-medium text-white transition hover:bg-white/10">Request an API key</Link>
           </div>
         </div>

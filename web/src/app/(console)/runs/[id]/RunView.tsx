@@ -130,7 +130,7 @@ export default function RunView() {
 }
 
 type MetricRow = Record<string, number> & { step: number };
-const TRAIN = "#d9541e", EVAL = "#2a5fd8";
+const TRAIN = "#4dbe55", EVAL = "#2a5fd8";
 
 /** Chart + step table for training runs: stored metrics when finished, live log lines while running. */
 function TrainingView({ run, events, followUp }: { run: Run; events: RunEvent[]; followUp?: Run }) {

@@ -100,7 +100,7 @@ export function QuantumSection() {
       <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.95fr_1.05fr]">
         <div>
           <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-[#7a756a]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#d9541e]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#4dbe55]" />
             Post-Quantum Security
           </span>
           <h2 className="mt-4 font-serif text-[36px] leading-[1.08] tracking-tight md:text-[48px]">
@@ -119,7 +119,7 @@ export function QuantumSection() {
               ["Zero-lock verification", "Anyone can verify exported model provenance via /v1/pqc/verify."],
             ].map(([title, desc]) => (
               <div key={title} className="flex items-start gap-3">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#d9541e]" />
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4dbe55]" />
                 <div>
                   <span className="font-medium text-[#1c1b18]">{title}</span>{" "}
                   <span className="text-[#6a665d]">— {desc}</span>
@@ -193,7 +193,7 @@ export function QuantumSection() {
               }}
               rows={7}
               spellCheck={false}
-              className="w-full rounded-xl border border-white/10 bg-[#1f1e1b] p-3 font-mono text-[11.5px] leading-5 text-[#d8d3c7] focus:border-[#d9541e] focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-[#1f1e1b] p-3 font-mono text-[11.5px] leading-5 text-[#d8d3c7] focus:border-[#4dbe55] focus:outline-none"
             />
           </div>
 
@@ -202,7 +202,7 @@ export function QuantumSection() {
               type="button"
               onClick={() => void runLiveVerify()}
               disabled={verifying}
-              className="rounded-full bg-[#d9541e] px-4 py-2 text-[13px] font-medium text-white transition hover:bg-[#c24715] disabled:opacity-60"
+              className="rounded-full bg-[#4dbe55] px-4 py-2 text-[13px] font-medium text-white transition hover:bg-[#3ca644] disabled:opacity-60"
             >
               {verifying ? "Verifying…" : "Verify with /v1/pqc/verify"}
             </button>

@@ -497,7 +497,7 @@ function RouterForm({ pid, deps, initial, onDone }: { pid: string; deps: Deploym
           {deps.map((d) => (
             <label key={d.name} className="mb-2 flex items-center gap-3 text-sm">
               <span className="w-40 font-mono">{d.name}</span>
-              <input type="range" min={0} max={100} value={weights[d.name] ?? 0} className="flex-1 accent-[#d9541e]"
+              <input type="range" min={0} max={100} value={weights[d.name] ?? 0} className="flex-1 accent-[#4dbe55]"
                 onChange={(e) => setWeights((w) => ({ ...w, [d.name]: Number(e.target.value) }))} />
               <span className="w-10 text-right font-mono">{weights[d.name] ?? 0}</span>
             </label>
@@ -509,7 +509,7 @@ function RouterForm({ pid, deps, initial, onDone }: { pid: string; deps: Deploym
               <option value="">None</option>{deps.map((d) => <option key={d.name}>{d.name}</option>)}
             </select></label>
           <label className="space-y-1 text-sm"><span className="text-xs uppercase text-zinc-500">Shadow share {Math.round(fraction * 100)}%</span>
-            <input type="range" min={0} max={1} step={0.05} value={fraction} disabled={!shadow} className="w-full accent-[#d9541e]"
+            <input type="range" min={0} max={1} step={0.05} value={fraction} disabled={!shadow} className="w-full accent-[#4dbe55]"
               onChange={(e) => setFraction(Number(e.target.value))} /></label>
           <label className="space-y-1 text-sm"><span className="text-xs uppercase text-zinc-500">Requests / min per key</span>
             <input className={inputCls} type="number" min={1} value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="no limit" /></label>

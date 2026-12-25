@@ -569,7 +569,7 @@ function DeploymentMetrics({ id }: { id: string }) {
       </div>
       {m.buckets.length > 1 && (
         <MetricChart title="Latency by minute (ms)" xLabel="minutes before the latest" format={(v) => v.toFixed(0)}
-          series={[{ name: "p50", color: "#d9541e", points: pts("p50_ms") }, { name: "p95", color: "#2a5fd8", points: pts("p95_ms") }]} />
+          series={[{ name: "p50", color: "#4dbe55", points: pts("p50_ms") }, { name: "p95", color: "#2a5fd8", points: pts("p95_ms") }]} />
       )}
     </div>
   );

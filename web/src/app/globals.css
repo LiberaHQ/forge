@@ -22,10 +22,10 @@
   --color-zinc-800: #2a2925;
   --color-zinc-900: #1c1b18;
   --color-zinc-950: #12110f;
-  --color-ember-50: #fdf1eb;
-  --color-ember-100: #fbe3d7;
-  --color-ember-500: #d9541e;
-  --color-ember-600: #c04512;
+  --color-ember-50: #eefaf0;
+  --color-ember-100: #d9f4dc;
+  --color-ember-500: #4dbe55;
+  --color-ember-600: #3ca644;
 }
 
 body {
@@ -58,8 +58,8 @@ html.dark {
 .dark .ancore-shell .text-zinc-600:not([class*="dark:text-"]) { color: #9ca2ae; }
 .dark .ancore-shell .text-zinc-500:not([class*="dark:text-"]) { color: #858b98; }
 .dark .ancore-shell .text-zinc-400:not([class*="dark:text-"]) { color: #6e7481; }
-.dark .ancore-shell .bg-ember-50:not([class*="dark:bg-"]) { background-color: rgba(217, 84, 30, 0.14); }
-.dark .ancore-shell .bg-ember-100:not([class*="dark:bg-"]) { background-color: rgba(217, 84, 30, 0.22); }
+.dark .ancore-shell .bg-ember-50:not([class*="dark:bg-"]) { background-color: rgba(77, 190, 85, 0.14); }
+.dark .ancore-shell .bg-ember-100:not([class*="dark:bg-"]) { background-color: rgba(77, 190, 85, 0.22); }
 .dark .ancore-shell .bg-blue-50:not([class*="dark:bg-"]) { background-color: rgba(59, 130, 246, 0.12); }
 .dark .ancore-shell .bg-green-50:not([class*="dark:bg-"]) { background-color: rgba(34, 197, 94, 0.12); }
 .dark .ancore-shell .bg-amber-50:not([class*="dark:bg-"]) { background-color: rgba(245, 158, 11, 0.12); }

@@ -1,7 +1,7 @@
 // The system diagram: you → Ancore → GPU pool, with the chains credit comes from. Used on the homepage and in the docs.
 import type { ReactNode } from "react";
 
-const EMBER = "#d9541e";
+const EMBER = "#4dbe55";
 
 export const CHAINS: [string, string, string, string][] = [
   ["Robinhood Chain", "USDG", "#CCFF00", "default"],
@@ -12,7 +12,7 @@ export const CHAINS: [string, string, string, string][] = [
 
 function Box({ title, sub, icon, accent = false, status }: { title: string; sub: string; icon: string; accent?: boolean; status?: string }) {
   return (
-    <div className={`relative flex items-start gap-3 rounded-xl border px-3.5 py-3 ${status ? "pt-6" : ""} ${accent ? "border-[#ead9cf] bg-[#fff8f4]" : "border-[#efece5] bg-white"}`}>
+    <div className={`relative flex items-start gap-3 rounded-xl border px-3.5 py-3 ${status ? "pt-6" : ""} ${accent ? "border-[#bde8c1] bg-[#eefaf0]" : "border-[#efece5] bg-white"}`}>
       <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${accent ? "bg-[#ffe7da]" : "bg-[#f3f1ea]"}`}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={accent ? EMBER : "#5b5850"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={icon} /></svg>
       </span>
@@ -48,7 +48,7 @@ function Column({ label, children, className = "" }: { label: string; children: 
 function Link2({ label, speed = 2.4 }: { label: string; speed?: number }) {
   const fwd = [0, 1, 2].map((i) => ({ animationDelay: `${(i * speed) / 3}s`, animationDuration: `${speed}s` }));
   const back = [0, 1].map((i) => ({ animationDelay: `${(i * speed) / 2 + 0.4}s`, animationDuration: `${speed * 1.3}s` }));
-  const pill = <span className="rounded-full border border-[#ead9cf] bg-white px-2 py-0.5 font-mono text-[10px] text-[#b94818] shadow-sm">{label}</span>;
+  const pill = <span className="rounded-full border border-[#bde8c1] bg-white px-2 py-0.5 font-mono text-[10px] text-[#2d8a34] shadow-sm">{label}</span>;
   return (
     <div aria-hidden className="flex items-center justify-center py-1 @4xl:px-1 @4xl:py-0">
       {/* wide: two lanes left to right */}
@@ -61,7 +61,7 @@ function Link2({ label, speed = 2.4 }: { label: string; speed?: number }) {
       </div>
       {/* narrow: two lanes top to bottom */}
       <div className="relative h-20 w-20 @4xl:hidden">
-        <span className="absolute inset-y-0 left-[30px] w-px bg-gradient-to-b from-[#ead9cf] via-[#e98a62] to-[#ead9cf]" />
+        <span className="absolute inset-y-0 left-[30px] w-px bg-gradient-to-b from-[#bde8c1] via-[#7dd483] to-[#bde8c1]" />
         <span className="absolute inset-y-0 left-[50px] w-px bg-[#bfe0c9]" />
         {fwd.map((st, i) => <span key={`f${i}`} className="ancore-flow-y absolute left-[27px] h-1.5 w-1.5 rounded-full shadow-[0_0_8px_2px_rgba(217,84,30,0.45)]" style={{ ...st, background: EMBER }} />)}
         {back.map((st, i) => <span key={`b${i}`} className="ancore-back-y absolute left-[47px] h-1.5 w-1.5 rounded-full bg-[#2fa55a]" style={st} />)}
@@ -97,7 +97,7 @@ export function ArchitectureDiagram({ className = "mt-14" }: { className?: strin
           <Box title="Your apps" sub="OpenAI- and Anthropic-compatible API" icon={ICON.app} />
         </Column>
         <Link2 label="HTTPS" speed={2.2} />
-        <Column label="Ancore" className="border-[#ead9cf] bg-white shadow-[0_30px_60px_-40px_rgba(217,84,30,0.45)]">
+        <Column label="Ancore" className="border-[#bde8c1] bg-white shadow-[0_30px_60px_-40px_rgba(77,190,85,0.45)]">
           <div className="grid gap-2.5 sm:grid-cols-2">
             <Box accent title="API & gateway" sub="keys, projects, routing, streaming" icon={ICON.api} status="live" />
             <Box accent title="Scheduler" sub="queues runs onto the GPU pool" icon={ICON.queue} status="live" />
