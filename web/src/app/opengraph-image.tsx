@@ -1,24 +1,20 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { LOGO_PATH } from "@/components/Logo";
 
 export const alt = "Ancore: train, evaluate and serve your own AI models";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
 export default function OpengraphImage() {
+  const logoBase64 = readFileSync(join(process.cwd(), "public", "logo.png")).toString("base64");
+  const logoSrc = `data:image/png;base64,${logoBase64}`;
+
   return new ImageResponse(
     (
       <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "center", padding: "0 96px", background: "#faf9f6", color: "#1c1b18" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 28 }}>
-          <svg width="120" height="120" viewBox="0 0 492 490">
-            <defs>
-              <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#D23C00" />
-                <stop offset="1" stopColor="#FF5F4C" />
-              </linearGradient>
-            </defs>
-            <path d={LOGO_PATH} fill="url(#g)" />
-          </svg>
+          <img src={logoSrc} width={120} height={120} alt="" style={{ borderRadius: 16 }} />
           <div style={{ fontSize: 96, fontWeight: 600, letterSpacing: -2 }}>Ancore</div>
         </div>
         <div style={{ marginTop: 48, fontSize: 48, lineHeight: 1.2, maxWidth: 960 }}>
